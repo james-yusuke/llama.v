@@ -112,7 +112,7 @@ fn run(opts Options) ! {
 	}
 	prompt := model.tokenizer.encode(opts.prompt, context)!
 	if prompt.len == 0 {
-		return error('provide a prompt for a model without an automatic BOS token')
+		return error('provide a prompt that produces at least one token')
 	}
 	steps := math.min(opts.predict, context - prompt.len)
 	if steps == 0 {
@@ -137,7 +137,7 @@ fn run(opts Options) ! {
 	flush_stdout()
 	for i in 0 .. steps {
 		id := sample(mut logits, opts.temperature)!
-		if id == model.tokenizer.eos {
+		if model.tokenizer.is_end(id) {
 			break
 		}
 		print(model.tokenizer.piece(id))

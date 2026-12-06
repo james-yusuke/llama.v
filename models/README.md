@@ -6,6 +6,9 @@
 | `stories15M-q4_0.gguf` | Q4_0 | 19.1 MB | 配布元から取得 |
 | `stories15M-q8_0.gguf` | Q8_0 | 26.7 MB | 配布元から取得 |
 | `stories15M.gguf` | F32 | 98.4 MB | 配布元から取得 |
+| `llama2.c-stories42M.Q8_0.gguf` | Q8_0 | 62.5 MB | 配布元から取得 |
+| `SmolLM2-135M.Q8_0.gguf` | Q8_0 | 144.8 MB | 配布元から取得 |
+| `SmolLM2-135M-Instruct-Q8_0.gguf` | Q8_0 | 144.8 MB | 配布元から取得 |
 
 ## stories260K
 
@@ -29,6 +32,35 @@ curl -fL "https://huggingface.co/ggml-org-dev/stories15M/resolve/$revision/$file
 ./llama-v -m "models/$file" -p 'Once upon a time' -n 32
 ```
 
-## 学習データ
+## stories42M
 
-両モデルの学習に使われた TinyStories データセットは CDLA-Sharing-1.0 表記です。このディレクトリに含まれるのは推論用のモデルで、学習データは別配布です。[TinyStories データセット](https://huggingface.co/datasets/roneneldan/TinyStories)、[CDLA-Sharing-1.0](https://cdla.dev/sharing-1-0/)
+Andrej Karpathy の原本は MIT と表示されています。Q8_0 変換版に含まれる 32,000 トークンの語彙は Llama 2 由来です。`stories15M` と同じ Meta のライセンスと帰属表示を参照してください。[原本](https://huggingface.co/karpathy/tinyllamas/blob/main/stories42M.bin)、[GGUF 配布元](https://huggingface.co/mradermacher/llama2.c-stories42M-GGUF)、[Llama 2 Community License](licenses/llama2-community.txt)
+
+```sh
+curl -fL 'https://huggingface.co/mradermacher/llama2.c-stories42M-GGUF/resolve/2e358f492b302e20c9546c162a903d97801b9a2b/llama2.c-stories42M.Q8_0.gguf' \
+  -o models/llama2.c-stories42M.Q8_0.gguf
+./llama-v -m models/llama2.c-stories42M.Q8_0.gguf -p 'Once upon a time' -n 32
+```
+
+## SmolLM2-135M
+
+Base 版は文章の続きを生成し、Instruct 版は会話用に調整されています。両モデルとも原本と掲載の GGUF が Apache-2.0 表記です。Q8_0 のファイルはそれぞれ約 145 MB で、読み込み後の F32 重みは約 513 MiB です。[Base の原本](https://huggingface.co/HuggingFaceTB/SmolLM2-135M)、[Base の GGUF](https://huggingface.co/mradermacher/SmolLM2-135M-GGUF)、[Instruct の原本](https://huggingface.co/HuggingFaceTB/SmolLM2-135M-Instruct)、[Instruct の GGUF](https://huggingface.co/bartowski/SmolLM2-135M-Instruct-GGUF)
+
+```sh
+curl -fL 'https://huggingface.co/mradermacher/SmolLM2-135M-GGUF/resolve/bf92313aa80eb55329ae75ccce3743101784c802/SmolLM2-135M.Q8_0.gguf' \
+  -o models/SmolLM2-135M.Q8_0.gguf
+./llama-v -m models/SmolLM2-135M.Q8_0.gguf -p 'The capital of France is' -n 20
+```
+
+Instruct 版には会話用の特殊トークンを含むプロンプトを渡します。以下の `$'…'` は Bash と Zsh で改行を含む文字列を作る記法です。
+
+```sh
+curl -fL 'https://huggingface.co/bartowski/SmolLM2-135M-Instruct-GGUF/resolve/09816acd5d99df7be770d85ea30822623dab342c/SmolLM2-135M-Instruct-Q8_0.gguf' \
+  -o models/SmolLM2-135M-Instruct-Q8_0.gguf
+./llama-v -m models/SmolLM2-135M-Instruct-Q8_0.gguf -n 20 \
+  -p $'<|im_start|>user\nWhat is the capital of France?<|im_end|>\n<|im_start|>assistant\n'
+```
+
+## TinyStories の学習データ
+
+`stories260K`、`stories15M`、`stories42M` の学習に使われた TinyStories データセットは CDLA-Sharing-1.0 表記です。学習データは別配布です。[TinyStories データセット](https://huggingface.co/datasets/roneneldan/TinyStories)、[CDLA-Sharing-1.0](https://cdla.dev/sharing-1-0/)

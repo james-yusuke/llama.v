@@ -59,13 +59,13 @@ After building, run the following command. The CLI reports the selected GPU on s
 
 ## Model support
 
-- Single-file, little-endian GGUF v3 models with a dense Llama architecture, full-dimensional unscaled RoPE, and a Llama SentencePiece vocabulary.
-- F32, F16, Q4_0, and Q8_0 weights. The loader converts weights to F32. The file and decoded weights each have a 256 MiB limit. The KV cache has a 128 MiB limit.
-- Greedy generation was checked against llama.cpp for TinyStories `stories260K` and four variants of `stories15M`.
+- Single-file, little-endian GGUF v3 models with a dense Llama architecture and full-dimensional unscaled RoPE. Supported tokenizers include Llama SentencePiece and SmolLM's byte-level BPE.
+- F32, F16, Q4_0, and Q8_0 weights. The file limit is 256 MiB. The loader expands weights to F32, up to 768 MiB, and the KV cache has a 128 MiB limit.
+- CPU and Apple M4 GPU outputs were checked against llama.cpp for `stories260K`, four variants of `stories15M`, and Q8_0 builds of `stories42M`, `SmolLM2-135M`, and `SmolLM2-135M-Instruct`. [Model downloads and examples (Japanese)](models/README.md)
 
 ## License
 
-The llama.v source code is MIT-licensed. The model catalog lists the sources, licenses, and download instructions for the included `stories260K` and the optional `stories15M`. [llama.v license](LICENSE) · [Model catalog and licenses (Japanese)](models/README.md)
+The llama.v source code is MIT-licensed. The model catalog lists each sample model's source and license. [llama.v license](LICENSE) · [Model catalog and licenses (Japanese)](models/README.md)
 
 VTL and its VSL dependency use the MIT License. MoltenVK, used for the macOS Vulkan build, uses Apache-2.0. [VTL license](https://github.com/vlang/vtl/blob/v0.2.0-beta.3/LICENSE) · [VSL license](https://github.com/vlang/vsl/blob/v0.2.0-beta.3/LICENSE) · [MoltenVK license](https://github.com/KhronosGroup/MoltenVK/blob/v1.4.2/LICENSE)
 

@@ -16,18 +16,28 @@ struct Tokenizer {
 	eos          int
 	add_bos      bool
 	space_prefix bool
+	bpe          ?BpeVocabulary
 }
 
 fn new_tokenizer(g &Gguf) !Tokenizer {
-	if g.value[string]('tokenizer.ggml.model')! != 'llama'
-		|| g.optional[bool]('tokenizer.ggml.remove_extra_whitespaces', false)!
+	algorithm := g.value[string]('tokenizer.ggml.model')!
+	if algorithm !in ['llama', 'gpt2'] {
+		return error('unsupported GGUF tokenizer: ${algorithm}')
+	}
+	if g.optional[bool]('tokenizer.ggml.remove_extra_whitespaces', false)!
 		|| g.optional[bool]('tokenizer.ggml.add_eos_token', false)! {
-		return error('expected a Llama SentencePiece tokenizer with standard whitespace handling')
+		return error('unsupported tokenizer whitespace or automatic EOS setting')
 	}
 	tokens := g.value[[]string]('tokenizer.ggml.tokens')!
-	scores := g.value[[]f32]('tokenizer.ggml.scores')!
 	types := g.value[[]i32]('tokenizer.ggml.token_type')!
-	if tokens.len == 0 || scores.len != tokens.len || types.len != tokens.len {
+	if tokens.len == 0 || types.len != tokens.len {
+		return error('GGUF tokenizer arrays have inconsistent lengths')
+	}
+	if algorithm == 'gpt2' {
+		return new_bpe_tokenizer(g, tokens, types)
+	}
+	scores := g.value[[]f32]('tokenizer.ggml.scores')!
+	if scores.len != tokens.len {
 		return error('GGUF tokenizer arrays have inconsistent lengths')
 	}
 	bos := g.optional[u32]('tokenizer.ggml.bos_token_id', 1)!
@@ -72,15 +82,15 @@ fn new_tokenizer(g &Gguf) !Tokenizer {
 }
 
 struct Merge {
-	left  int
-	right int
-	end   int
-	score f32
+	left     int
+	right    int
+	end      int
+	priority f32
 }
 
-// The heap pops the highest score first and the leftmost pair on ties.
+// The heap pops the highest priority first and the leftmost pair on ties.
 fn (a Merge) < (b Merge) bool {
-	return a.score > b.score || (a.score == b.score && a.left < b.left)
+	return a.priority > b.priority || (a.priority == b.priority && a.left < b.left)
 }
 
 struct Symbol {
@@ -100,8 +110,16 @@ fn (t &Tokenizer) queue_merge(text string, symbols []Symbol, left int, mut queue
 		return
 	}
 	end := symbols[right].end
-	id := t.vocab[text[symbols[left].start..end]] or { return }
-	queue.insert(Merge{ left: left, right: right, end: end, score: t.scores[id] })
+	start := symbols[left].start
+	priority := if bpe := t.bpe {
+		middle := symbols[right].start
+		rank := bpe.ranks[text[start..middle] + ' ' + text[middle..end]] or { return }
+		-f32(rank)
+	} else {
+		id := t.vocab[text[start..end]] or { return }
+		t.scores[id]
+	}
+	queue.insert(Merge{ left: left, right: right, end: end, priority: priority })
 }
 
 fn (t &Tokenizer) encode(prompt string, context int) ![]int {
@@ -109,10 +127,16 @@ fn (t &Tokenizer) encode(prompt string, context int) ![]int {
 	if t.add_bos {
 		ids << t.bos
 	}
-	if prompt.len == 0 {
-		return ids
+	if bpe := t.bpe {
+		t.append_bpe(prompt, &bpe, context, mut ids)!
+	} else if prompt.len > 0 {
+		text := (if t.space_prefix { space_marker } else { '' }) + prompt.replace(' ', space_marker)
+		t.append_merged(text, context, mut ids)!
 	}
-	text := (if t.space_prefix { space_marker } else { '' }) + prompt.replace(' ', space_marker)
+	return ids
+}
+
+fn (t &Tokenizer) append_merged(text string, context int, mut ids []int) ! {
 	mut symbols := []Symbol{}
 	for start := 0; start < text.len; {
 		end := start + math.min(utf8_char_len(text[start]), text.len - start)
@@ -145,9 +169,10 @@ fn (t &Tokenizer) encode(prompt string, context int) ![]int {
 	for i := 0; i >= 0; i = symbols[i].next {
 		symbol := symbols[i]
 		piece := text[symbol.start..symbol.end]
+		// SmolLM skips byte symbols that are absent from its vocabulary.
 		if id := t.vocab[piece] {
 			ids << id
-		} else {
+		} else if t.bpe == none {
 			for j in symbol.start .. symbol.end {
 				ids << t.bytes[text[j]]
 			}
@@ -156,7 +181,11 @@ fn (t &Tokenizer) encode(prompt string, context int) ![]int {
 			return error('prompt exceeds the ${context}-token context')
 		}
 	}
-	return ids
+}
+
+fn (t &Tokenizer) is_end(id int) bool {
+	return id == t.eos || (t.bpe != none && t.types[id] == 3
+		&& t.tokens[id] in ['<|endoftext|>', '<|im_end|>'])
 }
 
 fn (t &Tokenizer) piece(id int) string {
@@ -167,6 +196,14 @@ fn (t &Tokenizer) piece(id int) string {
 			value := strconv.parse_uint(token[3..5], 16, 8) or { return '�' }
 			return [u8(value)].bytestr()
 		}
-		else { return token.replace(space_marker, ' ') }
+		4 { // User-defined tokens are stored literally by byte-level BPE.
+			return if t.bpe != none { token } else { token.replace(space_marker, ' ') }
+		}
+		else {
+			if bpe := t.bpe {
+				return bpe.decode(token)
+			}
+			return token.replace(space_marker, ' ')
+		}
 	}
 }

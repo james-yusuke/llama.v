@@ -6,6 +6,7 @@ import os
 import vtl
 
 const model_byte_limit = 256 * 1024 * 1024
+const f32_weight_byte_limit = 768 * 1024 * 1024
 
 type Metadata = []f32 | []i32 | []string | SkippedMetadata | bool | f32 | string | u32
 
@@ -78,9 +79,9 @@ fn (mut r Reader) metadata(key string) !Metadata {
 				return error('truncated GGUF array ${key}')
 			}
 			match key {
-				'tokenizer.ggml.tokens' {
+				'tokenizer.ggml.tokens', 'tokenizer.ggml.merges' {
 					if item_kind != 8 || count > 262144 {
-						return error('invalid tokenizer vocabulary')
+						return error('invalid GGUF array: ${key}')
 					}
 					mut tokens := []string{cap: int(count)}
 					for _ in 0 .. int(count) {
@@ -192,15 +193,15 @@ fn read_gguf(path string) !Gguf {
 		mut count := u64(1)
 		for _ in 0 .. int(dimensions) {
 			dimension := r.uint64()!
-			if dimension == 0 || dimension > u64(model_byte_limit / 4) / count {
+			if dimension == 0 || dimension > u64(f32_weight_byte_limit / 4) / count {
 				return error('invalid dimensions for tensor ${name}')
 			}
 			count *= dimension
 			shape << int(dimension)
 		}
 		expanded_bytes += count * 4
-		if expanded_bytes > model_byte_limit {
-			return error('decoded F32 weights exceed the 256 MiB limit')
+		if expanded_bytes > f32_weight_byte_limit {
+			return error('decoded F32 weights exceed the 768 MiB limit')
 		}
 		kind := r.uint32()!
 		offset := r.uint64()!

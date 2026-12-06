@@ -59,13 +59,13 @@ v -prod -d vulkan -o llama-v .
 
 ## 対応範囲
 
-- リトルエンディアンの単一ファイル GGUF v3。フル次元・スケーリングなしの RoPE を使う密な Llama アーキテクチャと、Llama SentencePiece 語彙に対応します。
-- 重み形式は F32、F16、Q4_0、Q8_0 です。読み込み時に F32 に展開します。ファイルと展開後の重みはそれぞれ最大 256 MiB、KV キャッシュは最大 128 MiB です。
-- TinyStories `stories260K` と `stories15M` の 4 形式で、貪欲生成を llama.cpp と照合しました。
+- リトルエンディアンの単一ファイル GGUF v3 に対応します。フル次元・スケーリングなしの RoPE を使う密な Llama アーキテクチャで、Llama SentencePiece と SmolLM のバイトレベル BPE を使用できます。
+- 重み形式は F32、F16、Q4_0、Q8_0 です。上限はファイルが 256 MiB、F32 に展開した重みが 768 MiB、KV キャッシュが 128 MiB です。
+- `stories260K`、`stories15M` の 4 形式、`stories42M`・`SmolLM2-135M`・`SmolLM2-135M-Instruct` の Q8_0 で、CPU と Apple M4 GPU の生成出力を llama.cpp と照合しました。[モデルの取得と実行例](models/README.md)
 
 ## ライセンス
 
-llama.v のソースコードは MIT です。同梱の `stories260K` と、追加で使える `stories15M` の取得手順、配布元、ライセンスはモデル一覧に記載しています。[llama.v の LICENSE](LICENSE)、[モデル一覧とライセンス](models/README.md)
+llama.v のソースコードは MIT です。サンプルモデルごとの配布元とライセンスはモデル一覧に記載しています。[llama.v の LICENSE](LICENSE)、[モデル一覧とライセンス](models/README.md)
 
 依存する VTL と VSL は MIT、macOS の Vulkan 実行手順で使う MoltenVK は Apache-2.0 です。[VTL](https://github.com/vlang/vtl/blob/v0.2.0-beta.3/LICENSE)、[VSL](https://github.com/vlang/vsl/blob/v0.2.0-beta.3/LICENSE)、[MoltenVK](https://github.com/KhronosGroup/MoltenVK/blob/v1.4.2/LICENSE)
 
