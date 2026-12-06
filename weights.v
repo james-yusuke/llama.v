@@ -55,16 +55,6 @@ fn (w &WeightMatrix) row(index int) []f32 {
 	return out
 }
 
-// Vulkan uploads a dense tensor on first use. The CPU reads packed blocks directly.
-fn (w &WeightMatrix) f32_tensor() &vtl.Tensor[f32] {
-	if !w.kind.is_quantized() {
-		return w.dense
-	}
-	mut dense := vtl.zeros[f32]([w.rows, w.cols])
-	decode_weights(w.packed, w.kind, mut dense.data.data)
-	return dense
-}
-
 @[inline]
 fn half_to_float(bits u16) f32 {
 	sign := u32(bits & 0x8000) << 16

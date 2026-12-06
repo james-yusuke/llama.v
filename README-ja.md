@@ -31,7 +31,7 @@ flowchart TB
     host --> text["CPU<br/>トークンを選択・デコード"]
     host <-->|"射影と出力ロジット"| backend["VTL の行列・ベクトル積"]
     backend -->|"既定"| cpu["CPU"]
-    backend -->|"--gpu"| gpu["Vulkan GPU<br/>転送した重みを再利用"]
+    backend -->|"--gpu"| gpu["Vulkan GPU<br/>Q4_0 と Q8_0 を圧縮したまま再利用"]
 ```
 
 ### macOS
@@ -70,10 +70,10 @@ v -prod -d vulkan -o llama-v .
 ## 対応範囲
 
 - リトルエンディアンの単一ファイル GGUF v3 に対応します。対応アーキテクチャは `llama` と `qwen2` の密なモデルで、全区間アテンションとフル次元・スケーリングなしの RoPE を使います。トークナイザーは Llama SentencePiece と、SmolLM および Qwen2 のバイトレベル BPE に対応します。
-- 重み形式は F32、F16、Q4_0、Q8_0 です。CPU はメモリマップした Q4_0 と Q8_0 の行列をそのまま使います。Vulkan は量子化行列を初回の転送時に F32 に展開します。
-- 上限は GGUF ファイルと F32 に展開する重みがそれぞれ 768 MiB、KV キャッシュが 128 MiB です。
+- 重み形式は F32、F16、Q4_0、Q8_0 です。CPU は量子化行列をメモリマップした GGUF から読み取ります。Vulkan は圧縮したブロックを転送し、行列とベクトルの積を計算しながら展開します。
+- 上限は GGUF ファイル、CPU で展開する重み、Vulkan に転送する重みがそれぞれ 768 MiB、KV キャッシュが 128 MiB です。
 - `stories260K`、`stories15M` の 4 形式、`stories42M`・`SmolLM2-135M`・`SmolLM2-135M-Instruct` の Q8_0 で、CPU と Apple M4 GPU の生成出力を llama.cpp と照合しました。
-- `Qwen2.5-0.5B-Instruct` 公式 Q4_0 は CPU で動作確認済みです。F32 に展開すると Vulkan の重み上限を超えます。[モデルの取得と実行例](models/README-ja.md)
+- `Qwen2.5-0.5B-Instruct` 公式 Q4_0 は CPU と Apple M4 の Vulkan で動作確認済みです。[モデルの取得と実行例](models/README-ja.md)
 
 ## ライセンス
 

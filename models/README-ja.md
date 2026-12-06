@@ -11,7 +11,7 @@ flowchart LR
     choose -->|"すぐ試す"| tiny["stories260K（同梱）"]
     choose -->|"物語の続きを生成"| stories["stories15M または stories42M"]
     choose -->|"文章の続きを生成"| base["SmolLM2-135M"]
-    choose -->|"質問への回答を生成"| chat["SmolLM2-135M-Instruct<br/>Qwen2.5-0.5B-Instruct（CPU）"]
+    choose -->|"質問への回答を生成"| chat["SmolLM2-135M-Instruct<br/>Qwen2.5-0.5B-Instruct"]
 ```
 
 | GGUF ファイル | 重み形式 | サイズ |
@@ -24,8 +24,6 @@ flowchart LR
 | `SmolLM2-135M.Q8_0.gguf` | Q8_0 | 144.8 MB |
 | `SmolLM2-135M-Instruct-Q8_0.gguf` | Q8_0 | 144.8 MB |
 | `qwen2.5-0.5b-instruct-q4_0.gguf` | Q4_0 | 428.7 MB |
-
-CPU 実行時は SmolLM2 の量子化済みの重みをメモリマップ上で使います。すべて F32 に展開した場合の重みは各モデル約 513 MiB です。
 
 ## 取得と実行
 
@@ -83,20 +81,20 @@ curl -fL 'https://huggingface.co/bartowski/SmolLM2-135M-Instruct-GGUF/resolve/09
 </details>
 
 <details>
-<summary>Qwen2.5-0.5B-Instruct（CPU）</summary>
+<summary>Qwen2.5-0.5B-Instruct</summary>
 
-ChatML 形式のプロンプトを渡します。Bash と Zsh の `$'…'` 構文でプロンプト内の改行を指定できます。
+Vulkan 対応のビルドで `--gpu` を指定し、ChatML 形式のプロンプトを渡します。Bash と Zsh の `$'…'` 構文でプロンプト内の改行を指定できます。 [Vulkan ビルド手順](../README-ja.md#gpu-で実行)
 
 ```sh
 revision=6dd44a1fb35d11b5d1b28902876ce3cc9e882d0e
 file=qwen2.5-0.5b-instruct-q4_0.gguf
 curl -fL "https://huggingface.co/Qwen/Qwen2.5-0.5B-Instruct-GGUF/resolve/$revision/$file" \
   -o "models/$file"
-./llama-v -m "models/$file" -n 8 \
+./llama-v --gpu -m "models/$file" -n 8 \
   -p $'<|im_start|>system\nYou are Qwen, created by Alibaba Cloud. You are a helpful assistant.<|im_end|>\n<|im_start|>user\nWhat is 2 + 2? Answer with a single number.<|im_end|>\n<|im_start|>assistant\n'
 ```
 
-`4` を生成して終了します。このファイルは CPU で実行してください。F32 に展開した重みは Vulkan の上限を超えます。
+`4` を生成して終了します。CPU で実行する場合は `--gpu` を外します。
 
 </details>
 

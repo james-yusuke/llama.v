@@ -41,10 +41,15 @@ fn test_bundled_model_matches_llama_cpp_greedy_generation() ! {
 	assert completion == ', there was a little girl'
 }
 
-fn test_weight_budget_counts_packed_matrices_only_for_vulkan() ! {
+fn test_weight_budget_keeps_quantized_matrices_packed_on_vulkan() ! {
 	// Each matrix can be decoded individually, but both exceed the F32 budget together.
 	count := f32_weight_byte_limit / 8 + quant_block_size
-	matrix := TensorInfo{ shape: [quant_block_size, count / quant_block_size], count: count, kind: .q8_0 }
+	matrix := TensorInfo{
+		shape: [quant_block_size, count / quant_block_size]
+		count: count
+		kind:  .q8_0
+		size:  count / quant_block_size * q8_block_bytes
+	}
 	g := Gguf{
 		tensors: {
 			'first':  matrix
@@ -52,9 +57,23 @@ fn test_weight_budget_counts_packed_matrices_only_for_vulkan() ! {
 		}
 	}
 	g.check_weight_budget(false)!
+	g.check_weight_budget(true)!
+}
+
+fn test_vulkan_weight_budget_counts_packed_bytes_and_f16_expansion() ! {
+	count := f32_weight_byte_limit / 4
+	dense := TensorInfo{ shape: [32, count / 32], count: count, kind: .fp16, size: count * 2 }
+	packed := TensorInfo{ shape: [32, 1], count: 32, kind: .q4_0, size: q4_block_bytes }
+	g := Gguf{
+		tensors: {
+			'dense':  dense
+			'packed': packed
+		}
+	}
+	g.check_weight_budget(false)!
 	mut rejected := false
 	g.check_weight_budget(true) or {
-		assert err.msg().contains('decoded F32 weights exceed')
+		assert err.msg().contains('Vulkan weight data exceeds')
 		rejected = true
 	}
 	assert rejected

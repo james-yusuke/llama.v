@@ -11,7 +11,7 @@ flowchart LR
     choose -->|"Quick start"| tiny["stories260K (bundled)"]
     choose -->|"Story completion"| stories["stories15M or stories42M"]
     choose -->|"Text completion"| base["SmolLM2-135M"]
-    choose -->|"Answer a prompt"| chat["SmolLM2-135M-Instruct<br/>Qwen2.5-0.5B-Instruct (CPU)"]
+    choose -->|"Answer a prompt"| chat["SmolLM2-135M-Instruct<br/>Qwen2.5-0.5B-Instruct"]
 ```
 
 | GGUF file | Weights | Size |
@@ -24,8 +24,6 @@ flowchart LR
 | `SmolLM2-135M.Q8_0.gguf` | Q8_0 | 144.8 MB |
 | `SmolLM2-135M-Instruct-Q8_0.gguf` | Q8_0 | 144.8 MB |
 | `qwen2.5-0.5b-instruct-q4_0.gguf` | Q4_0 | 428.7 MB |
-
-On CPU, the quantized SmolLM2 weights stay in the memory-mapped GGUF. Fully expanded, each model has about 513 MiB of F32 weights.
 
 ## Download and run
 
@@ -83,20 +81,20 @@ curl -fL 'https://huggingface.co/bartowski/SmolLM2-135M-Instruct-GGUF/resolve/09
 </details>
 
 <details>
-<summary>Qwen2.5-0.5B-Instruct (CPU)</summary>
+<summary>Qwen2.5-0.5B-Instruct</summary>
 
-Pass the ChatML prompt as shown. The Bash and Zsh `$'…'` syntax preserves the embedded newlines.
+Use a Vulkan build for `--gpu` and pass the ChatML prompt as shown. The Bash and Zsh `$'…'` syntax preserves the embedded newlines. [Vulkan build instructions](../README.md#run-on-gpu)
 
 ```sh
 revision=6dd44a1fb35d11b5d1b28902876ce3cc9e882d0e
 file=qwen2.5-0.5b-instruct-q4_0.gguf
 curl -fL "https://huggingface.co/Qwen/Qwen2.5-0.5B-Instruct-GGUF/resolve/$revision/$file" \
   -o "models/$file"
-./llama-v -m "models/$file" -n 8 \
+./llama-v --gpu -m "models/$file" -n 8 \
   -p $'<|im_start|>system\nYou are Qwen, created by Alibaba Cloud. You are a helpful assistant.<|im_end|>\n<|im_start|>user\nWhat is 2 + 2? Answer with a single number.<|im_end|>\n<|im_start|>assistant\n'
 ```
 
-The model generates `4` and stops. Use the CPU path for this file. Its weights exceed the Vulkan limit when expanded to F32.
+The model generates `4` and stops. Omit `--gpu` to run on CPU.
 
 </details>
 

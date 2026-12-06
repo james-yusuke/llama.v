@@ -25,13 +25,17 @@ fn test_packed_projections_match_f32() ! {
 	defer {
 		backend.close()
 	}
-	cols := 2 * quant_block_size
+	rows := 9
+	cols := 3 * quant_block_size
 	input := []f32{len: cols, init: f32(index % 13 - 6) / 4}
+	other_input := []f32{len: cols, init: f32(index % 7 - 3) / 8}
 	scales := [u16(0x3800), 0xbc00, 0x4000, 0x3400]
 	for kind in [WeightKind.q4_0, .q8_0] {
 		stride := kind.block_bytes()
-		mut packed := []u8{len: scales.len * stride}
-		for block, scale in scales {
+		block_count := rows * cols / quant_block_size
+		mut packed := []u8{len: block_count * stride}
+		for block in 0 .. block_count {
+			scale := scales[block % scales.len]
 			start := block * stride
 			packed[start] = u8(scale)
 			packed[start + 1] = u8(scale >> 8)
@@ -43,10 +47,14 @@ fn test_packed_projections_match_f32() ! {
 				}
 			}
 		}
-		weight := &WeightMatrix{ rows: 2, cols: cols, kind: kind, packed: packed }
-		dense := &WeightMatrix{ rows: 2, cols: cols, dense: weight.f32_tensor() }
-		assert weight.row(1) == dense.row(1)
-		expected := reference.project(dense, input)!
-		assert backend.project(weight, input)! == expected
+		weight := &WeightMatrix{ rows: rows, cols: cols, kind: kind, packed: packed }
+		mut decoded := vtl.zeros[f32]([rows, cols])
+		decode_weights(packed, kind, mut decoded.data.data)
+		dense := &WeightMatrix{ rows: rows, cols: cols, dense: decoded }
+		assert weight.row(rows - 1) == dense.row(rows - 1)
+		for vector in [input, other_input] {
+			expected := reference.project(dense, vector)!
+			assert backend.project(weight, vector)! == expected
+		}
 	}
 }

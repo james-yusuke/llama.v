@@ -230,14 +230,22 @@ fn read_gguf(data []u8) !Gguf {
 }
 
 fn (g &Gguf) check_weight_budget(gpu bool) ! {
-	mut bytes := u64(0)
+	mut decoded_bytes := u64(0)
+	mut gpu_bytes := u64(0)
 	for _, info in g.tensors {
-		if gpu || info.shape.len == 1 || !info.kind.is_quantized() {
-			bytes += u64(info.count) * sizeof(f32)
+		f32_bytes := u64(info.count) * sizeof(f32)
+		if info.shape.len == 1 || !info.kind.is_quantized() {
+			decoded_bytes += f32_bytes
+		}
+		if gpu && info.shape.len == 2 {
+			gpu_bytes += if info.kind.is_quantized() { u64(info.size) } else { f32_bytes }
 		}
 	}
-	if bytes > f32_weight_byte_limit {
+	if decoded_bytes > f32_weight_byte_limit {
 		return error('decoded F32 weights exceed the 768 MiB limit')
+	}
+	if gpu_bytes > u64(model_byte_limit) {
+		return error('Vulkan weight data exceeds the 768 MiB limit')
 	}
 }
 

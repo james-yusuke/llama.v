@@ -31,7 +31,7 @@ flowchart TB
     host --> text["CPU<br/>Sample and decode"]
     host <-->|"Projections and logits"| backend["VTL matrix-vector products"]
     backend -->|"Default"| cpu["CPU"]
-    backend -->|"--gpu"| gpu["Vulkan GPU<br/>Reuse uploaded weights"]
+    backend -->|"--gpu"| gpu["Vulkan GPU<br/>Reuse packed Q4_0 and Q8_0"]
 ```
 
 ### macOS
@@ -70,10 +70,10 @@ After building, run the following command. The CLI reports the selected GPU on s
 ## Model support
 
 - Single-file, little-endian GGUF v3 models with dense `llama` or `qwen2` layers, full attention, and full-dimensional unscaled RoPE. Tokenizers include Llama SentencePiece and byte-level BPE for SmolLM and Qwen2.
-- F32, F16, Q4_0, and Q8_0 weights. The CPU uses memory-mapped Q4_0 and Q8_0 matrices directly. Vulkan expands quantized matrices to F32 on first upload.
-- GGUF files and expanded F32 weights each have a 768 MiB limit. The KV cache has a 128 MiB limit.
+- F32, F16, Q4_0, and Q8_0 weights. The CPU reads quantized matrices from the memory-mapped GGUF. Vulkan uploads packed blocks and decodes them during the matrix-vector product.
+- GGUF files, decoded CPU weights, and Vulkan weight data each have a 768 MiB limit. The KV cache has a 128 MiB limit.
 - CPU and Apple M4 GPU outputs were checked against llama.cpp for `stories260K`, four variants of `stories15M`, and Q8_0 builds of `stories42M`, `SmolLM2-135M`, and `SmolLM2-135M-Instruct`.
-- The official `Qwen2.5-0.5B-Instruct` Q4_0 file was tested on CPU. Its expanded weights exceed the Vulkan limit. [Model downloads and examples](models/README.md)
+- The official `Qwen2.5-0.5B-Instruct` Q4_0 file was tested on CPU and on Apple M4 with Vulkan. [Model downloads and examples](models/README.md)
 
 ## License
 
