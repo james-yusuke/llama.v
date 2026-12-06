@@ -1,0 +1,72 @@
+# llama.v
+
+[English](README.md) · 日本語
+
+小型の Llama 系 GGUF モデルで文章を生成する V 言語の CLI です。VTL のテンソル演算を使い、CPU と Vulkan GPU でプロンプトの続きを生成できます。
+
+## CPU で実行
+
+V 0.5.2 で動作確認しています。`v install --locked` で VTL とその推移依存を固定バージョンで取得します。約 1.2 MB の `stories260K.gguf` を同梱しています。
+
+```sh
+v install --locked
+v -prod -o llama-v .
+./llama-v -m models/stories260K.gguf -p 'Once upon a time' -n 32
+```
+
+```text
+Once upon a time, there was a little girl named Lily. She loved to play outside in the park. One day, she saw
+```
+
+`-n` は最大生成トークン数です。生成は EOS またはコンテキストの上限で止まります。`--temp 0.8 --seed 42` でシード付きのサンプリングを使えます。オプション一覧は `./llama-v --help` で表示します。
+
+## GPU で実行
+
+GPU 版は `-d vulkan` でビルドし、実行時に `--gpu` を指定します。重みは GPU に転送して再利用し、各層の射影と出力ロジットの行列・ベクトル積を VTL Vulkan で計算します。トークン化、正規化、RoPE、アテンション、KV キャッシュは CPU で処理します。
+
+### macOS
+
+Apple M4 と MoltenVK 1.4.2 で動作確認しました。VTL beta.3 の Vulkan 初期化が使う API に合わせて、MoltenVK を直接リンクします。Vulkan ヘッダーは Homebrew から取得し、MoltenVK はプロジェクト内の `.build/` に展開します。
+
+```sh
+brew install vulkan-headers
+mkdir -p .build/moltenvk/link
+curl -fL https://github.com/KhronosGroup/MoltenVK/releases/download/v1.4.2/MoltenVK-macos.tar \
+  -o .build/moltenvk/MoltenVK-macos.tar
+tar -xf .build/moltenvk/MoltenVK-macos.tar -C .build/moltenvk
+
+ln -sf ../MoltenVK/MoltenVK/dynamic/dylib/macOS/libMoltenVK.dylib \
+  .build/moltenvk/link/libMoltenVK.dylib
+ln -sf libMoltenVK.dylib .build/moltenvk/link/libvulkan.dylib
+
+moltenvk_link="$PWD/.build/moltenvk/link"
+v -prod -d vulkan -ldflags "-L$moltenvk_link -Wl,-rpath,$moltenvk_link" -o llama-v .
+```
+
+### Linux
+
+Vulkan のヘッダーとローダー（Debian / Ubuntu では `libvulkan-dev`）、および GPU 用の Vulkan ドライバーを用意します。
+
+```sh
+v -prod -d vulkan -o llama-v .
+```
+
+ビルド後は次のコマンドで実行します。選ばれた GPU は標準エラー出力に表示されます。
+
+```sh
+./llama-v --gpu -m models/stories260K.gguf -p 'Once upon a time' -n 32
+```
+
+## 対応範囲
+
+- リトルエンディアンの単一ファイル GGUF v3。フル次元・スケーリングなしの RoPE を使う密な Llama アーキテクチャと、Llama SentencePiece 語彙に対応します。
+- 重み形式は F32、F16、Q4_0、Q8_0 です。読み込み時に F32 に展開します。ファイルと展開後の重みはそれぞれ最大 256 MiB、KV キャッシュは最大 128 MiB です。
+- TinyStories `stories260K` と `stories15M` の 4 形式で、貪欲生成を llama.cpp と照合しました。
+
+## ライセンス
+
+llama.v のソースコードは MIT です。同梱の `stories260K` と、追加で使える `stories15M` の取得手順、配布元、ライセンスはモデル一覧に記載しています。[llama.v の LICENSE](LICENSE)、[モデル一覧とライセンス](models/README.md)
+
+依存する VTL と VSL は MIT、macOS の Vulkan 実行手順で使う MoltenVK は Apache-2.0 です。[VTL](https://github.com/vlang/vtl/blob/v0.2.0-beta.3/LICENSE)、[VSL](https://github.com/vlang/vsl/blob/v0.2.0-beta.3/LICENSE)、[MoltenVK](https://github.com/KhronosGroup/MoltenVK/blob/v1.4.2/LICENSE)
+
+モデルファイルの形式は [GGUF 仕様](https://github.com/ggml-org/ggml/blob/master/docs/gguf.md) を参照してください。

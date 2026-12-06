@@ -1,0 +1,5 @@
+/llama-v
+/llama-v.exe
+*.gguf
+!/models/stories260K.gguf
+/.build/

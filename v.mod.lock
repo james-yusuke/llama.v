@@ -1,0 +1,19 @@
+{
+    "version": 1,
+    "modules": {
+        "vsl": {
+            "requested": "vsl@v0.2.0-beta.3",
+            "resolved": "v0.2.0-beta.3",
+            "revision": "89d8efe681795bd1d4800235630934e27fd05475",
+            "url": "https://github.com/vlang/vsl",
+            "hash": "aff2d37ccb77ff7d2b090544a162af83d860853d470207fb9b9b1498286aa403"
+        },
+        "vtl": {
+            "requested": "vtl@v0.2.0-beta.3",
+            "resolved": "v0.2.0-beta.3",
+            "revision": "69857aff6ea2b09853e6e7e646b35e263d9372e4",
+            "url": "https://github.com/vlang/vtl",
+            "hash": "23c5ae1e1894f6e65edba4c0e2dc238083486300921da6967b2fc483257bc853"
+        }
+    }
+}
