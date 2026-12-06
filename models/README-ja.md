@@ -12,6 +12,7 @@ flowchart LR
     choose -->|"物語の続きを生成"| stories["stories15M または stories42M"]
     choose -->|"文章の続きを生成"| base["SmolLM2-135M"]
     choose -->|"質問への回答を生成"| chat["SmolLM2-135M-Instruct<br/>Qwen2.5-0.5B-Instruct"]
+    choose -->|"MoE 推論を試す"| moe["Tiny-Moe"]
 ```
 
 | GGUF ファイル | 重み形式 | サイズ |
@@ -24,6 +25,7 @@ flowchart LR
 | `SmolLM2-135M.Q8_0.gguf` | Q8_0 | 144.8 MB |
 | `SmolLM2-135M-Instruct-Q8_0.gguf` | Q8_0 | 144.8 MB |
 | `qwen2.5-0.5b-instruct-q4_0.gguf` | Q4_0 | 428.7 MB |
+| `Tiny-Moe.Q8_0.gguf` | Q8_0 | 157.3 MB |
 
 ## 取得と実行
 
@@ -98,10 +100,26 @@ curl -fL "https://huggingface.co/Qwen/Qwen2.5-0.5B-Instruct-GGUF/resolve/$revisi
 
 </details>
 
+<details>
+<summary>Tiny-Moe</summary>
+
+この Llama 系 MoE はトークンごとに2つのエキスパートを両方使います。Vulkan 対応のビルドでは `--gpu` を追加すると、行列とベクトルの積を GPU で計算できます。 [Vulkan ビルド手順](../README-ja.md#gpu-で実行)
+
+```sh
+revision=d6d8d9b4f317640c8a4ceafa3b14c1fede6045de
+file=Tiny-Moe.Q8_0.gguf
+curl -fL "https://huggingface.co/mradermacher/Tiny-Moe-GGUF/resolve/$revision/$file" \
+  -o "models/$file"
+./llama-v -m "models/$file" -p 'Once upon a time' -n 12
+```
+
+</details>
+
 ## 出典とライセンス
 
 - **stories260K** — 原本は独自の 512 トークンの SentencePiece 語彙を含めて MIT 表記です。ggml-org-dev が配布するリトルエンディアンの変換版を同梱し、語彙とスコアを原本の `tok512.bin` と照合しました。SHA-256 は `270cba1bd5109f42d03350f60406024560464db173c0e387d91f0426d3bd256d` です。[原本](https://huggingface.co/karpathy/tinyllamas/tree/0bd21da7698eaf29a0d7de3992de8a46ef624add/stories260K) · [学習と語彙](https://huggingface.co/karpathy/tinyllamas/blob/0bd21da7698eaf29a0d7de3992de8a46ef624add/stories260K/readme.md) · [GGUF の固定リビジョン](https://huggingface.co/ggml-org-dev/stories260K/tree/4fb9893521c60d5a5aea336c7d60e1c09dd39d4c) · [MIT ライセンス](licenses/karpathy-MIT.txt)
 - **stories15M と stories42M** — 原本は MIT 表記です。GGUF の配布ページには変換元が記載され、ファイル全体のライセンスは未指定です。変換版は Meta 由来の 32,000 トークンの語彙を含み、その再配布時は Llama 2 Community License の第 1 条に基づくライセンスの写しと帰属表示が必要です。GGUF は配布元から取得します。[stories15M 原本](https://huggingface.co/karpathy/tinyllamas/blob/0bd21da7698eaf29a0d7de3992de8a46ef624add/stories15M.bin) · [stories15M GGUF](https://huggingface.co/ggml-org-dev/stories15M) · [stories42M 原本](https://huggingface.co/karpathy/tinyllamas/blob/main/stories42M.bin) · [stories42M GGUF](https://huggingface.co/mradermacher/llama2.c-stories42M-GGUF) · [語彙の出典](https://github.com/karpathy/llama2.c#custom-tokenizers) · [Meta の配布案内](https://github.com/meta-llama/llama#download) · [ライセンス](licenses/llama2-community.txt) · [帰属表示](licenses/NOTICE.stories15M)
 - **SmolLM2-135M と SmolLM2-135M-Instruct** — 両モデルの原本と掲載の GGUF は Apache-2.0 表記です。[Base 原本](https://huggingface.co/HuggingFaceTB/SmolLM2-135M) · [Base GGUF](https://huggingface.co/mradermacher/SmolLM2-135M-GGUF) · [Instruct 原本](https://huggingface.co/HuggingFaceTB/SmolLM2-135M-Instruct) · [Instruct GGUF](https://huggingface.co/bartowski/SmolLM2-135M-Instruct-GGUF)
 - **Qwen2.5-0.5B-Instruct** — Qwen が公開する原本と公式 GGUF は Apache-2.0 表記です。SHA-256 は `7671c0c304e6ce5a7fc577bcb12aba01e2c155cc2efd29b2213c95b18edaf6ed` です。[原本](https://huggingface.co/Qwen/Qwen2.5-0.5B-Instruct) · [公式 GGUF](https://huggingface.co/Qwen/Qwen2.5-0.5B-Instruct-GGUF)
+- **Tiny-Moe** — Corianas の原本と mradermacher の GGUF は CC BY-NC 4.0 表記です。SHA-256 は `dd184a47f3fdfb9af47b84519852ca13c3edd74e96af9da361246f62225046d2` です。 [原本](https://huggingface.co/Corianas/Tiny-Moe) · [GGUF](https://huggingface.co/mradermacher/Tiny-Moe-GGUF) · [ライセンス](https://creativecommons.org/licenses/by-nc/4.0/)
 - **TinyStories の学習データ** — 3 つの `stories` モデルに使われたデータセットは、CDLA-Sharing-1.0 で別途配布されています。[データセット](https://huggingface.co/datasets/roneneldan/TinyStories) · [ライセンス](https://cdla.dev/sharing-1-0/)

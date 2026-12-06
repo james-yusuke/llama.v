@@ -69,11 +69,11 @@ v -prod -d vulkan -o llama-v .
 
 ## 対応範囲
 
-- リトルエンディアンの単一ファイル GGUF v3 に対応します。対応アーキテクチャは `llama` と `qwen2` の密なモデルで、全区間アテンションとフル次元・スケーリングなしの RoPE を使います。トークナイザーは Llama SentencePiece と、SmolLM および Qwen2 のバイトレベル BPE に対応します。
+- リトルエンディアンの単一ファイル GGUF v3 に対応します。対応モデルは `llama` と `qwen2` の密なモデル、および上位 K 個のエキスパートを選ぶ `llama` の MoE です。全区間アテンションとフル次元・スケーリングなしの RoPE を使います。トークナイザーは Llama SentencePiece と、SmolLM および Qwen2 のバイトレベル BPE に対応します。
 - 重み形式は F32、F16、Q4_0、Q8_0 です。CPU は量子化行列をメモリマップした GGUF から読み取ります。Vulkan は圧縮したブロックを転送し、行列とベクトルの積を計算しながら展開します。
 - 上限は GGUF ファイル、CPU で展開する重み、Vulkan に転送する重みがそれぞれ 768 MiB、KV キャッシュが 128 MiB です。
 - `stories260K`、`stories15M` の 4 形式、`stories42M`・`SmolLM2-135M`・`SmolLM2-135M-Instruct` の Q8_0 で、CPU と Apple M4 GPU の生成出力を llama.cpp と照合しました。
-- `Qwen2.5-0.5B-Instruct` 公式 Q4_0 は CPU と Apple M4 の Vulkan で動作確認済みです。[モデルの取得と実行例](models/README-ja.md)
+- `Qwen2.5-0.5B-Instruct` 公式 Q4_0 と `Tiny-Moe` の Q8_0 は、CPU と Apple M4 の Vulkan で動作確認済みです。 [モデルの取得と実行例](models/README-ja.md)
 
 ## ライセンス
 

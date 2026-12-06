@@ -8,17 +8,20 @@ enum RopeLayout {
 }
 
 struct Config {
-	dim         int
-	hidden      int
-	heads       int
-	kv_heads    int
-	head_size   int
-	kv_size     int
-	layers      int
-	context     int
-	epsilon     f32
-	rope_base   f32
-	rope_layout RopeLayout
+	dim          int
+	hidden       int
+	heads        int
+	kv_heads     int
+	head_size    int
+	kv_size      int
+	layers       int
+	context      int
+	epsilon      f32
+	rope_base    f32
+	rope_layout  RopeLayout
+	expert_count int
+	experts_used int
+	expert_scale f32
 }
 
 struct Layer {
@@ -31,9 +34,7 @@ struct Layer {
 	v_bias    []f32
 	wo        &WeightMatrix = unsafe { nil }
 	ffn_norm  []f32
-	gate      &WeightMatrix = unsafe { nil }
-	down      &WeightMatrix = unsafe { nil }
-	up        &WeightMatrix = unsafe { nil }
+	ffn       FeedForward
 }
 
 struct Model {
@@ -67,22 +68,43 @@ fn read_config(g &Gguf, architecture string) !Config {
 		|| g.optional[u32]('${architecture}.attention.value_length', head_size)! != head_size
 		|| g.optional[string]('${architecture}.rope.scaling.type', 'none')! != 'none'
 		|| g.optional[f32]('${architecture}.rope.scale_linear', 1)! != 1
-		|| g.optional[u32]('${architecture}.expert_count', 0)! != 0
 		|| g.optional[u32]('${architecture}.attention.sliding_window', 0)! != 0 {
-		return error('expected dense ${architecture} layers with full attention and full, unscaled RoPE')
+		return error('expected ${architecture} layers with full attention and full, unscaled RoPE')
+	}
+	expert_count := g.optional[u32]('${architecture}.expert_count', 0)!
+	experts_used := g.optional[u32]('${architecture}.expert_used_count', 0)!
+	if expert_count > 256 || experts_used > expert_count || (expert_count > 0 && experts_used == 0) {
+		return error('invalid MoE expert counts')
+	}
+	mut expert_scale := f32(1)
+	if expert_count > 0 {
+		if architecture != 'llama' || g.optional[u32]('llama.expert_group_count', 0)! > 1
+			|| g.optional[u32]('llama.expert_shared_count', 0)! != 0 {
+			return error('MoE requires Llama layers with ungrouped, routed experts')
+		}
+		scale := g.optional[f32]('llama.expert_weights_scale', 1)!
+		if scale < 0 || math.is_nan(scale) || math.is_inf(scale, 0) {
+			return error('invalid MoE expert weights scale')
+		}
+		if scale != 0 {
+			expert_scale = scale
+		}
 	}
 	return Config{
-		dim:         int(dim)
-		hidden:      int(hidden)
-		heads:       int(heads)
-		kv_heads:    int(kv_heads)
-		head_size:   int(head_size)
-		kv_size:     int(head_size * kv_heads)
-		layers:      int(layers)
-		context:     int(context)
-		epsilon:     epsilon
-		rope_base:   rope_base
-		rope_layout: if architecture == 'qwen2' { .split_half } else { .interleaved }
+		dim:          int(dim)
+		hidden:       int(hidden)
+		heads:        int(heads)
+		kv_heads:     int(kv_heads)
+		head_size:    int(head_size)
+		kv_size:      int(head_size * kv_heads)
+		layers:       int(layers)
+		context:      int(context)
+		epsilon:      epsilon
+		rope_base:    rope_base
+		rope_layout:  if architecture == 'qwen2' { .split_half } else { .interleaved }
+		expert_count: int(expert_count)
+		experts_used: int(experts_used)
+		expert_scale: expert_scale
 	}
 }
 
@@ -104,7 +126,7 @@ fn load_model(g &Gguf, gpu bool) !Model {
 		embedding
 	}
 	has_attention_bias := architecture == 'qwen2'
-	weights_per_layer := if has_attention_bias { 12 } else { 9 }
+	weights_per_layer := 9 + 3 * int(has_attention_bias) + int(c.expert_count > 0)
 	expected_count := 2 + c.layers * weights_per_layer + int(has_output)
 	mut layers := []Layer{cap: c.layers}
 	for i in 0 .. c.layers {
@@ -131,13 +153,11 @@ fn load_model(g &Gguf, gpu bool) !Model {
 			}
 			wo:        g.matrix(prefix + 'attn_output.weight', c.dim, c.dim)!
 			ffn_norm:  g.vector(prefix + 'ffn_norm.weight', c.dim)!
-			gate:      g.matrix(prefix + 'ffn_gate.weight', c.hidden, c.dim)!
-			down:      g.matrix(prefix + 'ffn_down.weight', c.dim, c.hidden)!
-			up:        g.matrix(prefix + 'ffn_up.weight', c.hidden, c.dim)!
+			ffn:       load_feed_forward(g, prefix, c)!
 		}
 	}
 	if g.tensors.len != expected_count {
-		return error('model contains tensors outside the supported dense ${architecture} layout')
+		return error('model contains tensors outside the supported ${architecture} layout')
 	}
 	mut rope_freq := []f64{len: c.head_size / 2}
 	for i in 0 .. rope_freq.len {
@@ -278,12 +298,11 @@ fn (m &Model) forward(id int, position int, context int, need_logits bool, mut c
 		}
 
 		ffn_input := rms_norm(x, layer.ffn_norm, c.epsilon)
-		mut gate := backend.project(layer.gate, ffn_input)!
-		up := backend.project(layer.up, ffn_input)!
-		for i, value in gate {
-			gate[i] = value / f32(1.0 + math.exp(-f64(value))) * up[i]
+		ffn := layer.ffn
+		down := match ffn {
+			DenseFfn { ffn.project(ffn_input, mut backend)! }
+			MoeFfn { ffn.project(ffn_input, c, mut backend)! }
 		}
-		down := backend.project(layer.down, gate)!
 		for i in 0 .. c.dim {
 			x[i] += down[i]
 		}

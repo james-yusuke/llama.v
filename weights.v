@@ -37,6 +37,15 @@ struct WeightMatrix {
 	packed []u8
 }
 
+fn matrix_from_weights(data []u8, kind WeightKind, rows int, cols int) &WeightMatrix {
+	if kind.is_quantized() {
+		return &WeightMatrix{ rows: rows, cols: cols, kind: kind, packed: data }
+	}
+	mut dense := vtl.zeros[f32]([rows, cols])
+	decode_weights(data, kind, mut dense.data.data)
+	return &WeightMatrix{ rows: rows, cols: cols, kind: kind, dense: dense }
+}
+
 fn (w &WeightMatrix) check_input(input []f32) ! {
 	if input.len != w.cols {
 		return error('projection expects ${w.cols} input values, got ${input.len}')

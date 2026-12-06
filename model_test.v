@@ -43,9 +43,9 @@ fn test_bundled_model_matches_llama_cpp_greedy_generation() ! {
 
 fn test_weight_budget_keeps_quantized_matrices_packed_on_vulkan() ! {
 	// Each matrix can be decoded individually, but both exceed the F32 budget together.
-	count := f32_weight_byte_limit / 8 + quant_block_size
+	count := f32_weight_byte_limit / 8 + 2 * quant_block_size
 	matrix := TensorInfo{
-		shape: [quant_block_size, count / quant_block_size]
+		shape: [quant_block_size, count / (2 * quant_block_size), 2]
 		count: count
 		kind:  .q8_0
 		size:  count / quant_block_size * q8_block_bytes
@@ -63,7 +63,7 @@ fn test_weight_budget_keeps_quantized_matrices_packed_on_vulkan() ! {
 fn test_vulkan_weight_budget_counts_packed_bytes_and_f16_expansion() ! {
 	count := f32_weight_byte_limit / 4
 	dense := TensorInfo{ shape: [32, count / 32], count: count, kind: .fp16, size: count * 2 }
-	packed := TensorInfo{ shape: [32, 1], count: 32, kind: .q4_0, size: q4_block_bytes }
+	packed := TensorInfo{ shape: [32, 1, 2], count: 64, kind: .q4_0, size: 2 * q4_block_bytes }
 	g := Gguf{
 		tensors: {
 			'dense':  dense

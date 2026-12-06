@@ -2,7 +2,6 @@ module main
 
 import encoding.binary
 import math
-import vtl
 
 const model_byte_limit = 768 * 1024 * 1024
 const f32_weight_byte_limit = 768 * 1024 * 1024
@@ -179,7 +178,7 @@ fn read_gguf(data []u8) !Gguf {
 			return error('duplicate GGUF tensor: ${name}')
 		}
 		dimensions := r.uint32()!
-		if dimensions < 1 || dimensions > 2 {
+		if dimensions < 1 || dimensions > 3 {
 			return error('unsupported shape for tensor ${name}')
 		}
 		mut shape := []int{cap: int(dimensions)}
@@ -237,7 +236,7 @@ fn (g &Gguf) check_weight_budget(gpu bool) ! {
 		if info.shape.len == 1 || !info.kind.is_quantized() {
 			decoded_bytes += f32_bytes
 		}
-		if gpu && info.shape.len == 2 {
+		if gpu && info.shape.len > 1 {
 			gpu_bytes += if info.kind.is_quantized() { u64(info.size) } else { f32_bytes }
 		}
 	}
@@ -272,11 +271,16 @@ fn (g &Gguf) vector(name string, cols int) ![]f32 {
 
 fn (g &Gguf) matrix(name string, rows int, cols int) !&WeightMatrix {
 	info := g.tensor_info(name, [cols, rows])!
+	return matrix_from_weights(g.tensor_bytes(info), info.kind, rows, cols)
+}
+
+fn (g &Gguf) expert_matrices(name string, rows int, cols int, count int) ![]&WeightMatrix {
+	info := g.tensor_info(name, [cols, rows, count])!
 	data := g.tensor_bytes(info)
-	if info.kind.is_quantized() {
-		return &WeightMatrix{ rows: rows, cols: cols, kind: info.kind, packed: data }
+	stride := data.len / count
+	mut matrices := []&WeightMatrix{cap: count}
+	for i in 0 .. count {
+		matrices << matrix_from_weights(data[i * stride..(i + 1) * stride], info.kind, rows, cols)
 	}
-	mut dense := vtl.zeros[f32]([rows, cols])
-	decode_weights(data, info.kind, mut dense.data.data)
-	return &WeightMatrix{ rows: rows, cols: cols, kind: info.kind, dense: dense }
+	return matrices
 }
