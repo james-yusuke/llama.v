@@ -12,7 +12,8 @@ flowchart LR
     choose -->|"物語の続きを生成"| stories["stories15M または stories42M"]
     choose -->|"文章の続きを生成"| base["SmolLM2-135M"]
     choose -->|"質問への回答を生成"| chat["SmolLM2-135M-Instruct<br/>Qwen2.5-0.5B-Instruct"]
-    choose -->|"MoE 推論を試す"| moe["Tiny-Moe"]
+    choose -->|"MoE 推論を試す"| moe["Loggenix MoE（8個中2個）<br/>Tiny-Moe（2個中2個）"]
+    choose -->|"新しい Qwen と DeepSeek 蒸留版"| modern["Qwen3.5 0.8B–9B<br/>Qwen3 0.6B<br/>DeepSeek-R1-Distill-Qwen 1.5B"]
 ```
 
 | GGUF ファイル | 重み形式 | サイズ |
@@ -26,6 +27,13 @@ flowchart LR
 | `SmolLM2-135M-Instruct-Q8_0.gguf` | Q8_0 | 144.8 MB |
 | `qwen2.5-0.5b-instruct-q4_0.gguf` | Q4_0 | 428.7 MB |
 | `Tiny-Moe.Q8_0.gguf` | Q8_0 | 157.3 MB |
+| `loggenix-moe-0.12B-A0.08B-v2.Q8_0.gguf` | Q8_0 | 147.8 MB |
+| `Qwen3.5-0.8B-Q4_0.gguf` | Q4_0 | 507.2 MB |
+| `Qwen3.5-2B-Q4_0.gguf` | Q4_0 | 1.21 GB |
+| `Qwen3.5-4B-Q4_0.gguf` | Q4_0 | 2.58 GB |
+| `Qwen3.5-9B-Q4_0.gguf` | Q4_0 | 5.38 GB |
+| `Qwen3-0.6B-Q8_0.gguf` | Q8_0 | 639.4 MB |
+| `DeepSeek-R1-Distill-Qwen-1.5B-Q4_0.gguf` | Q4_0 | 1.07 GB |
 
 ## 取得と実行
 
@@ -115,6 +123,76 @@ curl -fL "https://huggingface.co/mradermacher/Tiny-Moe-GGUF/resolve/$revision/$f
 
 </details>
 
+<details>
+<summary>Loggenix MoE 0.12B-A0.08B v2</summary>
+
+この Qwen3 MoE の公開設定では、各層でトークンごとに8個中2個のエキスパートを選びます。Vulkan 対応ビルドで `--gpu` を指定します。CPU で実行する場合は `--gpu` を外します。 [Vulkan ビルド手順](../README-ja.md#gpu-で実行)
+
+```sh
+revision=25e996f18dc6577e8740e48005de7a9407503a1c
+source_file=loggenix-moe-0.12B-A0.08B-e5-lr5e4-b16-3060-v2-finetuned.Q8_0.gguf
+file=loggenix-moe-0.12B-A0.08B-v2.Q8_0.gguf
+curl -fL "https://huggingface.co/mradermacher/loggenix-moe-0.12B-A0.08B-e5-lr5e4-b16-3060-v2-finetuned-GGUF/resolve/$revision/$source_file" \
+  -o "models/$file"
+./llama-v --gpu -m "models/$file" -n 22 \
+  -p $'<|im_start|>user\nWhat is 2 + 2?<|im_end|>\n<|im_start|>assistant\n<think>\n\n</think>\n\n'
+```
+
+</details>
+
+<details>
+<summary>Qwen3.5 0.8B / 2B / 4B / 9B</summary>
+
+`size` で `0.8B`、`2B`、`4B`、`9B` から選びます。GPU で実行するには Vulkan 対応ビルドを使います。CPU で実行する場合は `--gpu` を外します。 [Vulkan ビルド手順](../README-ja.md#gpu-で実行)
+
+```sh
+size=0.8B
+case "$size" in
+  0.8B) revision=6ab461498e2023f6e3c1baea90a8f0fe38ab64d0 ;;
+  2B)   revision=f6d5376be1edb4d416d56da11e5397a961aca8ae ;;
+  4B)   revision=e87f176479d0855a907a41277aca2f8ee7a09523 ;;
+  9B)   revision=3885219b6810b007914f3a7950a8d1b469d598a5 ;;
+esac
+model="Qwen3.5-$size"
+file="$model-Q4_0.gguf"
+curl -fL "https://huggingface.co/unsloth/$model-GGUF/resolve/$revision/$file" -o "models/$file"
+./llama-v --gpu -m "models/$file" -c 256 -n 32 \
+  -p $'<|im_start|>user\nWhat is 2 + 2?<|im_end|>\n<|im_start|>assistant\n<think>\n\n</think>\n\n'
+```
+
+</details>
+
+<details>
+<summary>Qwen3 0.6B</summary>
+
+Qwen3 の小型モデルです。以下のプロンプトは思考トークンを省略する形式です。
+
+```sh
+revision=23749fefcc72300e3a2ad315e1317431b06b590a
+file=Qwen3-0.6B-Q8_0.gguf
+curl -fL "https://huggingface.co/Qwen/Qwen3-0.6B-GGUF/resolve/$revision/$file" -o "models/$file"
+./llama-v --gpu -m "models/$file" -c 256 -n 32 \
+  -p $'<|im_start|>user\nWhat is 2 + 2?<|im_end|>\n<|im_start|>assistant\n<think>\n\n</think>\n\n'
+```
+
+</details>
+
+<details>
+<summary>DeepSeek-R1-Distill-Qwen 1.5B</summary>
+
+Qwen2.5 をベースとする DeepSeek の蒸留モデルです。以下は思考を開始するマーカーを含んだプロンプトです。
+
+```sh
+revision=9cc28b17e86fa2415fcb070f8ee5ec27c965aa61
+file=DeepSeek-R1-Distill-Qwen-1.5B-Q4_0.gguf
+curl -fL "https://huggingface.co/bartowski/DeepSeek-R1-Distill-Qwen-1.5B-GGUF/resolve/$revision/$file" \
+  -o "models/$file"
+./llama-v --gpu -m "models/$file" -c 256 -n 64 --temp 0.6 --seed 42 \
+  -p $'<｜User｜>What is 2 + 2?<｜Assistant｜><think>\n'
+```
+
+</details>
+
 ## 出典とライセンス
 
 - **stories260K** — 原本は独自の 512 トークンの SentencePiece 語彙を含めて MIT 表記です。ggml-org-dev が配布するリトルエンディアンの変換版を同梱し、語彙とスコアを原本の `tok512.bin` と照合しました。SHA-256 は `270cba1bd5109f42d03350f60406024560464db173c0e387d91f0426d3bd256d` です。[原本](https://huggingface.co/karpathy/tinyllamas/tree/0bd21da7698eaf29a0d7de3992de8a46ef624add/stories260K) · [学習と語彙](https://huggingface.co/karpathy/tinyllamas/blob/0bd21da7698eaf29a0d7de3992de8a46ef624add/stories260K/readme.md) · [GGUF の固定リビジョン](https://huggingface.co/ggml-org-dev/stories260K/tree/4fb9893521c60d5a5aea336c7d60e1c09dd39d4c) · [MIT ライセンス](licenses/karpathy-MIT.txt)
@@ -122,4 +200,6 @@ curl -fL "https://huggingface.co/mradermacher/Tiny-Moe-GGUF/resolve/$revision/$f
 - **SmolLM2-135M と SmolLM2-135M-Instruct** — 両モデルの原本と掲載の GGUF は Apache-2.0 表記です。[Base 原本](https://huggingface.co/HuggingFaceTB/SmolLM2-135M) · [Base GGUF](https://huggingface.co/mradermacher/SmolLM2-135M-GGUF) · [Instruct 原本](https://huggingface.co/HuggingFaceTB/SmolLM2-135M-Instruct) · [Instruct GGUF](https://huggingface.co/bartowski/SmolLM2-135M-Instruct-GGUF)
 - **Qwen2.5-0.5B-Instruct** — Qwen が公開する原本と公式 GGUF は Apache-2.0 表記です。SHA-256 は `7671c0c304e6ce5a7fc577bcb12aba01e2c155cc2efd29b2213c95b18edaf6ed` です。[原本](https://huggingface.co/Qwen/Qwen2.5-0.5B-Instruct) · [公式 GGUF](https://huggingface.co/Qwen/Qwen2.5-0.5B-Instruct-GGUF)
 - **Tiny-Moe** — Corianas の原本と mradermacher の GGUF は CC BY-NC 4.0 表記です。SHA-256 は `dd184a47f3fdfb9af47b84519852ca13c3edd74e96af9da361246f62225046d2` です。 [原本](https://huggingface.co/Corianas/Tiny-Moe) · [GGUF](https://huggingface.co/mradermacher/Tiny-Moe-GGUF) · [ライセンス](https://creativecommons.org/licenses/by-nc/4.0/)
+- **Loggenix MoE 0.12B-A0.08B v2** — 原本と mradermacher の GGUF は Apache-2.0 表記です。SHA-256 は `3da69512d5b11ac8842a1393ef1db7e9172e2e5b6b8a0cb1eb5e977f9f44c1b4` です。 [原本](https://huggingface.co/kshitijthakkar/loggenix-moe-0.12B-A0.08B-e5-lr5e4-b16-3060-v2-finetuned) · [GGUF](https://huggingface.co/mradermacher/loggenix-moe-0.12B-A0.08B-e5-lr5e4-b16-3060-v2-finetuned-GGUF)
+- **Qwen3.5 / Qwen3 / DeepSeek-R1 蒸留版** — Qwen3.5 と Qwen3 は Apache-2.0 表記です。DeepSeek は蒸留版を MIT と表記し、ベースの Qwen2.5 が Apache-2.0 であることを記載しています。 [Qwen3.5](https://huggingface.co/Qwen/Qwen3.5-9B) · [Qwen3 GGUF](https://huggingface.co/Qwen/Qwen3-0.6B-GGUF) · [DeepSeek のライセンス](https://huggingface.co/deepseek-ai/DeepSeek-R1-Distill-Qwen-1.5B#7-license) · [DeepSeek 蒸留版 GGUF](https://huggingface.co/bartowski/DeepSeek-R1-Distill-Qwen-1.5B-GGUF)
 - **TinyStories の学習データ** — 3 つの `stories` モデルに使われたデータセットは、CDLA-Sharing-1.0 で別途配布されています。[データセット](https://huggingface.co/datasets/roneneldan/TinyStories) · [ライセンス](https://cdla.dev/sharing-1-0/)

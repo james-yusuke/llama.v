@@ -69,11 +69,13 @@ After building, run the following command. The CLI reports the selected GPU on s
 
 ## Model support
 
-- Single-file, little-endian GGUF v3 models with dense `llama` or `qwen2` layers, or `llama` layers with top-K routed experts. All use full attention and full-dimensional unscaled RoPE. Tokenizers include Llama SentencePiece and byte-level BPE for SmolLM and Qwen2.
-- F32, F16, Q4_0, and Q8_0 weights. The CPU reads quantized matrices from the memory-mapped GGUF. Vulkan uploads packed blocks and decodes them during the matrix-vector product.
-- GGUF files, decoded CPU weights, and Vulkan weight data each have a 768 MiB limit. The KV cache has a 128 MiB limit.
+- Single-file, little-endian GGUF v3 with `llama`, `qwen2`, `qwen3`, `qwen3moe`, or text-only `qwen35` layers. Qwen3.5 alternates gated full attention with Gated DeltaNet. The CPU updates its recurrent state, and either backend can run the projections.
+- F32, F16, Q4_0, Q4_1, Q8_0, Q4_K, Q5_K, and Q6_K weights. The CPU reads quantized matrices from the memory-mapped GGUF. Vulkan uploads packed blocks and decodes them during the matrix-vector product.
+- GGUF files and Vulkan weights each have a 12 GiB limit. Decoded CPU weights have a 768 MiB limit, and the combined attention and recurrent cache has a 128 MiB limit. Start Qwen3.5 with `-c 256` for short prompts.
+- Qwen3.5 0.8B, 2B, 4B, and 9B text models, Qwen3 0.6B, and DeepSeek-R1-Distill-Qwen 1.5B were tested on CPU and on Apple M4 with Vulkan. [Model downloads and examples](models/README.md)
 - CPU and Apple M4 GPU outputs were checked against llama.cpp for `stories260K`, four variants of `stories15M`, and Q8_0 builds of `stories42M`, `SmolLM2-135M`, and `SmolLM2-135M-Instruct`.
 - The official `Qwen2.5-0.5B-Instruct` Q4_0 and the `Tiny-Moe` Q8_0 conversion were tested on CPU and on Apple M4 with Vulkan. [Model downloads and examples](models/README.md)
+- `Loggenix MoE 0.12B-A0.08B` v2 Q8_0 was tested on CPU and on Apple M4 with Vulkan. The published model routes each token to two of its eight experts. [Loggenix download and example](models/README.md#download-and-run)
 
 ## License
 

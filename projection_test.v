@@ -58,3 +58,43 @@ fn test_packed_projections_match_f32() ! {
 		}
 	}
 }
+
+fn test_mixed_ggml_formats_match_known_values() ! {
+	mut backend := Projector(CpuProjector{})
+	$if vulkan ? {
+		backend = new_gpu_projector()!
+	}
+	defer { backend.close() }
+	for kind in [WeightKind.q4_1, .q4_k, .q5_k, .q6_k] {
+		cols := kind.block_elements()
+		mut packed := []u8{len: kind.block_bytes()}
+		mut expected := []f32{}
+		if kind == .q4_1 {
+			packed[1], packed[3] = u8(0x38), u8(0x34)
+			for i in 4 .. packed.len { packed[i] = 0x21 }
+			expected = []f32{len: cols, init: if index < 16 { f32(0.75) } else { f32(1.25) }}
+		} else if kind == .q6_k {
+			packed[209] = 0x3c
+			for i in 0 .. 128 { packed[i] = 0x21 }
+			for i in 128 .. 192 { packed[i] = 0xaa }
+			for i in 192 .. 208 { packed[i] = 1 }
+			expected = []f32{len: cols, init: f32(1 + index % 128 / 64)}
+		} else {
+			packed[1], packed[3] = u8(0x3c), u8(0x3c)
+			for i in 4 .. 12 { packed[i] = 1 }
+			for i in 12 .. 16 { packed[i] = 0x11 }
+			if kind == .q5_k {
+				for i in 16 .. 48 { packed[i] = 0xaa }
+			}
+			for i in packed.len - 128 .. packed.len { packed[i] = 0x32 }
+			high := if kind == .q5_k { f32(18) } else { f32(2) }
+			expected = []f32{len: cols, init: if index / 32 % 2 == 0 { f32(1) } else { high }}
+		}
+		weight := matrix_from_weights(packed, kind, 1, cols)
+		assert weight.row(0) == expected
+		input := []f32{len: cols, init: f32(index % 11 - 5)}
+		mut sum := f32(0)
+		for i, value in expected { sum += value * input[i] }
+		assert backend.project(weight, input)! == [sum]
+	}
+}

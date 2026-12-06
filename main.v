@@ -108,11 +108,11 @@ fn run(opts Options) ! {
 	if !os.is_file(opts.model) {
 		return error('model file not found: ${opts.model}')
 	}
-	mut mapping := os.mmap_open(opts.model, .read_only)!
+	mut mapping := map_model(opts.model)!
 	defer {
 		mapping.close()
 	}
-	g := read_gguf(unsafe { mapping.bytes() })!
+	g := read_gguf_region(mapping.data, mapping.size)!
 	model := load_model(&g, opts.gpu)!
 	context := if opts.context == 0 { model.config.context } else { opts.context }
 	if context > model.config.context {

@@ -13,10 +13,22 @@ enum WeightKind {
 	fp16
 	q4_0
 	q8_0
+	q4_1
+	q4_k
+	q5_k
+	q6_k
 }
 
 fn (kind WeightKind) is_quantized() bool {
-	return kind == .q4_0 || kind == .q8_0
+	return kind.block_elements() > 1
+}
+
+fn (kind WeightKind) block_elements() int {
+	return match kind {
+		.fp32, .fp16 { 1 }
+		.q4_0, .q4_1, .q8_0 { quant_block_size }
+		.q4_k, .q5_k, .q6_k { 256 }
+	}
 }
 
 fn (kind WeightKind) block_bytes() int {
@@ -25,6 +37,10 @@ fn (kind WeightKind) block_bytes() int {
 		.fp16 { 2 }
 		.q4_0 { q4_block_bytes }
 		.q8_0 { q8_block_bytes }
+		.q4_1 { 20 }
+		.q4_k { 144 }
+		.q5_k { 176 }
+		.q6_k { 210 }
 	}
 }
 
@@ -57,7 +73,7 @@ fn (w &WeightMatrix) row(index int) []f32 {
 		offset := index * w.cols
 		return w.dense.data.data[offset..offset + w.cols].clone()
 	}
-	stride := w.cols / quant_block_size * w.kind.block_bytes()
+	stride := w.cols / w.kind.block_elements() * w.kind.block_bytes()
 	offset := index * stride
 	mut out := []f32{len: w.cols}
 	decode_weights(w.packed[offset..offset + stride], w.kind, mut out)
@@ -110,6 +126,11 @@ fn decode_weights(data []u8, kind WeightKind, mut out []f32) {
 				for i in 0 .. quant_block_size {
 					out[block * quant_block_size + i] = scale * f32(i8(data[base + 2 + i]))
 				}
+			}
+		}
+		.q4_1, .q4_k, .q5_k, .q6_k {
+			for block in 0 .. out.len / kind.block_elements() {
+				decode_quant_block(data, block * kind.block_bytes(), kind, mut out, block * kind.block_elements())
 			}
 		}
 	}

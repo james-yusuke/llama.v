@@ -20,28 +20,75 @@ uint byte_at(uint offset) {
     return (weights.words[offset / 4u] >> (8u * (offset % 4u))) & 255u;
 }
 
+float fp16_at(uint offset) {
+    return unpackHalf2x16(weights.words[offset / 4u] >> (8u * (offset % 4u))).x;
+}
+
+float dot_k_block(uint offset, uint column, uint lane) {
+    float sum = 0.0;
+    if (shape.block_bytes == 210u) {
+        float d = fp16_at(offset + 208u);
+        for (uint group = 0u; group < 8u; ++group) {
+            uint half_block = group / 4u;
+            uint low = byte_at(offset + half_block * 64u + (group % 2u) * 32u + lane);
+            uint high = byte_at(offset + 128u + half_block * 32u + lane);
+            uint value = ((low >> (4u * (group % 4u / 2u))) & 15u) |
+                         (((high >> (2u * (group % 4u))) & 3u) << 4u);
+            int scale = int(byte_at(offset + 192u + group * 2u + lane / 16u) ^ 128u) - 128;
+            sum += d * float(scale) * float(int(value) - 32) * input_vector.values[column + group * 32u + lane];
+        }
+    } else {
+        bool q5 = shape.block_bytes == 176u;
+        float d = fp16_at(offset);
+        float dmin = fp16_at(offset + 2u);
+        uint low = offset + (q5 ? 48u : 16u);
+        for (uint group = 0u; group < 8u; ++group) {
+            uint scale;
+            uint minimum;
+            if (group < 4u) {
+                scale = byte_at(offset + 4u + group) & 63u;
+                minimum = byte_at(offset + 8u + group) & 63u;
+            } else {
+                uint packed = byte_at(offset + 8u + group);
+                scale = (packed & 15u) | ((byte_at(offset + group) >> 6u) << 4u);
+                minimum = (packed >> 4u) | ((byte_at(offset + 4u + group) >> 6u) << 4u);
+            }
+            uint packed = byte_at(low + (group / 2u) * 32u + lane);
+            uint value = (packed >> (4u * (group % 2u))) & 15u;
+            if (q5) {
+                value |= ((byte_at(offset + 16u + lane) >> group) & 1u) << 4u;
+            }
+            float weight = d * float(scale) * float(value) - dmin * float(minimum);
+            sum += weight * input_vector.values[column + group * 32u + lane];
+        }
+    }
+    return sum;
+}
+
 void main() {
     uint local = gl_LocalInvocationID.x;
     uint row = gl_WorkGroupID.x * 8u + local / 32u;
     uint lane = local % 32u;
     float sum = 0.0;
     if (row < shape.rows) {
-        bool q4 = shape.block_bytes == 18u;
         uint start = row * shape.blocks_per_row * shape.block_bytes;
         for (uint block = 0u; block < shape.blocks_per_row; ++block) {
             uint offset = start + block * shape.block_bytes;
-            // The FP16 scale starts on an even byte for both block formats.
-            uint scale_word = weights.words[offset / 4u] >> (8u * (offset % 4u));
-            float scale = unpackHalf2x16(scale_word).x;
-            int value;
-            if (q4) {
-                uint packed = byte_at(offset + 2u + lane % 16u);
-                value = int((packed >> (4u * (lane / 16u))) & 15u) - 8;
+            if (shape.block_bytes >= 144u) {
+                sum += dot_k_block(offset, block * 256u, lane);
             } else {
-                uint packed = byte_at(offset + 2u + lane);
-                value = int(packed ^ 128u) - 128;
+                float d = fp16_at(offset);
+                float weight;
+                if (shape.block_bytes == 34u) {
+                    weight = d * float(int(byte_at(offset + 2u + lane) ^ 128u) - 128);
+                } else {
+                    bool q4_1 = shape.block_bytes == 20u;
+                    uint packed = byte_at(offset + (q4_1 ? 4u : 2u) + lane % 16u);
+                    int value = int((packed >> (4u * (lane / 16u))) & 15u);
+                    weight = q4_1 ? d * float(value) + fp16_at(offset + 2u) : d * float(value - 8);
+                }
+                sum += weight * input_vector.values[block * 32u + lane];
             }
-            sum += scale * float(value) * input_vector.values[block * 32u + lane];
         }
     }
 

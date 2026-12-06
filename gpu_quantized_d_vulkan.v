@@ -61,7 +61,7 @@ fn (mut backend GpuProjector) project_packed(weight &WeightMatrix, input &vtl.Vu
 	}
 	device := backend.anchor.data.data.device
 	block_bytes := weight.kind.block_bytes()
-	blocks_per_row := weight.cols / quant_block_size
+	blocks_per_row := weight.cols / weight.kind.block_elements()
 	row_bytes := blocks_per_row * block_bytes
 	rows_per_buffer := math.min(packed_buffer_limit / row_bytes, weight.rows)
 	key := u64(voidptr(weight))

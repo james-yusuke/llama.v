@@ -6,6 +6,7 @@ import strings
 enum BpePreTokenizer {
 	smollm
 	qwen2
+	qwen35
 }
 
 struct BpeVocabulary {
@@ -20,13 +21,19 @@ fn new_bpe_tokenizer(g &Gguf, tokens []string, types []i32) !Tokenizer {
 	pre_name := g.value[string]('tokenizer.ggml.pre')!
 	pre := match pre_name {
 		'smollm' { BpePreTokenizer.smollm }
-		'qwen2' { BpePreTokenizer.qwen2 }
+		'qwen2', 'deepseek-r1-qwen' { BpePreTokenizer.qwen2 }
+		'qwen35' { BpePreTokenizer.qwen35 }
 		else { return error('unsupported GPT-2 BPE pre-tokenizer: ${pre_name}') }
 	}
 	if g.optional[bool]('tokenizer.ggml.add_space_prefix', false)! {
 		return error('unsupported GPT-2 BPE space prefix setting')
 	}
-	bos := g.value[u32]('tokenizer.ggml.bos_token_id')!
+	add_bos := g.optional[bool]('tokenizer.ggml.add_bos_token', false)!
+	bos := if add_bos {
+		g.value[u32]('tokenizer.ggml.bos_token_id')!
+	} else {
+		g.optional[u32]('tokenizer.ggml.bos_token_id', 0)!
+	}
 	eos := g.value[u32]('tokenizer.ggml.eos_token_id')!
 	if bos >= u32(tokens.len) || eos >= u32(tokens.len) {
 		return error('invalid GGUF special token ID')
@@ -82,7 +89,7 @@ fn new_bpe_tokenizer(g &Gguf, tokens []string, types []i32) !Tokenizer {
 		vocab:   vocab
 		bos:     int(bos)
 		eos:     int(eos)
-		add_bos: g.optional[bool]('tokenizer.ggml.add_bos_token', false)!
+		add_bos: add_bos
 		bpe:     BpeVocabulary{ pre: pre, ranks: ranks, alphabet: alphabet, bytes: bytes, special: special }
 	}
 }
@@ -127,6 +134,7 @@ fn (t &Tokenizer) append_bpe_text(text string, bpe &BpeVocabulary, context int, 
 		end := match bpe.pre {
 			.smollm { smollm_chunk_end(text, start) }
 			.qwen2 { qwen2_chunk_end(text, start) }
+			.qwen35 { qwen_chunk_end(text, start, true) }
 		}
 		mut word := strings.new_builder(2 * (end - start))
 		for pos in start .. end {
@@ -219,9 +227,20 @@ fn smollm_chunk_end(text string, start int) int {
 // Qwen2 allows a single prefix character before a run of letters, splits
 // numbers individually, and keeps line breaks attached to punctuation or spaces.
 fn qwen2_chunk_end(text string, start int) int {
+	return qwen_chunk_end(text, start, false)
+}
+
+fn qwen_character_class(character rune, include_marks bool) CharacterClass {
+	if include_marks && is_unicode_mark(u32(character)) {
+		return .letter
+	}
+	return character_class(character)
+}
+
+fn qwen_chunk_end(text string, start int, include_marks bool) int {
 	first, width := utf8.decode_rune_at(text, start)
 	mut end := start + width
-	class := character_class(first)
+	class := qwen_character_class(first, include_marks)
 	if class == .number {
 		return end
 	}
@@ -232,11 +251,11 @@ fn qwen2_chunk_end(text string, start int) int {
 		}
 	}
 	next, next_width := utf8.decode_rune_at(text, end)
-	next_class := character_class(next)
+	next_class := qwen_character_class(next, include_marks)
 	if class == .letter || (first != `\r` && first != `\n` && next_class == .letter) {
 		for end < text.len {
 			letter, size := utf8.decode_rune_at(text, end)
-			if !utf8.is_letter(letter) {
+			if qwen_character_class(letter, include_marks) != .letter {
 				break
 			}
 			end += size
@@ -246,7 +265,7 @@ fn qwen2_chunk_end(text string, start int) int {
 	if class == .other || (first == ` ` && next_width > 0 && next_class == .other) {
 		for end < text.len {
 			symbol, size := utf8.decode_rune_at(text, end)
-			if character_class(symbol) != .other {
+			if qwen_character_class(symbol, include_marks) != .other {
 				break
 			}
 			end += size

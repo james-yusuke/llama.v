@@ -3,8 +3,9 @@ module main
 import encoding.binary
 import math
 
-const model_byte_limit = 768 * 1024 * 1024
+const model_byte_limit = u64(12) * 1024 * 1024 * 1024
 const f32_weight_byte_limit = 768 * 1024 * 1024
+const gguf_header_limit = 64 * 1024 * 1024
 
 type Metadata = []f32 | []i32 | []string | SkippedMetadata | bool | f32 | string | u32
 
@@ -25,10 +26,10 @@ struct TensorInfo {
 }
 
 struct Gguf {
-	data    []u8
+	data    &u8 = unsafe { nil }
 	meta    map[string]Metadata
 	tensors map[string]TensorInfo
-	start   int
+	start   u64
 }
 
 fn (mut r Reader) take(n u64) ![]u8 {
@@ -142,11 +143,13 @@ fn (g &Gguf) optional[T](key string, fallback T) !T {
 	return fallback
 }
 
-fn read_gguf(data []u8) !Gguf {
-	if data.len > model_byte_limit {
-		return error('GGUF file exceeds the 768 MiB limit')
+fn read_gguf_region(data &u8, size u64) !Gguf {
+	if size > model_byte_limit {
+		return error('GGUF file exceeds the 12 GiB limit')
 	}
-	mut r := Reader{ data: data }
+	// Only expose the metadata prefix as a V array. Weight offsets are 64 bit.
+	header_size := if size < gguf_header_limit { int(size) } else { gguf_header_limit }
+	mut r := Reader{ data: unsafe { voidptr(data).vbytes(header_size) } }
 	if r.take(4)!.bytestr() != 'GGUF' || r.uint32()! != 3 {
 		return error('expected a little-endian GGUF v3 file')
 	}
@@ -185,7 +188,7 @@ fn read_gguf(data []u8) !Gguf {
 		mut count := u64(1)
 		for _ in 0 .. int(dimensions) {
 			dimension := r.uint64()!
-			if dimension == 0 || dimension > u64(f32_weight_byte_limit / 4) / count {
+			if dimension == 0 || dimension > u64(max_int) / count {
 				return error('invalid dimensions for tensor ${name}')
 			}
 			count *= dimension
@@ -196,19 +199,25 @@ fn read_gguf(data []u8) !Gguf {
 			0 { WeightKind.fp32 }
 			1 { WeightKind.fp16 }
 			2 { WeightKind.q4_0 }
+			3 { WeightKind.q4_1 }
 			8 { WeightKind.q8_0 }
+			12 { WeightKind.q4_k }
+			13 { WeightKind.q5_k }
+			14 { WeightKind.q6_k }
 			else { return error('unsupported GGML type ${type_id} for tensor ${name}') }
 		}
 		offset := r.uint64()!
 		if offset % alignment != 0 {
 			return error('invalid offset alignment for tensor ${name}')
 		}
-		if kind.is_quantized() && shape[0] % quant_block_size != 0 {
+		if shape[0] % kind.block_elements() != 0 {
 			return error('invalid quantized row width for tensor ${name}')
 		}
-		blocks := if kind.is_quantized() { int(count / quant_block_size) } else { int(count) }
-		size := blocks * kind.block_bytes()
-		tensors[name] = TensorInfo{ shape: shape, kind: kind, offset: offset, size: size, count: int(count) }
+		tensor_size := count / u64(kind.block_elements()) * u64(kind.block_bytes())
+		if tensor_size > u64(max_int) {
+			return error('tensor ${name} exceeds the supported byte range')
+		}
+		tensors[name] = TensorInfo{ shape: shape, kind: kind, offset: offset, size: int(tensor_size), count: int(count) }
 	}
 	align := int(alignment)
 	start := (r.pos + align - 1) / align * align
@@ -219,13 +228,13 @@ fn read_gguf(data []u8) !Gguf {
 	ranges.sort(a.offset < b.offset)
 	mut end := u64(0)
 	for info in ranges {
-		bytes_left := u64(r.data.len - start)
+		bytes_left := size - u64(start)
 		if info.offset < end || info.offset > bytes_left || u64(info.size) > bytes_left - info.offset {
 			return error('invalid GGUF tensor data range at offset ${info.offset}')
 		}
 		end = info.offset + u64(info.size)
 	}
-	return Gguf{ data: data, meta: meta, tensors: tensors, start: start }
+	return Gguf{ data: data, meta: meta, tensors: tensors, start: u64(start) }
 }
 
 fn (g &Gguf) check_weight_budget(gpu bool) ! {
@@ -243,8 +252,8 @@ fn (g &Gguf) check_weight_budget(gpu bool) ! {
 	if decoded_bytes > f32_weight_byte_limit {
 		return error('decoded F32 weights exceed the 768 MiB limit')
 	}
-	if gpu_bytes > u64(model_byte_limit) {
-		return error('Vulkan weight data exceeds the 768 MiB limit')
+	if gpu_bytes > model_byte_limit {
+		return error('Vulkan weight data exceeds the 12 GiB limit')
 	}
 }
 
@@ -258,8 +267,7 @@ fn (g &Gguf) tensor_info(name string, expected []int) !TensorInfo {
 }
 
 fn (g &Gguf) tensor_bytes(info TensorInfo) []u8 {
-	start := g.start + int(info.offset)
-	return g.data[start..start + info.size]
+	return unsafe { voidptr(g.data + (g.start + info.offset)).vbytes(info.size) }
 }
 
 fn (g &Gguf) vector(name string, cols int) ![]f32 {

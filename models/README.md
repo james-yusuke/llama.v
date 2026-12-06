@@ -12,7 +12,8 @@ flowchart LR
     choose -->|"Story completion"| stories["stories15M or stories42M"]
     choose -->|"Text completion"| base["SmolLM2-135M"]
     choose -->|"Answer a prompt"| chat["SmolLM2-135M-Instruct<br/>Qwen2.5-0.5B-Instruct"]
-    choose -->|"Try MoE inference"| moe["Tiny-Moe"]
+    choose -->|"Try MoE inference"| moe["Loggenix MoE (2 of 8)<br/>Tiny-Moe (2 of 2)"]
+    choose -->|"Try Qwen or DeepSeek distill"| modern["Qwen3.5 0.8B–9B<br/>Qwen3 0.6B<br/>DeepSeek-R1-Distill-Qwen 1.5B"]
 ```
 
 | GGUF file | Weights | Size |
@@ -26,6 +27,13 @@ flowchart LR
 | `SmolLM2-135M-Instruct-Q8_0.gguf` | Q8_0 | 144.8 MB |
 | `qwen2.5-0.5b-instruct-q4_0.gguf` | Q4_0 | 428.7 MB |
 | `Tiny-Moe.Q8_0.gguf` | Q8_0 | 157.3 MB |
+| `loggenix-moe-0.12B-A0.08B-v2.Q8_0.gguf` | Q8_0 | 147.8 MB |
+| `Qwen3.5-0.8B-Q4_0.gguf` | Q4_0 | 507.2 MB |
+| `Qwen3.5-2B-Q4_0.gguf` | Q4_0 | 1.21 GB |
+| `Qwen3.5-4B-Q4_0.gguf` | Q4_0 | 2.58 GB |
+| `Qwen3.5-9B-Q4_0.gguf` | Q4_0 | 5.38 GB |
+| `Qwen3-0.6B-Q8_0.gguf` | Q8_0 | 639.4 MB |
+| `DeepSeek-R1-Distill-Qwen-1.5B-Q4_0.gguf` | Q4_0 | 1.07 GB |
 
 ## Download and run
 
@@ -115,6 +123,76 @@ curl -fL "https://huggingface.co/mradermacher/Tiny-Moe-GGUF/resolve/$revision/$f
 
 </details>
 
+<details>
+<summary>Loggenix MoE 0.12B-A0.08B v2</summary>
+
+The published Qwen3 MoE checkpoint selects two of eight experts per token in each layer. Use a Vulkan build for `--gpu`. Omit `--gpu` to run on CPU. [Vulkan build instructions](../README.md#run-on-gpu)
+
+```sh
+revision=25e996f18dc6577e8740e48005de7a9407503a1c
+source_file=loggenix-moe-0.12B-A0.08B-e5-lr5e4-b16-3060-v2-finetuned.Q8_0.gguf
+file=loggenix-moe-0.12B-A0.08B-v2.Q8_0.gguf
+curl -fL "https://huggingface.co/mradermacher/loggenix-moe-0.12B-A0.08B-e5-lr5e4-b16-3060-v2-finetuned-GGUF/resolve/$revision/$source_file" \
+  -o "models/$file"
+./llama-v --gpu -m "models/$file" -n 22 \
+  -p $'<|im_start|>user\nWhat is 2 + 2?<|im_end|>\n<|im_start|>assistant\n<think>\n\n</think>\n\n'
+```
+
+</details>
+
+<details>
+<summary>Qwen3.5 0.8B / 2B / 4B / 9B</summary>
+
+Set `size` to `0.8B`, `2B`, `4B`, or `9B`. Use a Vulkan build for the example. Omit `--gpu` to run on CPU. [Vulkan build instructions](../README.md#run-on-gpu)
+
+```sh
+size=0.8B
+case "$size" in
+  0.8B) revision=6ab461498e2023f6e3c1baea90a8f0fe38ab64d0 ;;
+  2B)   revision=f6d5376be1edb4d416d56da11e5397a961aca8ae ;;
+  4B)   revision=e87f176479d0855a907a41277aca2f8ee7a09523 ;;
+  9B)   revision=3885219b6810b007914f3a7950a8d1b469d598a5 ;;
+esac
+model="Qwen3.5-$size"
+file="$model-Q4_0.gguf"
+curl -fL "https://huggingface.co/unsloth/$model-GGUF/resolve/$revision/$file" -o "models/$file"
+./llama-v --gpu -m "models/$file" -c 256 -n 32 \
+  -p $'<|im_start|>user\nWhat is 2 + 2?<|im_end|>\n<|im_start|>assistant\n<think>\n\n</think>\n\n'
+```
+
+</details>
+
+<details>
+<summary>Qwen3 0.6B</summary>
+
+This example uses the small Qwen3 model with a prompt that skips the thinking block.
+
+```sh
+revision=23749fefcc72300e3a2ad315e1317431b06b590a
+file=Qwen3-0.6B-Q8_0.gguf
+curl -fL "https://huggingface.co/Qwen/Qwen3-0.6B-GGUF/resolve/$revision/$file" -o "models/$file"
+./llama-v --gpu -m "models/$file" -c 256 -n 32 \
+  -p $'<|im_start|>user\nWhat is 2 + 2?<|im_end|>\n<|im_start|>assistant\n<think>\n\n</think>\n\n'
+```
+
+</details>
+
+<details>
+<summary>DeepSeek-R1-Distill-Qwen 1.5B</summary>
+
+This DeepSeek-R1 distill uses a Qwen2.5 base. The prompt includes the marker that starts its reasoning block.
+
+```sh
+revision=9cc28b17e86fa2415fcb070f8ee5ec27c965aa61
+file=DeepSeek-R1-Distill-Qwen-1.5B-Q4_0.gguf
+curl -fL "https://huggingface.co/bartowski/DeepSeek-R1-Distill-Qwen-1.5B-GGUF/resolve/$revision/$file" \
+  -o "models/$file"
+./llama-v --gpu -m "models/$file" -c 256 -n 64 --temp 0.6 --seed 42 \
+  -p $'<｜User｜>What is 2 + 2?<｜Assistant｜><think>\n'
+```
+
+</details>
+
 ## Sources and licenses
 
 - **stories260K** — The original model and its custom 512-token SentencePiece vocabulary are listed as MIT. The bundled little-endian conversion from ggml-org-dev matches the original `tok512.bin` vocabulary and scores. SHA-256 `270cba1bd5109f42d03350f60406024560464db173c0e387d91f0426d3bd256d`. [Original model](https://huggingface.co/karpathy/tinyllamas/tree/0bd21da7698eaf29a0d7de3992de8a46ef624add/stories260K) · [Training and vocabulary](https://huggingface.co/karpathy/tinyllamas/blob/0bd21da7698eaf29a0d7de3992de8a46ef624add/stories260K/readme.md) · [GGUF revision](https://huggingface.co/ggml-org-dev/stories260K/tree/4fb9893521c60d5a5aea336c7d60e1c09dd39d4c) · [MIT License](licenses/karpathy-MIT.txt)
@@ -122,4 +200,6 @@ curl -fL "https://huggingface.co/mradermacher/Tiny-Moe-GGUF/resolve/$revision/$f
 - **SmolLM2-135M and SmolLM2-135M-Instruct** — Both originals and the listed GGUF conversions are marked Apache-2.0. [Base original](https://huggingface.co/HuggingFaceTB/SmolLM2-135M) · [Base GGUF](https://huggingface.co/mradermacher/SmolLM2-135M-GGUF) · [Instruct original](https://huggingface.co/HuggingFaceTB/SmolLM2-135M-Instruct) · [Instruct GGUF](https://huggingface.co/bartowski/SmolLM2-135M-Instruct-GGUF)
 - **Qwen2.5-0.5B-Instruct** — Qwen publishes the original and the official GGUF under Apache-2.0. SHA-256 `7671c0c304e6ce5a7fc577bcb12aba01e2c155cc2efd29b2213c95b18edaf6ed`. [Original model](https://huggingface.co/Qwen/Qwen2.5-0.5B-Instruct) · [Official GGUF](https://huggingface.co/Qwen/Qwen2.5-0.5B-Instruct-GGUF)
 - **Tiny-Moe** — Corianas's original and mradermacher's GGUF are listed as CC BY-NC 4.0. SHA-256 `dd184a47f3fdfb9af47b84519852ca13c3edd74e96af9da361246f62225046d2`. [Original model](https://huggingface.co/Corianas/Tiny-Moe) · [GGUF](https://huggingface.co/mradermacher/Tiny-Moe-GGUF) · [License](https://creativecommons.org/licenses/by-nc/4.0/)
+- **Loggenix MoE 0.12B-A0.08B v2** — The original and mradermacher's GGUF are listed as Apache-2.0. SHA-256 `3da69512d5b11ac8842a1393ef1db7e9172e2e5b6b8a0cb1eb5e977f9f44c1b4`. [Original model](https://huggingface.co/kshitijthakkar/loggenix-moe-0.12B-A0.08B-e5-lr5e4-b16-3060-v2-finetuned) · [GGUF](https://huggingface.co/mradermacher/loggenix-moe-0.12B-A0.08B-e5-lr5e4-b16-3060-v2-finetuned-GGUF)
+- **Qwen3.5, Qwen3, and DeepSeek-R1 distill** — Qwen3.5 and Qwen3 are listed as Apache-2.0. DeepSeek lists the distill as MIT and identifies its Qwen2.5 base as Apache-2.0. [Qwen3.5](https://huggingface.co/Qwen/Qwen3.5-9B) · [Qwen3 GGUF](https://huggingface.co/Qwen/Qwen3-0.6B-GGUF) · [DeepSeek licensing](https://huggingface.co/deepseek-ai/DeepSeek-R1-Distill-Qwen-1.5B#7-license) · [DeepSeek distill GGUF](https://huggingface.co/bartowski/DeepSeek-R1-Distill-Qwen-1.5B-GGUF)
 - **TinyStories training data** — The dataset used by the three `stories` models is published separately under CDLA-Sharing-1.0. [Dataset](https://huggingface.co/datasets/roneneldan/TinyStories) · [License](https://cdla.dev/sharing-1-0/)

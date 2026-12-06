@@ -1,5 +1,17 @@
 module main
 
+fn test_qwen35_keeps_combining_marks_with_letters() {
+	text := 'é_ภาษา 42'
+	mut pieces := []string{}
+	for start := 0; start < text.len; {
+		end := qwen_chunk_end(text, start, true)
+		pieces << text[start..end]
+		start = end
+	}
+	assert pieces == ['é', '_ภาษา', ' ', '4', '2']
+	assert qwen2_chunk_end(text, 0) == 1
+}
+
 fn test_smollm_pretokenization_boundaries() {
 	text := "It's  42\t日本 😀\r\n"
 	mut chunks := []string{}

@@ -13,12 +13,59 @@ fn test_rope_pairs_within_each_head() {
 	assert split_half == [f32(-3), 2, 1, 4, -7, 6, 5, 8]
 }
 
+fn test_qwen3_moe_uses_expert_and_attention_widths() ! {
+	g := Gguf{
+		meta: {
+			'qwen3moe.embedding_length':                 Metadata(u32(4))
+			'qwen3moe.feed_forward_length':              u32(24)
+			'qwen3moe.expert_feed_forward_length':       u32(16)
+			'qwen3moe.attention.head_count':             u32(2)
+			'qwen3moe.attention.head_count_kv':          u32(1)
+			'qwen3moe.attention.key_length':             u32(4)
+			'qwen3moe.attention.value_length':           u32(4)
+			'qwen3moe.block_count':                      u32(1)
+			'qwen3moe.context_length':                   u32(32)
+			'qwen3moe.attention.layer_norm_rms_epsilon': f32(0.000001)
+			'qwen3moe.expert_count':                     u32(8)
+			'qwen3moe.expert_used_count':                u32(2)
+		}
+	}
+	c := read_config(&g, 'qwen3moe')!
+	assert c.hidden == 16 && c.q_size == 8 && c.kv_size == 4
+	assert c.expert_count == 8 && c.experts_used == 2
+	assert c.rope_layout == .split_half
+	query := []f32{len: c.q_size}
+	keys := []f32{len: c.kv_size}
+	values := [f32(1), 2, 3, 4]
+	assert attention(query, keys, values, c, 0) == [f32(1), 2, 3, 4, 1, 2, 3, 4]
+}
+
+fn test_qk_norm_uses_each_heads_own_rms() {
+	mut heads := [f32(2), -2, 4, 4]
+	rms_norm_heads(mut heads, [f32(2), 3], 0)
+	assert heads == [f32(2), -3, 2, 3]
+}
+
+fn test_partial_rope_leaves_the_tail_untouched() {
+	mut head := [f32(1), 2, 3, 4, 5, 6, 7, 8]
+	rotate(mut head, head.len, .split_half, [f32(0), 1], [f32(1), 0])
+	assert head == [f32(-3), 2, 1, 4, 5, 6, 7, 8]
+}
+
+fn test_delta_state_tracks_previous_tokens() {
+	mut state := [f32(4), 2, 0, 0]
+	mut out := [f32(0), 0]
+	delta_step([f32(1), 0], [f32(1), 0], [f32(0), 4], 0.5, 0.5, mut state, mut out)
+	assert state == [f32(1), 2.5, 0, 0]
+	assert out == [f32(1), 2.5]
+}
+
 fn test_bundled_model_matches_llama_cpp_greedy_generation() ! {
-	mut mapping := os.mmap_open(os.join_path(@VMODROOT, 'models', 'stories260K.gguf'), .read_only)!
+	mut mapping := map_model(os.join_path(@VMODROOT, 'models', 'stories260K.gguf'))!
 	defer {
 		mapping.close()
 	}
-	g := read_gguf(unsafe { mapping.bytes() })!
+	g := read_gguf_region(mapping.data, mapping.size)!
 	model := load_model(&g, false)!
 	prompt := model.tokenizer.encode('Once upon a time', 16)!
 	steps := 8
@@ -63,13 +110,15 @@ fn test_weight_budget_keeps_quantized_matrices_packed_on_vulkan() ! {
 fn test_vulkan_weight_budget_counts_packed_bytes_and_f16_expansion() ! {
 	count := f32_weight_byte_limit / 4
 	dense := TensorInfo{ shape: [32, count / 32], count: count, kind: .fp16, size: count * 2 }
-	packed := TensorInfo{ shape: [32, 1, 2], count: 64, kind: .q4_0, size: 2 * q4_block_bytes }
-	g := Gguf{
-		tensors: {
-			'dense':  dense
-			'packed': packed
-		}
+	rows := f32_weight_byte_limit / (2 * q8_block_bytes)
+	packed := TensorInfo{ shape: [32, rows, 2], count: 64 * rows, kind: .q8_0, size: 2 * q8_block_bytes * rows }
+	mut tensors := {
+		'dense': dense
 	}
+	for i in 0 .. 16 {
+		tensors['packed.${i}'] = packed
+	}
+	g := Gguf{ tensors: tensors }
 	g.check_weight_budget(false)!
 	mut rejected := false
 	g.check_weight_budget(true) or {

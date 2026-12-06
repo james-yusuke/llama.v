@@ -13,26 +13,36 @@ struct Config {
 	heads        int
 	kv_heads     int
 	head_size    int
+	q_size       int
 	kv_size      int
 	layers       int
 	context      int
 	epsilon      f32
 	rope_base    f32
+	rope_width   int
 	rope_layout  RopeLayout
 	expert_count int
 	experts_used int
 	expert_scale f32
+	delta        DeltaConfig
+}
+
+struct AttentionWeights {
+	wq     &WeightMatrix = unsafe { nil }
+	wk     &WeightMatrix = unsafe { nil }
+	wv     &WeightMatrix = unsafe { nil }
+	q_bias []f32
+	k_bias []f32
+	v_bias []f32
+	q_norm []f32
+	k_norm []f32
+	wo     &WeightMatrix = unsafe { nil }
 }
 
 struct Layer {
 	attn_norm []f32
-	wq        &WeightMatrix = unsafe { nil }
-	wk        &WeightMatrix = unsafe { nil }
-	wv        &WeightMatrix = unsafe { nil }
-	q_bias    []f32
-	k_bias    []f32
-	v_bias    []f32
-	wo        &WeightMatrix = unsafe { nil }
+	attention AttentionWeights
+	delta     &DeltaLayer = unsafe { nil }
 	ffn_norm  []f32
 	ffn       FeedForward
 }
@@ -49,40 +59,56 @@ struct Model {
 
 fn read_config(g &Gguf, architecture string) !Config {
 	dim := g.value[u32]('${architecture}.embedding_length')!
-	hidden := g.value[u32]('${architecture}.feed_forward_length')!
+	ffn_length := g.value[u32]('${architecture}.feed_forward_length')!
 	heads := g.value[u32]('${architecture}.attention.head_count')!
 	kv_heads := g.optional[u32]('${architecture}.attention.head_count_kv', heads)!
 	layers := g.value[u32]('${architecture}.block_count')!
 	context := g.value[u32]('${architecture}.context_length')!
 	epsilon := g.value[f32]('${architecture}.attention.layer_norm_rms_epsilon')!
 	rope_base := g.optional[f32]('${architecture}.rope.freq_base', 10000)!
-	if dim == 0 || dim > 8192 || hidden == 0 || hidden > 32768 || heads == 0 || kv_heads == 0
-		|| dim % heads != 0 || heads % kv_heads != 0 || layers == 0 || layers > 128 || context == 0
-		|| context > 131072 || epsilon <= 0 || math.is_nan(epsilon) || math.is_inf(epsilon, 0)
+	if dim == 0 || dim > 8192 || heads == 0 || kv_heads == 0 || heads % kv_heads != 0
+		|| layers == 0 || layers > 128 || context == 0
+		|| context > 262144 || epsilon <= 0 || math.is_nan(epsilon) || math.is_inf(epsilon, 0)
 		|| rope_base <= 0 || math.is_nan(rope_base) || math.is_inf(rope_base, 0) {
 		return error('invalid or unsupported ${architecture} model parameters')
 	}
-	head_size := dim / heads
-	if head_size % 2 != 0 || g.optional[u32]('${architecture}.rope.dimension_count', head_size)! != head_size
-		|| g.optional[u32]('${architecture}.attention.key_length', head_size)! != head_size
-		|| g.optional[u32]('${architecture}.attention.value_length', head_size)! != head_size
+	is_qwen3_moe := architecture == 'qwen3moe'
+	is_qwen35 := architecture == 'qwen35'
+	head_size := g.optional[u32]('${architecture}.attention.key_length', dim / heads)!
+	rope_width := g.optional[u32]('${architecture}.rope.dimension_count', head_size)!
+	q_size := u64(head_size) * heads
+	if head_size == 0 || head_size % 2 != 0 || q_size > u64(f32_weight_byte_limit / 4) / dim
+		|| (architecture in ['llama', 'qwen2'] && q_size != dim)
+		|| rope_width == 0 || rope_width > head_size || rope_width % 2 != 0
+		|| (!is_qwen35 && rope_width != head_size)
+		|| g.optional[u32]('${architecture}.attention.value_length', dim / heads)! != head_size
 		|| g.optional[string]('${architecture}.rope.scaling.type', 'none')! != 'none'
 		|| g.optional[f32]('${architecture}.rope.scale_linear', 1)! != 1
 		|| g.optional[u32]('${architecture}.attention.sliding_window', 0)! != 0 {
-		return error('expected ${architecture} layers with full attention and full, unscaled RoPE')
+		return error('unsupported ${architecture} attention dimensions or RoPE scaling')
 	}
 	expert_count := g.optional[u32]('${architecture}.expert_count', 0)!
 	experts_used := g.optional[u32]('${architecture}.expert_used_count', 0)!
-	if expert_count > 256 || experts_used > expert_count || (expert_count > 0 && experts_used == 0) {
+	if expert_count > 256 || experts_used > expert_count
+		|| ((expert_count > 0 || is_qwen3_moe) && experts_used == 0) {
 		return error('invalid MoE expert counts')
+	}
+	mut hidden := ffn_length
+	if is_qwen3_moe {
+		expert_length := g.optional[u32]('qwen3moe.expert_feed_forward_length', 0)!
+		hidden = if expert_length > 0 { expert_length } else { ffn_length / experts_used }
+	}
+	if hidden == 0 || hidden > 32768 {
+		return error('invalid or unsupported ${architecture} feed-forward width')
 	}
 	mut expert_scale := f32(1)
 	if expert_count > 0 {
-		if architecture != 'llama' || g.optional[u32]('llama.expert_group_count', 0)! > 1
-			|| g.optional[u32]('llama.expert_shared_count', 0)! != 0 {
-			return error('MoE requires Llama layers with ungrouped, routed experts')
+		if architecture !in ['llama', 'qwen3moe']
+			|| g.optional[u32]('${architecture}.expert_group_count', 0)! > 1
+			|| g.optional[u32]('${architecture}.expert_shared_count', 0)! != 0 {
+			return error('MoE requires Llama or Qwen3 MoE layers with ungrouped, routed experts')
 		}
-		scale := g.optional[f32]('llama.expert_weights_scale', 1)!
+		scale := g.optional[f32]('${architecture}.expert_weights_scale', 1)!
 		if scale < 0 || math.is_nan(scale) || math.is_inf(scale, 0) {
 			return error('invalid MoE expert weights scale')
 		}
@@ -96,21 +122,24 @@ fn read_config(g &Gguf, architecture string) !Config {
 		heads:        int(heads)
 		kv_heads:     int(kv_heads)
 		head_size:    int(head_size)
-		kv_size:      int(head_size * kv_heads)
+		q_size:       int(q_size)
+		kv_size:      int(u64(head_size) * kv_heads)
 		layers:       int(layers)
 		context:      int(context)
 		epsilon:      epsilon
 		rope_base:    rope_base
-		rope_layout:  if architecture == 'qwen2' { .split_half } else { .interleaved }
+		rope_width:   int(rope_width)
+		rope_layout:  if architecture == 'llama' { .interleaved } else { .split_half }
 		expert_count: int(expert_count)
 		experts_used: int(experts_used)
 		expert_scale: expert_scale
+		delta:        if is_qwen35 { read_delta_config(g)! } else { DeltaConfig{} }
 	}
 }
 
 fn load_model(g &Gguf, gpu bool) !Model {
 	architecture := g.value[string]('general.architecture')!
-	if architecture !in ['llama', 'qwen2'] {
+	if architecture !in ['llama', 'qwen2', 'qwen3', 'qwen3moe', 'qwen35'] {
 		return error('unsupported model architecture: ${architecture}')
 	}
 	g.check_weight_budget(gpu)!
@@ -125,41 +154,38 @@ fn load_model(g &Gguf, gpu bool) !Model {
 	} else {
 		embedding
 	}
+	is_qwen35 := architecture == 'qwen35'
+	ffn_norm_name := if is_qwen35 { 'post_attention_norm.weight' } else { 'ffn_norm.weight' }
 	has_attention_bias := architecture == 'qwen2'
-	weights_per_layer := 9 + 3 * int(has_attention_bias) + int(c.expert_count > 0)
-	expected_count := 2 + c.layers * weights_per_layer + int(has_output)
+	has_qk_norm := architecture in ['qwen3', 'qwen3moe', 'qwen35']
+	dense_attention_count := 4 + 3 * int(has_attention_bias) + 2 * int(has_qk_norm)
+	mut expected_count := 2 + int(has_output)
 	mut layers := []Layer{cap: c.layers}
 	for i in 0 .. c.layers {
 		prefix := 'blk.${i}.'
+		recurrent := c.delta.recurrent(i)
+		attention_count := if recurrent { 9 } else { dense_attention_count }
+		expected_count += attention_count + 5 + int(c.expert_count > 0)
 		layers << Layer{
 			attn_norm: g.vector(prefix + 'attn_norm.weight', c.dim)!
-			wq:        g.matrix(prefix + 'attn_q.weight', c.dim, c.dim)!
-			wk:        g.matrix(prefix + 'attn_k.weight', c.kv_size, c.dim)!
-			wv:        g.matrix(prefix + 'attn_v.weight', c.kv_size, c.dim)!
-			q_bias:    if has_attention_bias {
-				g.vector(prefix + 'attn_q.bias', c.dim)!
+			attention: if recurrent {
+				AttentionWeights{}
 			} else {
-				[]f32{}
+				load_attention(g, prefix, c, has_attention_bias, has_qk_norm)!
 			}
-			k_bias:    if has_attention_bias {
-				g.vector(prefix + 'attn_k.bias', c.kv_size)!
+			delta:     if recurrent {
+				load_delta_layer(g, prefix, c.dim, c.delta)!
 			} else {
-				[]f32{}
+				unsafe { nil }
 			}
-			v_bias:    if has_attention_bias {
-				g.vector(prefix + 'attn_v.bias', c.kv_size)!
-			} else {
-				[]f32{}
-			}
-			wo:        g.matrix(prefix + 'attn_output.weight', c.dim, c.dim)!
-			ffn_norm:  g.vector(prefix + 'ffn_norm.weight', c.dim)!
+			ffn_norm:  g.vector(prefix + ffn_norm_name, c.dim)!
 			ffn:       load_feed_forward(g, prefix, c)!
 		}
 	}
 	if g.tensors.len != expected_count {
 		return error('model contains tensors outside the supported ${architecture} layout')
 	}
-	mut rope_freq := []f64{len: c.head_size / 2}
+	mut rope_freq := []f64{len: c.rope_width / 2}
 	for i in 0 .. rope_freq.len {
 		rope_freq[i] = math.pow(c.rope_base, -2.0 * f64(i) / c.head_size)
 	}
@@ -174,29 +200,69 @@ fn load_model(g &Gguf, gpu bool) !Model {
 	}
 }
 
+fn load_attention(g &Gguf, prefix string, c Config, has_bias bool, has_qk_norm bool) !AttentionWeights {
+	query_rows := if c.delta.interval > 0 { 2 * c.q_size } else { c.q_size }
+	return AttentionWeights{
+		wq:     g.matrix(prefix + 'attn_q.weight', query_rows, c.dim)!
+		wk:     g.matrix(prefix + 'attn_k.weight', c.kv_size, c.dim)!
+		wv:     g.matrix(prefix + 'attn_v.weight', c.kv_size, c.dim)!
+		wo:     g.matrix(prefix + 'attn_output.weight', c.dim, c.q_size)!
+		q_bias: if has_bias { g.vector(prefix + 'attn_q.bias', c.q_size)! } else { []f32{} }
+		k_bias: if has_bias { g.vector(prefix + 'attn_k.bias', c.kv_size)! } else { []f32{} }
+		v_bias: if has_bias { g.vector(prefix + 'attn_v.bias', c.kv_size)! } else { []f32{} }
+		q_norm: if has_qk_norm {
+			g.vector(prefix + 'attn_q_norm.weight', c.head_size)!
+		} else {
+			[]f32{}
+		}
+		k_norm: if has_qk_norm {
+			g.vector(prefix + 'attn_k_norm.weight', c.head_size)!
+		} else {
+			[]f32{}
+		}
+	}
+}
+
 struct KvCache {
 mut:
-	keys   []f32
-	values []f32
+	keys      []f32
+	values    []f32
+	recurrent []DeltaState
 }
 
 fn new_cache(c Config, positions int) !KvCache {
-	elements := i64(c.layers) * positions * c.kv_size
-	if elements * 2 * sizeof(f32) > 128 * 1024 * 1024 {
-		return error('KV cache exceeds 128 MiB; choose a smaller --ctx-size')
+	attention_layers := if c.delta.interval > 0 { c.layers / c.delta.interval } else { c.layers }
+	elements := i64(attention_layers) * positions * c.kv_size
+	recurrent_elements := i64(c.layers - attention_layers) * (c.delta.history_size() + c.delta.memory_size())
+	if (elements * 2 + recurrent_elements) * sizeof(f32) > 128 * 1024 * 1024 {
+		return error('inference cache exceeds 128 MiB; choose a smaller --ctx-size')
+	}
+	mut recurrent := []DeltaState{len: c.layers}
+	for index in 0 .. c.layers {
+		if c.delta.recurrent(index) {
+			recurrent[index] = DeltaState{
+				history: []f32{len: c.delta.history_size()}
+				memory:  []f32{len: c.delta.memory_size()}
+			}
+		}
 	}
 	return KvCache{
-		keys:   []f32{len: int(elements)}
-		values: []f32{len: int(elements)}
+		keys:      []f32{len: int(elements)}
+		values:    []f32{len: int(elements)}
+		recurrent: recurrent
 	}
 }
 
-fn rms_norm(x []f32, weight []f32, epsilon f32) []f32 {
+fn rms_scale(x []f32, epsilon f32) f32 {
 	mut squares := f64(0)
 	for value in x {
 		squares += f64(value) * value
 	}
-	scale := f32(1.0 / math.sqrt(squares / x.len + epsilon))
+	return f32(1.0 / math.sqrt(squares / x.len + epsilon))
+}
+
+fn rms_norm(x []f32, weight []f32, epsilon f32) []f32 {
+	scale := rms_scale(x, epsilon)
 	mut out := []f32{len: x.len}
 	for i, value in x {
 		out[i] = value * scale * weight[i]
@@ -204,8 +270,17 @@ fn rms_norm(x []f32, weight []f32, epsilon f32) []f32 {
 	return out
 }
 
+fn rms_norm_heads(mut x []f32, weight []f32, epsilon f32) {
+	for start := 0; start < x.len; start += weight.len {
+		scale := rms_scale(x[start..start + weight.len], epsilon)
+		for i, value in weight {
+			x[start + i] = x[start + i] * scale * value
+		}
+	}
+}
+
 fn rotate(mut x []f32, head_size int, layout RopeLayout, cosine []f32, sine []f32) {
-	stride, pair_offset := if layout == .split_half { 1, head_size / 2 } else { 2, 1 }
+	stride, pair_offset := if layout == .split_half { 1, cosine.len } else { 2, 1 }
 	for start := 0; start < x.len; start += head_size {
 		for pair in 0 .. cosine.len {
 			i := start + pair * stride
@@ -233,7 +308,7 @@ fn softmax(mut values []f32) {
 }
 
 fn attention(query []f32, keys []f32, values []f32, c Config, position int) []f32 {
-	mut result := []f32{len: c.dim}
+	mut result := []f32{len: c.q_size}
 	mut scores := []f32{len: position + 1}
 	scale := f32(1.0 / math.sqrt(c.head_size))
 	group_size := c.heads / c.kv_heads
@@ -259,6 +334,50 @@ fn attention(query []f32, keys []f32, values []f32, c Config, position int) []f3
 	return result
 }
 
+fn (layer &AttentionWeights) project(normed []f32, c Config, position int, context int, cache_index int, cosine []f32, sine []f32, mut cache KvCache, mut backend Projector) ![]f32 {
+	mut q := backend.project(layer.wq, normed)!
+	mut gate := []f32{}
+	if c.delta.interval > 0 {
+		// Qwen3.5 stores query and output gate consecutively within each head.
+		gate = []f32{len: c.q_size}
+		for head in 0 .. c.heads {
+			start := head * c.head_size
+			for j in 0 .. c.head_size {
+				q[start + j] = q[2 * start + j]
+				gate[start + j] = q[2 * start + c.head_size + j]
+			}
+		}
+		q = q[..c.q_size]
+	}
+	mut k := backend.project(layer.wk, normed)!
+	mut v := backend.project(layer.wv, normed)!
+	for j, bias in layer.q_bias {
+		q[j] += bias
+	}
+	for j, bias in layer.k_bias {
+		k[j] += bias
+		v[j] += layer.v_bias[j]
+	}
+	if layer.q_norm.len > 0 {
+		rms_norm_heads(mut q, layer.q_norm, c.epsilon)
+		rms_norm_heads(mut k, layer.k_norm, c.epsilon)
+	}
+	rotate(mut q, c.head_size, c.rope_layout, cosine, sine)
+	rotate(mut k, c.head_size, c.rope_layout, cosine, sine)
+	layer_start := cache_index * context * c.kv_size
+	token_start := layer_start + position * c.kv_size
+	for j in 0 .. c.kv_size {
+		cache.keys[token_start + j] = k[j]
+		cache.values[token_start + j] = v[j]
+	}
+	end := token_start + c.kv_size
+	mut attended := attention(q, cache.keys[layer_start..end], cache.values[layer_start..end], c, position)
+	for i, value in gate {
+		attended[i] *= sigmoid(value)
+	}
+	return backend.project(layer.wo, attended)
+}
+
 fn (m &Model) forward(id int, position int, context int, need_logits bool, mut cache KvCache, mut backend Projector) ![]f32 {
 	c := m.config
 	mut x := m.embedding.row(id)
@@ -270,29 +389,17 @@ fn (m &Model) forward(id int, position int, context int, need_logits bool, mut c
 		sine[i] = f32(math.sin(angle))
 	}
 
+	mut attention_index := 0
 	for index, layer in m.layers {
 		normed := rms_norm(x, layer.attn_norm, c.epsilon)
-		mut q := backend.project(layer.wq, normed)!
-		mut k := backend.project(layer.wk, normed)!
-		mut v := backend.project(layer.wv, normed)!
-		for j, bias in layer.q_bias {
-			q[j] += bias
+		projected := if c.delta.recurrent(index) {
+			layer.delta.project(normed, c.delta, c.epsilon, mut cache.recurrent[index], mut backend)!
+		} else {
+			value := layer.attention.project(normed, c, position, context, attention_index, cosine,
+				sine, mut cache, mut backend)!
+			attention_index++
+			value
 		}
-		for j, bias in layer.k_bias {
-			k[j] += bias
-			v[j] += layer.v_bias[j]
-		}
-		rotate(mut q, c.head_size, c.rope_layout, cosine, sine)
-		rotate(mut k, c.head_size, c.rope_layout, cosine, sine)
-		layer_start := index * context * c.kv_size
-		token_start := layer_start + position * c.kv_size
-		for j in 0 .. c.kv_size {
-			cache.keys[token_start + j] = k[j]
-			cache.values[token_start + j] = v[j]
-		}
-		end := token_start + c.kv_size
-		attended := attention(q, cache.keys[layer_start..end], cache.values[layer_start..end], c, position)
-		projected := backend.project(layer.wo, attended)!
 		for i in 0 .. c.dim {
 			x[i] += projected[i]
 		}

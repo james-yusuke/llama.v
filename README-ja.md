@@ -69,11 +69,13 @@ v -prod -d vulkan -o llama-v .
 
 ## 対応範囲
 
-- リトルエンディアンの単一ファイル GGUF v3 に対応します。対応モデルは `llama` と `qwen2` の密なモデル、および上位 K 個のエキスパートを選ぶ `llama` の MoE です。全区間アテンションとフル次元・スケーリングなしの RoPE を使います。トークナイザーは Llama SentencePiece と、SmolLM および Qwen2 のバイトレベル BPE に対応します。
-- 重み形式は F32、F16、Q4_0、Q8_0 です。CPU は量子化行列をメモリマップした GGUF から読み取ります。Vulkan は圧縮したブロックを転送し、行列とベクトルの積を計算しながら展開します。
-- 上限は GGUF ファイル、CPU で展開する重み、Vulkan に転送する重みがそれぞれ 768 MiB、KV キャッシュが 128 MiB です。
+- リトルエンディアンの単一ファイル GGUF v3 に対応します。対象は `llama`、`qwen2`、`qwen3`、`qwen3moe`、およびテキスト推論用の `qwen35` です。Qwen3.5 はゲート付き全区間アテンションと Gated DeltaNet を組み合わせます。再帰状態は CPU で更新し、射影はどちらのバックエンドでも計算できます。
+- 重み形式は F32、F16、Q4_0、Q4_1、Q8_0、Q4_K、Q5_K、Q6_K です。CPU は量子化行列をメモリマップした GGUF から読み取ります。Vulkan は圧縮したブロックを転送し、行列とベクトルの積を計算しながら展開します。
+- GGUF ファイルと Vulkan 重みの上限はそれぞれ 12 GiB、CPU で展開する重みは 768 MiB、KV キャッシュと再帰状態の合計は 128 MiB です。Qwen3.5 を短いプロンプトで試す場合は `-c 256` を指定できます。
+- Qwen3.5 の 0.8B、2B、4B、9B、Qwen3 0.6B、DeepSeek-R1-Distill-Qwen 1.5B は、CPU と Apple M4 の Vulkan で動作確認済みです。 [モデル一覧](models/README-ja.md)
 - `stories260K`、`stories15M` の 4 形式、`stories42M`・`SmolLM2-135M`・`SmolLM2-135M-Instruct` の Q8_0 で、CPU と Apple M4 GPU の生成出力を llama.cpp と照合しました。
 - `Qwen2.5-0.5B-Instruct` 公式 Q4_0 と `Tiny-Moe` の Q8_0 は、CPU と Apple M4 の Vulkan で動作確認済みです。 [モデルの取得と実行例](models/README-ja.md)
+- `Loggenix MoE 0.12B-A0.08B` v2 の Q8_0 は、CPU と Apple M4 の Vulkan で動作確認済みです。公開設定でトークンごとに8個中2個のエキスパートを選びます。 [Loggenix の取得と実行例](models/README-ja.md#取得と実行)
 
 ## ライセンス
 
