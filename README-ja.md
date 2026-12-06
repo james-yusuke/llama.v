@@ -22,11 +22,21 @@ Once upon a time, there was a little girl named Lily. She loved to play outside 
 
 ## GPU で実行
 
-GPU 版は `-d vulkan` でビルドし、実行時に `--gpu` を指定します。重みは GPU に転送して再利用し、各層の射影と出力ロジットの行列・ベクトル積を VTL Vulkan で計算します。トークン化、正規化、RoPE、アテンション、KV キャッシュは CPU で処理します。
+GPU 版は `-d vulkan` でビルドし、実行時に `--gpu` を指定します。
+
+```mermaid
+flowchart TB
+    accTitle: 文章生成時の CPU と GPU の役割
+    input["プロンプトと GGUF モデル"] --> host["CPU で推論<br/>トークン化・正規化<br/>アテンション・RoPE<br/>KV キャッシュ"]
+    host --> text["CPU<br/>トークンを選択・デコード"]
+    host <-->|"射影と出力ロジット"| backend["VTL の行列・ベクトル積"]
+    backend -->|"既定"| cpu["CPU"]
+    backend -->|"--gpu"| gpu["Vulkan GPU<br/>転送した重みを再利用"]
+```
 
 ### macOS
 
-Apple M4 と MoltenVK 1.4.2 で動作確認しました。VTL beta.3 の Vulkan 初期化が使う API に合わせて、MoltenVK を直接リンクします。Vulkan ヘッダーは Homebrew から取得し、MoltenVK はプロジェクト内の `.build/` に展開します。
+Apple M4 と MoltenVK 1.4.2 で動作確認しました。VTL beta.3 向けに MoltenVK を直接リンクします。
 
 ```sh
 brew install vulkan-headers
@@ -61,11 +71,11 @@ v -prod -d vulkan -o llama-v .
 
 - リトルエンディアンの単一ファイル GGUF v3 に対応します。フル次元・スケーリングなしの RoPE を使う密な Llama アーキテクチャで、Llama SentencePiece と SmolLM のバイトレベル BPE を使用できます。
 - 重み形式は F32、F16、Q4_0、Q8_0 です。上限はファイルが 256 MiB、F32 に展開した重みが 768 MiB、KV キャッシュが 128 MiB です。
-- `stories260K`、`stories15M` の 4 形式、`stories42M`・`SmolLM2-135M`・`SmolLM2-135M-Instruct` の Q8_0 で、CPU と Apple M4 GPU の生成出力を llama.cpp と照合しました。[モデルの取得と実行例](models/README.md)
+- `stories260K`、`stories15M` の 4 形式、`stories42M`・`SmolLM2-135M`・`SmolLM2-135M-Instruct` の Q8_0 で、CPU と Apple M4 GPU の生成出力を llama.cpp と照合しました。[モデルの取得と実行例](models/README-ja.md)
 
 ## ライセンス
 
-llama.v のソースコードは MIT です。サンプルモデルごとの配布元とライセンスはモデル一覧に記載しています。[llama.v の LICENSE](LICENSE)、[モデル一覧とライセンス](models/README.md)
+llama.v のソースコードは MIT です。[llama.v の LICENSE](LICENSE) · [モデルの出典とライセンス](models/README-ja.md#出典とライセンス)
 
 依存する VTL と VSL は MIT、macOS の Vulkan 実行手順で使う MoltenVK は Apache-2.0 です。[VTL](https://github.com/vlang/vtl/blob/v0.2.0-beta.3/LICENSE)、[VSL](https://github.com/vlang/vsl/blob/v0.2.0-beta.3/LICENSE)、[MoltenVK](https://github.com/KhronosGroup/MoltenVK/blob/v1.4.2/LICENSE)
 

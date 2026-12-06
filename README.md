@@ -22,11 +22,21 @@ Once upon a time, there was a little girl named Lily. She loved to play outside 
 
 ## Run on GPU
 
-Build with `-d vulkan` and pass `--gpu` at runtime. The GPU keeps the weights resident and uses VTL's Vulkan backend for matrix-vector products in layer projections and output logits. The CPU handles tokenization, normalization, RoPE, attention, and the KV cache.
+Build with `-d vulkan` and pass `--gpu` at runtime.
+
+```mermaid
+flowchart TB
+    accTitle: CPU and GPU work during text generation
+    input["Prompt and GGUF model"] --> host["CPU inference<br/>Tokenize and normalize<br/>Attention and RoPE<br/>KV cache"]
+    host --> text["CPU<br/>Sample and decode"]
+    host <-->|"Projections and logits"| backend["VTL matrix-vector products"]
+    backend -->|"Default"| cpu["CPU"]
+    backend -->|"--gpu"| gpu["Vulkan GPU<br/>Reuse uploaded weights"]
+```
 
 ### macOS
 
-The Vulkan build has been tested on an Apple M4 with MoltenVK 1.4.2. Link MoltenVK directly to match the Vulkan initialization used by VTL beta.3. Install the Vulkan headers with Homebrew and extract MoltenVK into the project's `.build/` directory.
+Tested on Apple M4 with MoltenVK 1.4.2. The build links MoltenVK directly for VTL beta.3.
 
 ```sh
 brew install vulkan-headers
@@ -61,11 +71,11 @@ After building, run the following command. The CLI reports the selected GPU on s
 
 - Single-file, little-endian GGUF v3 models with a dense Llama architecture and full-dimensional unscaled RoPE. Supported tokenizers include Llama SentencePiece and SmolLM's byte-level BPE.
 - F32, F16, Q4_0, and Q8_0 weights. The file limit is 256 MiB. The loader expands weights to F32, up to 768 MiB, and the KV cache has a 128 MiB limit.
-- CPU and Apple M4 GPU outputs were checked against llama.cpp for `stories260K`, four variants of `stories15M`, and Q8_0 builds of `stories42M`, `SmolLM2-135M`, and `SmolLM2-135M-Instruct`. [Model downloads and examples (Japanese)](models/README.md)
+- CPU and Apple M4 GPU outputs were checked against llama.cpp for `stories260K`, four variants of `stories15M`, and Q8_0 builds of `stories42M`, `SmolLM2-135M`, and `SmolLM2-135M-Instruct`. [Model downloads and examples](models/README.md)
 
 ## License
 
-The llama.v source code is MIT-licensed. The model catalog lists each sample model's source and license. [llama.v license](LICENSE) · [Model catalog and licenses (Japanese)](models/README.md)
+The llama.v source code is MIT-licensed. [llama.v license](LICENSE) · [Model sources and licenses](models/README.md#sources-and-licenses)
 
 VTL and its VSL dependency use the MIT License. MoltenVK, used for the macOS Vulkan build, uses Apache-2.0. [VTL license](https://github.com/vlang/vtl/blob/v0.2.0-beta.3/LICENSE) · [VSL license](https://github.com/vlang/vsl/blob/v0.2.0-beta.3/LICENSE) · [MoltenVK license](https://github.com/KhronosGroup/MoltenVK/blob/v1.4.2/LICENSE)
 

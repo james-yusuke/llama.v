@@ -1,0 +1,89 @@
+# サンプルモデル
+
+[English](README.md) · 日本語 · [プロジェクト README](../README-ja.md)
+
+## モデルの選び方
+
+```mermaid
+flowchart LR
+    accTitle: サンプルモデルの選び方
+    choose{"何を試す？"}
+    choose -->|"すぐ試す"| tiny["stories260K（同梱）"]
+    choose -->|"物語の続きを生成"| stories["stories15M または stories42M"]
+    choose -->|"文章の続きを生成"| base["SmolLM2-135M"]
+    choose -->|"質問への回答を生成"| chat["SmolLM2-135M-Instruct"]
+```
+
+| GGUF ファイル | 重み形式 | サイズ |
+| --- | --- | ---: |
+| `stories260K.gguf`（同梱） | F32 | 1.2 MB |
+| `stories15M-q4_0.gguf` | Q4_0 | 19.1 MB |
+| `stories15M-q8_0.gguf` | Q8_0 | 26.7 MB |
+| `stories15M.gguf` | F32 | 98.4 MB |
+| `llama2.c-stories42M.Q8_0.gguf` | Q8_0 | 62.5 MB |
+| `SmolLM2-135M.Q8_0.gguf` | Q8_0 | 144.8 MB |
+| `SmolLM2-135M-Instruct-Q8_0.gguf` | Q8_0 | 144.8 MB |
+
+SmolLM2 の Q8_0 版は、F32 に展開した重みがそれぞれ約 513 MiB になります。
+
+## 取得と実行
+
+`llama-v` をビルドしてから、プロジェクトのルートで実行します。クイックスタートでは同梱の `stories260K` を使います。[ビルドとクイックスタート](../README-ja.md#cpu-で実行)
+
+<details>
+<summary>stories15M</summary>
+
+Q4_0 または F32 を使う場合は、`file` を上の表のファイル名に変更します。
+
+```sh
+revision=7ab42450e893fb3e3e2831676418ebf062aa5be6
+file=stories15M-q8_0.gguf
+curl -fL "https://huggingface.co/ggml-org-dev/stories15M/resolve/$revision/$file" \
+  -o "models/$file"
+./llama-v -m "models/$file" -p 'Once upon a time' -n 32
+```
+
+</details>
+
+<details>
+<summary>stories42M</summary>
+
+```sh
+curl -fL 'https://huggingface.co/mradermacher/llama2.c-stories42M-GGUF/resolve/2e358f492b302e20c9546c162a903d97801b9a2b/llama2.c-stories42M.Q8_0.gguf' \
+  -o models/llama2.c-stories42M.Q8_0.gguf
+./llama-v -m models/llama2.c-stories42M.Q8_0.gguf -p 'Once upon a time' -n 32
+```
+
+</details>
+
+<details>
+<summary>SmolLM2-135M（Base）</summary>
+
+```sh
+curl -fL 'https://huggingface.co/mradermacher/SmolLM2-135M-GGUF/resolve/bf92313aa80eb55329ae75ccce3743101784c802/SmolLM2-135M.Q8_0.gguf' \
+  -o models/SmolLM2-135M.Q8_0.gguf
+./llama-v -m models/SmolLM2-135M.Q8_0.gguf -p 'The capital of France is' -n 20
+```
+
+</details>
+
+<details>
+<summary>SmolLM2-135M-Instruct</summary>
+
+会話用の特殊トークンを含むプロンプトを渡します。`$'…'` は Bash と Zsh で改行を含む文字列を作る記法です。
+
+```sh
+curl -fL 'https://huggingface.co/bartowski/SmolLM2-135M-Instruct-GGUF/resolve/09816acd5d99df7be770d85ea30822623dab342c/SmolLM2-135M-Instruct-Q8_0.gguf' \
+  -o models/SmolLM2-135M-Instruct-Q8_0.gguf
+./llama-v -m models/SmolLM2-135M-Instruct-Q8_0.gguf -n 20 \
+  -p $'<|im_start|>user\nWhat is the capital of France?<|im_end|>\n<|im_start|>assistant\n'
+```
+
+</details>
+
+## 出典とライセンス
+
+- **stories260K** — 原本は独自の 512 トークンの SentencePiece 語彙を含めて MIT 表記です。ggml-org-dev が配布するリトルエンディアンの変換版を同梱し、語彙とスコアを原本の `tok512.bin` と照合しました。SHA-256 は `270cba1bd5109f42d03350f60406024560464db173c0e387d91f0426d3bd256d` です。[原本](https://huggingface.co/karpathy/tinyllamas/tree/0bd21da7698eaf29a0d7de3992de8a46ef624add/stories260K) · [学習と語彙](https://huggingface.co/karpathy/tinyllamas/blob/0bd21da7698eaf29a0d7de3992de8a46ef624add/stories260K/readme.md) · [GGUF の固定リビジョン](https://huggingface.co/ggml-org-dev/stories260K/tree/4fb9893521c60d5a5aea336c7d60e1c09dd39d4c) · [MIT ライセンス](licenses/karpathy-MIT.txt)
+- **stories15M と stories42M** — 原本は MIT 表記です。GGUF の配布ページには変換元が記載され、ファイル全体のライセンスは未指定です。変換版は Meta 由来の 32,000 トークンの語彙を含み、その再配布時は Llama 2 Community License の第 1 条に基づくライセンスの写しと帰属表示が必要です。GGUF は配布元から取得します。[stories15M 原本](https://huggingface.co/karpathy/tinyllamas/blob/0bd21da7698eaf29a0d7de3992de8a46ef624add/stories15M.bin) · [stories15M GGUF](https://huggingface.co/ggml-org-dev/stories15M) · [stories42M 原本](https://huggingface.co/karpathy/tinyllamas/blob/main/stories42M.bin) · [stories42M GGUF](https://huggingface.co/mradermacher/llama2.c-stories42M-GGUF) · [語彙の出典](https://github.com/karpathy/llama2.c#custom-tokenizers) · [Meta の配布案内](https://github.com/meta-llama/llama#download) · [ライセンス](licenses/llama2-community.txt) · [帰属表示](licenses/NOTICE.stories15M)
+- **SmolLM2-135M と SmolLM2-135M-Instruct** — 両モデルの原本と掲載の GGUF は Apache-2.0 表記です。[Base 原本](https://huggingface.co/HuggingFaceTB/SmolLM2-135M) · [Base GGUF](https://huggingface.co/mradermacher/SmolLM2-135M-GGUF) · [Instruct 原本](https://huggingface.co/HuggingFaceTB/SmolLM2-135M-Instruct) · [Instruct GGUF](https://huggingface.co/bartowski/SmolLM2-135M-Instruct-GGUF)
+- **TinyStories の学習データ** — 3 つの `stories` モデルに使われたデータセットは、CDLA-Sharing-1.0 で別途配布されています。[データセット](https://huggingface.co/datasets/roneneldan/TinyStories) · [ライセンス](https://cdla.dev/sharing-1-0/)
