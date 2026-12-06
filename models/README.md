@@ -11,7 +11,7 @@ flowchart LR
     choose -->|"Quick start"| tiny["stories260K (bundled)"]
     choose -->|"Story completion"| stories["stories15M or stories42M"]
     choose -->|"Text completion"| base["SmolLM2-135M"]
-    choose -->|"Answer a prompt"| chat["SmolLM2-135M-Instruct"]
+    choose -->|"Answer a prompt"| chat["SmolLM2-135M-Instruct<br/>Qwen2.5-0.5B-Instruct (CPU)"]
 ```
 
 | GGUF file | Weights | Size |
@@ -23,6 +23,7 @@ flowchart LR
 | `llama2.c-stories42M.Q8_0.gguf` | Q8_0 | 62.5 MB |
 | `SmolLM2-135M.Q8_0.gguf` | Q8_0 | 144.8 MB |
 | `SmolLM2-135M-Instruct-Q8_0.gguf` | Q8_0 | 144.8 MB |
+| `qwen2.5-0.5b-instruct-q4_0.gguf` | Q4_0 | 428.7 MB |
 
 On CPU, the quantized SmolLM2 weights stay in the memory-mapped GGUF. Fully expanded, each model has about 513 MiB of F32 weights.
 
@@ -81,9 +82,28 @@ curl -fL 'https://huggingface.co/bartowski/SmolLM2-135M-Instruct-GGUF/resolve/09
 
 </details>
 
+<details>
+<summary>Qwen2.5-0.5B-Instruct (CPU)</summary>
+
+Pass the ChatML prompt as shown. The Bash and Zsh `$'…'` syntax preserves the embedded newlines.
+
+```sh
+revision=6dd44a1fb35d11b5d1b28902876ce3cc9e882d0e
+file=qwen2.5-0.5b-instruct-q4_0.gguf
+curl -fL "https://huggingface.co/Qwen/Qwen2.5-0.5B-Instruct-GGUF/resolve/$revision/$file" \
+  -o "models/$file"
+./llama-v -m "models/$file" -n 8 \
+  -p $'<|im_start|>system\nYou are Qwen, created by Alibaba Cloud. You are a helpful assistant.<|im_end|>\n<|im_start|>user\nWhat is 2 + 2? Answer with a single number.<|im_end|>\n<|im_start|>assistant\n'
+```
+
+The model generates `4` and stops. Use the CPU path for this file. Its weights exceed the Vulkan limit when expanded to F32.
+
+</details>
+
 ## Sources and licenses
 
 - **stories260K** — The original model and its custom 512-token SentencePiece vocabulary are listed as MIT. The bundled little-endian conversion from ggml-org-dev matches the original `tok512.bin` vocabulary and scores. SHA-256 `270cba1bd5109f42d03350f60406024560464db173c0e387d91f0426d3bd256d`. [Original model](https://huggingface.co/karpathy/tinyllamas/tree/0bd21da7698eaf29a0d7de3992de8a46ef624add/stories260K) · [Training and vocabulary](https://huggingface.co/karpathy/tinyllamas/blob/0bd21da7698eaf29a0d7de3992de8a46ef624add/stories260K/readme.md) · [GGUF revision](https://huggingface.co/ggml-org-dev/stories260K/tree/4fb9893521c60d5a5aea336c7d60e1c09dd39d4c) · [MIT License](licenses/karpathy-MIT.txt)
 - **stories15M and stories42M** — The original checkpoints are listed as MIT. The GGUF cards identify their sources and leave the file-wide license unspecified. The converted files include Meta's 32,000-token Llama 2 vocabulary. Section 1 of the Llama 2 Community License requires a license copy and attribution when redistributing it. Download the GGUF files from their distributors. [stories15M original](https://huggingface.co/karpathy/tinyllamas/blob/0bd21da7698eaf29a0d7de3992de8a46ef624add/stories15M.bin) · [stories15M GGUF](https://huggingface.co/ggml-org-dev/stories15M) · [stories42M original](https://huggingface.co/karpathy/tinyllamas/blob/main/stories42M.bin) · [stories42M GGUF](https://huggingface.co/mradermacher/llama2.c-stories42M-GGUF) · [Tokenizer provenance](https://github.com/karpathy/llama2.c#custom-tokenizers) · [Meta download terms](https://github.com/meta-llama/llama#download) · [License](licenses/llama2-community.txt) · [Attribution notice](licenses/NOTICE.stories15M)
 - **SmolLM2-135M and SmolLM2-135M-Instruct** — Both originals and the listed GGUF conversions are marked Apache-2.0. [Base original](https://huggingface.co/HuggingFaceTB/SmolLM2-135M) · [Base GGUF](https://huggingface.co/mradermacher/SmolLM2-135M-GGUF) · [Instruct original](https://huggingface.co/HuggingFaceTB/SmolLM2-135M-Instruct) · [Instruct GGUF](https://huggingface.co/bartowski/SmolLM2-135M-Instruct-GGUF)
+- **Qwen2.5-0.5B-Instruct** — Qwen publishes the original and the official GGUF under Apache-2.0. SHA-256 `7671c0c304e6ce5a7fc577bcb12aba01e2c155cc2efd29b2213c95b18edaf6ed`. [Original model](https://huggingface.co/Qwen/Qwen2.5-0.5B-Instruct) · [Official GGUF](https://huggingface.co/Qwen/Qwen2.5-0.5B-Instruct-GGUF)
 - **TinyStories training data** — The dataset used by the three `stories` models is published separately under CDLA-Sharing-1.0. [Dataset](https://huggingface.co/datasets/roneneldan/TinyStories) · [License](https://cdla.dev/sharing-1-0/)

@@ -11,6 +11,18 @@ fn test_smollm_pretokenization_boundaries() {
 	assert chunks == ['It', "'s", '  ', '4', '2', '\t', '日本', ' 😀', '\r\n']
 }
 
+fn test_qwen2_pretokenization_boundaries() {
+	text := "I'LLve\t日本 !?\r\n \t\n @abc  42　⓵  "
+	mut chunks := []string{}
+	for start := 0; start < text.len; {
+		end := qwen2_chunk_end(text, start)
+		chunks << text[start..end]
+		start = end
+	}
+	assert chunks == ['I', "'LL", 've', '\t日本', ' !?\r\n', ' \t\n', ' @', 'abc', ' ', ' ',
+		'4', '2', '　', '⓵', '  ']
+}
+
 fn test_bpe_merge_rank_and_special_tokens() ! {
 	mut alphabet := []string{len: 256}
 	alphabet[`a`] = 'a'

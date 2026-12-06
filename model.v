@@ -2,17 +2,23 @@ module main
 
 import math
 
+enum RopeLayout {
+	interleaved
+	split_half
+}
+
 struct Config {
-	dim       int
-	hidden    int
-	heads     int
-	kv_heads  int
-	head_size int
-	kv_size   int
-	layers    int
-	context   int
-	epsilon   f32
-	rope_base f32
+	dim         int
+	hidden      int
+	heads       int
+	kv_heads    int
+	head_size   int
+	kv_size     int
+	layers      int
+	context     int
+	epsilon     f32
+	rope_base   f32
+	rope_layout RopeLayout
 }
 
 struct Layer {
@@ -20,6 +26,9 @@ struct Layer {
 	wq        &WeightMatrix = unsafe { nil }
 	wk        &WeightMatrix = unsafe { nil }
 	wv        &WeightMatrix = unsafe { nil }
+	q_bias    []f32
+	k_bias    []f32
+	v_bias    []f32
 	wo        &WeightMatrix = unsafe { nil }
 	ffn_norm  []f32
 	gate      &WeightMatrix = unsafe { nil }
@@ -37,51 +46,53 @@ struct Model {
 	rope_freq  []f64
 }
 
-fn read_config(g &Gguf) !Config {
-	dim := g.value[u32]('llama.embedding_length')!
-	hidden := g.value[u32]('llama.feed_forward_length')!
-	heads := g.value[u32]('llama.attention.head_count')!
-	kv_heads := g.optional[u32]('llama.attention.head_count_kv', heads)!
-	layers := g.value[u32]('llama.block_count')!
-	context := g.value[u32]('llama.context_length')!
-	epsilon := g.value[f32]('llama.attention.layer_norm_rms_epsilon')!
-	rope_base := g.optional[f32]('llama.rope.freq_base', 10000)!
+fn read_config(g &Gguf, architecture string) !Config {
+	dim := g.value[u32]('${architecture}.embedding_length')!
+	hidden := g.value[u32]('${architecture}.feed_forward_length')!
+	heads := g.value[u32]('${architecture}.attention.head_count')!
+	kv_heads := g.optional[u32]('${architecture}.attention.head_count_kv', heads)!
+	layers := g.value[u32]('${architecture}.block_count')!
+	context := g.value[u32]('${architecture}.context_length')!
+	epsilon := g.value[f32]('${architecture}.attention.layer_norm_rms_epsilon')!
+	rope_base := g.optional[f32]('${architecture}.rope.freq_base', 10000)!
 	if dim == 0 || dim > 8192 || hidden == 0 || hidden > 32768 || heads == 0 || kv_heads == 0
 		|| dim % heads != 0 || heads % kv_heads != 0 || layers == 0 || layers > 128 || context == 0
 		|| context > 131072 || epsilon <= 0 || math.is_nan(epsilon) || math.is_inf(epsilon, 0)
 		|| rope_base <= 0 || math.is_nan(rope_base) || math.is_inf(rope_base, 0) {
-		return error('invalid or unsupported Llama model parameters')
+		return error('invalid or unsupported ${architecture} model parameters')
 	}
 	head_size := dim / heads
-	if head_size % 2 != 0 || g.optional[u32]('llama.rope.dimension_count', head_size)! != head_size
-		|| g.optional[u32]('llama.attention.key_length', head_size)! != head_size
-		|| g.optional[u32]('llama.attention.value_length', head_size)! != head_size
-		|| g.optional[string]('llama.rope.scaling.type', 'none')! != 'none'
-		|| g.optional[f32]('llama.rope.scale_linear', 1)! != 1
-		|| g.optional[u32]('llama.expert_count', 0)! != 0 {
-		return error('expected dense Llama layers with full, unscaled RoPE')
+	if head_size % 2 != 0 || g.optional[u32]('${architecture}.rope.dimension_count', head_size)! != head_size
+		|| g.optional[u32]('${architecture}.attention.key_length', head_size)! != head_size
+		|| g.optional[u32]('${architecture}.attention.value_length', head_size)! != head_size
+		|| g.optional[string]('${architecture}.rope.scaling.type', 'none')! != 'none'
+		|| g.optional[f32]('${architecture}.rope.scale_linear', 1)! != 1
+		|| g.optional[u32]('${architecture}.expert_count', 0)! != 0
+		|| g.optional[u32]('${architecture}.attention.sliding_window', 0)! != 0 {
+		return error('expected dense ${architecture} layers with full attention and full, unscaled RoPE')
 	}
 	return Config{
-		dim:       int(dim)
-		hidden:    int(hidden)
-		heads:     int(heads)
-		kv_heads:  int(kv_heads)
-		head_size: int(head_size)
-		kv_size:   int(head_size * kv_heads)
-		layers:    int(layers)
-		context:   int(context)
-		epsilon:   epsilon
-		rope_base: rope_base
+		dim:         int(dim)
+		hidden:      int(hidden)
+		heads:       int(heads)
+		kv_heads:    int(kv_heads)
+		head_size:   int(head_size)
+		kv_size:     int(head_size * kv_heads)
+		layers:      int(layers)
+		context:     int(context)
+		epsilon:     epsilon
+		rope_base:   rope_base
+		rope_layout: if architecture == 'qwen2' { .split_half } else { .interleaved }
 	}
 }
 
 fn load_model(g &Gguf, gpu bool) !Model {
 	architecture := g.value[string]('general.architecture')!
-	if architecture != 'llama' {
+	if architecture !in ['llama', 'qwen2'] {
 		return error('unsupported model architecture: ${architecture}')
 	}
 	g.check_weight_budget(gpu)!
-	c := read_config(g)!
+	c := read_config(g, architecture)!
 	tokenizer := new_tokenizer(g)!
 	vocab_size := tokenizer.tokens.len
 	embedding := g.matrix('token_embd.weight', vocab_size, c.dim)!
@@ -92,7 +103,9 @@ fn load_model(g &Gguf, gpu bool) !Model {
 	} else {
 		embedding
 	}
-	expected_count := 2 + c.layers * 9 + int(has_output)
+	has_attention_bias := architecture == 'qwen2'
+	weights_per_layer := if has_attention_bias { 12 } else { 9 }
+	expected_count := 2 + c.layers * weights_per_layer + int(has_output)
 	mut layers := []Layer{cap: c.layers}
 	for i in 0 .. c.layers {
 		prefix := 'blk.${i}.'
@@ -101,6 +114,21 @@ fn load_model(g &Gguf, gpu bool) !Model {
 			wq:        g.matrix(prefix + 'attn_q.weight', c.dim, c.dim)!
 			wk:        g.matrix(prefix + 'attn_k.weight', c.kv_size, c.dim)!
 			wv:        g.matrix(prefix + 'attn_v.weight', c.kv_size, c.dim)!
+			q_bias:    if has_attention_bias {
+				g.vector(prefix + 'attn_q.bias', c.dim)!
+			} else {
+				[]f32{}
+			}
+			k_bias:    if has_attention_bias {
+				g.vector(prefix + 'attn_k.bias', c.kv_size)!
+			} else {
+				[]f32{}
+			}
+			v_bias:    if has_attention_bias {
+				g.vector(prefix + 'attn_v.bias', c.kv_size)!
+			} else {
+				[]f32{}
+			}
 			wo:        g.matrix(prefix + 'attn_output.weight', c.dim, c.dim)!
 			ffn_norm:  g.vector(prefix + 'ffn_norm.weight', c.dim)!
 			gate:      g.matrix(prefix + 'ffn_gate.weight', c.hidden, c.dim)!
@@ -109,7 +137,7 @@ fn load_model(g &Gguf, gpu bool) !Model {
 		}
 	}
 	if g.tensors.len != expected_count {
-		return error('model contains tensors outside the supported dense Llama layout')
+		return error('model contains tensors outside the supported dense ${architecture} layout')
 	}
 	mut rope_freq := []f64{len: c.head_size / 2}
 	for i in 0 .. rope_freq.len {
@@ -156,13 +184,15 @@ fn rms_norm(x []f32, weight []f32, epsilon f32) []f32 {
 	return out
 }
 
-fn rotate(mut x []f32, head_size int, cosine []f32, sine []f32) {
+fn rotate(mut x []f32, head_size int, layout RopeLayout, cosine []f32, sine []f32) {
+	stride, pair_offset := if layout == .split_half { 1, head_size / 2 } else { 2, 1 }
 	for start := 0; start < x.len; start += head_size {
 		for pair in 0 .. cosine.len {
-			i := start + pair * 2
-			first, second := x[i], x[i + 1]
+			i := start + pair * stride
+			j := i + pair_offset
+			first, second := x[i], x[j]
 			x[i] = first * cosine[pair] - second * sine[pair]
-			x[i + 1] = first * sine[pair] + second * cosine[pair]
+			x[j] = first * sine[pair] + second * cosine[pair]
 		}
 	}
 }
@@ -224,9 +254,16 @@ fn (m &Model) forward(id int, position int, context int, need_logits bool, mut c
 		normed := rms_norm(x, layer.attn_norm, c.epsilon)
 		mut q := backend.project(layer.wq, normed)!
 		mut k := backend.project(layer.wk, normed)!
-		v := backend.project(layer.wv, normed)!
-		rotate(mut q, c.head_size, cosine, sine)
-		rotate(mut k, c.head_size, cosine, sine)
+		mut v := backend.project(layer.wv, normed)!
+		for j, bias in layer.q_bias {
+			q[j] += bias
+		}
+		for j, bias in layer.k_bias {
+			k[j] += bias
+			v[j] += layer.v_bias[j]
+		}
+		rotate(mut q, c.head_size, c.rope_layout, cosine, sine)
+		rotate(mut k, c.head_size, c.rope_layout, cosine, sine)
 		layer_start := index * context * c.kv_size
 		token_start := layer_start + position * c.kv_size
 		for j in 0 .. c.kv_size {

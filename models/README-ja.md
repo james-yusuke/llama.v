@@ -11,7 +11,7 @@ flowchart LR
     choose -->|"すぐ試す"| tiny["stories260K（同梱）"]
     choose -->|"物語の続きを生成"| stories["stories15M または stories42M"]
     choose -->|"文章の続きを生成"| base["SmolLM2-135M"]
-    choose -->|"質問への回答を生成"| chat["SmolLM2-135M-Instruct"]
+    choose -->|"質問への回答を生成"| chat["SmolLM2-135M-Instruct<br/>Qwen2.5-0.5B-Instruct（CPU）"]
 ```
 
 | GGUF ファイル | 重み形式 | サイズ |
@@ -23,6 +23,7 @@ flowchart LR
 | `llama2.c-stories42M.Q8_0.gguf` | Q8_0 | 62.5 MB |
 | `SmolLM2-135M.Q8_0.gguf` | Q8_0 | 144.8 MB |
 | `SmolLM2-135M-Instruct-Q8_0.gguf` | Q8_0 | 144.8 MB |
+| `qwen2.5-0.5b-instruct-q4_0.gguf` | Q4_0 | 428.7 MB |
 
 CPU 実行時は SmolLM2 の量子化済みの重みをメモリマップ上で使います。すべて F32 に展開した場合の重みは各モデル約 513 MiB です。
 
@@ -81,9 +82,28 @@ curl -fL 'https://huggingface.co/bartowski/SmolLM2-135M-Instruct-GGUF/resolve/09
 
 </details>
 
+<details>
+<summary>Qwen2.5-0.5B-Instruct（CPU）</summary>
+
+ChatML 形式のプロンプトを渡します。Bash と Zsh の `$'…'` 構文でプロンプト内の改行を指定できます。
+
+```sh
+revision=6dd44a1fb35d11b5d1b28902876ce3cc9e882d0e
+file=qwen2.5-0.5b-instruct-q4_0.gguf
+curl -fL "https://huggingface.co/Qwen/Qwen2.5-0.5B-Instruct-GGUF/resolve/$revision/$file" \
+  -o "models/$file"
+./llama-v -m "models/$file" -n 8 \
+  -p $'<|im_start|>system\nYou are Qwen, created by Alibaba Cloud. You are a helpful assistant.<|im_end|>\n<|im_start|>user\nWhat is 2 + 2? Answer with a single number.<|im_end|>\n<|im_start|>assistant\n'
+```
+
+`4` を生成して終了します。このファイルは CPU で実行してください。F32 に展開した重みは Vulkan の上限を超えます。
+
+</details>
+
 ## 出典とライセンス
 
 - **stories260K** — 原本は独自の 512 トークンの SentencePiece 語彙を含めて MIT 表記です。ggml-org-dev が配布するリトルエンディアンの変換版を同梱し、語彙とスコアを原本の `tok512.bin` と照合しました。SHA-256 は `270cba1bd5109f42d03350f60406024560464db173c0e387d91f0426d3bd256d` です。[原本](https://huggingface.co/karpathy/tinyllamas/tree/0bd21da7698eaf29a0d7de3992de8a46ef624add/stories260K) · [学習と語彙](https://huggingface.co/karpathy/tinyllamas/blob/0bd21da7698eaf29a0d7de3992de8a46ef624add/stories260K/readme.md) · [GGUF の固定リビジョン](https://huggingface.co/ggml-org-dev/stories260K/tree/4fb9893521c60d5a5aea336c7d60e1c09dd39d4c) · [MIT ライセンス](licenses/karpathy-MIT.txt)
 - **stories15M と stories42M** — 原本は MIT 表記です。GGUF の配布ページには変換元が記載され、ファイル全体のライセンスは未指定です。変換版は Meta 由来の 32,000 トークンの語彙を含み、その再配布時は Llama 2 Community License の第 1 条に基づくライセンスの写しと帰属表示が必要です。GGUF は配布元から取得します。[stories15M 原本](https://huggingface.co/karpathy/tinyllamas/blob/0bd21da7698eaf29a0d7de3992de8a46ef624add/stories15M.bin) · [stories15M GGUF](https://huggingface.co/ggml-org-dev/stories15M) · [stories42M 原本](https://huggingface.co/karpathy/tinyllamas/blob/main/stories42M.bin) · [stories42M GGUF](https://huggingface.co/mradermacher/llama2.c-stories42M-GGUF) · [語彙の出典](https://github.com/karpathy/llama2.c#custom-tokenizers) · [Meta の配布案内](https://github.com/meta-llama/llama#download) · [ライセンス](licenses/llama2-community.txt) · [帰属表示](licenses/NOTICE.stories15M)
 - **SmolLM2-135M と SmolLM2-135M-Instruct** — 両モデルの原本と掲載の GGUF は Apache-2.0 表記です。[Base 原本](https://huggingface.co/HuggingFaceTB/SmolLM2-135M) · [Base GGUF](https://huggingface.co/mradermacher/SmolLM2-135M-GGUF) · [Instruct 原本](https://huggingface.co/HuggingFaceTB/SmolLM2-135M-Instruct) · [Instruct GGUF](https://huggingface.co/bartowski/SmolLM2-135M-Instruct-GGUF)
+- **Qwen2.5-0.5B-Instruct** — Qwen が公開する原本と公式 GGUF は Apache-2.0 表記です。SHA-256 は `7671c0c304e6ce5a7fc577bcb12aba01e2c155cc2efd29b2213c95b18edaf6ed` です。[原本](https://huggingface.co/Qwen/Qwen2.5-0.5B-Instruct) · [公式 GGUF](https://huggingface.co/Qwen/Qwen2.5-0.5B-Instruct-GGUF)
 - **TinyStories の学習データ** — 3 つの `stories` モデルに使われたデータセットは、CDLA-Sharing-1.0 で別途配布されています。[データセット](https://huggingface.co/datasets/roneneldan/TinyStories) · [ライセンス](https://cdla.dev/sharing-1-0/)

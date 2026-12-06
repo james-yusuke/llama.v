@@ -2,6 +2,17 @@ module main
 
 import os
 
+fn test_rope_pairs_within_each_head() {
+	mut interleaved := [f32(1), 2, 3, 4, 5, 6, 7, 8]
+	mut split_half := interleaved.clone()
+	cosine := [f32(0), 1]
+	sine := [f32(1), 0]
+	rotate(mut interleaved, 4, .interleaved, cosine, sine)
+	rotate(mut split_half, 4, .split_half, cosine, sine)
+	assert interleaved == [f32(-2), 1, 3, 4, -6, 5, 7, 8]
+	assert split_half == [f32(-3), 2, 1, 4, -7, 6, 5, 8]
+}
+
 fn test_bundled_model_matches_llama_cpp_greedy_generation() ! {
 	mut mapping := os.mmap_open(os.join_path(@VMODROOT, 'models', 'stories260K.gguf'), .read_only)!
 	defer {

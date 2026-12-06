@@ -2,7 +2,7 @@
 
 English · [日本語](README-ja.md)
 
-llama.v is a command-line tool written in V that generates text with small Llama GGUF models. It uses VTL for tensor operations and runs on a CPU or a Vulkan GPU.
+llama.v is a command-line tool written in V that generates text with small Llama and Qwen2 GGUF models. It uses VTL for CPU and Vulkan GPU tensor operations.
 
 ## Run on CPU
 
@@ -69,10 +69,11 @@ After building, run the following command. The CLI reports the selected GPU on s
 
 ## Model support
 
-- Single-file, little-endian GGUF v3 models with a dense Llama architecture and full-dimensional unscaled RoPE. Supported tokenizers include Llama SentencePiece and SmolLM's byte-level BPE.
+- Single-file, little-endian GGUF v3 models with dense `llama` or `qwen2` layers, full attention, and full-dimensional unscaled RoPE. Tokenizers include Llama SentencePiece and byte-level BPE for SmolLM and Qwen2.
 - F32, F16, Q4_0, and Q8_0 weights. The CPU uses memory-mapped Q4_0 and Q8_0 matrices directly. Vulkan expands quantized matrices to F32 on first upload.
 - GGUF files and expanded F32 weights each have a 768 MiB limit. The KV cache has a 128 MiB limit.
-- CPU and Apple M4 GPU outputs were checked against llama.cpp for `stories260K`, four variants of `stories15M`, and Q8_0 builds of `stories42M`, `SmolLM2-135M`, and `SmolLM2-135M-Instruct`. [Model downloads and examples](models/README.md)
+- CPU and Apple M4 GPU outputs were checked against llama.cpp for `stories260K`, four variants of `stories15M`, and Q8_0 builds of `stories42M`, `SmolLM2-135M`, and `SmolLM2-135M-Instruct`.
+- The official `Qwen2.5-0.5B-Instruct` Q4_0 file was tested on CPU. Its expanded weights exceed the Vulkan limit. [Model downloads and examples](models/README.md)
 
 ## License
 

@@ -2,7 +2,7 @@
 
 [English](README.md) · 日本語
 
-小型の Llama 系 GGUF モデルで文章を生成する V 言語の CLI です。VTL のテンソル演算を使い、CPU と Vulkan GPU でプロンプトの続きを生成できます。
+小型の Llama と Qwen2 の GGUF モデルで文章を生成する V 言語の CLI です。CPU と Vulkan GPU のテンソル演算に VTL を使います。
 
 ## CPU で実行
 
@@ -69,10 +69,11 @@ v -prod -d vulkan -o llama-v .
 
 ## 対応範囲
 
-- リトルエンディアンの単一ファイル GGUF v3 に対応します。フル次元・スケーリングなしの RoPE を使う密な Llama アーキテクチャで、Llama SentencePiece と SmolLM のバイトレベル BPE を使用できます。
+- リトルエンディアンの単一ファイル GGUF v3 に対応します。対応アーキテクチャは `llama` と `qwen2` の密なモデルで、全区間アテンションとフル次元・スケーリングなしの RoPE を使います。トークナイザーは Llama SentencePiece と、SmolLM および Qwen2 のバイトレベル BPE に対応します。
 - 重み形式は F32、F16、Q4_0、Q8_0 です。CPU はメモリマップした Q4_0 と Q8_0 の行列をそのまま使います。Vulkan は量子化行列を初回の転送時に F32 に展開します。
 - 上限は GGUF ファイルと F32 に展開する重みがそれぞれ 768 MiB、KV キャッシュが 128 MiB です。
-- `stories260K`、`stories15M` の 4 形式、`stories42M`・`SmolLM2-135M`・`SmolLM2-135M-Instruct` の Q8_0 で、CPU と Apple M4 GPU の生成出力を llama.cpp と照合しました。[モデルの取得と実行例](models/README-ja.md)
+- `stories260K`、`stories15M` の 4 形式、`stories42M`・`SmolLM2-135M`・`SmolLM2-135M-Instruct` の Q8_0 で、CPU と Apple M4 GPU の生成出力を llama.cpp と照合しました。
+- `Qwen2.5-0.5B-Instruct` 公式 Q4_0 は CPU で動作確認済みです。F32 に展開すると Vulkan の重み上限を超えます。[モデルの取得と実行例](models/README-ja.md)
 
 ## ライセンス
 

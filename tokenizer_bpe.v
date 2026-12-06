@@ -3,7 +3,13 @@ module main
 import encoding.utf8
 import strings
 
+enum BpePreTokenizer {
+	smollm
+	qwen2
+}
+
 struct BpeVocabulary {
+	pre      BpePreTokenizer
 	ranks    map[string]int
 	alphabet []string
 	bytes    map[rune]u8
@@ -11,9 +17,14 @@ struct BpeVocabulary {
 }
 
 fn new_bpe_tokenizer(g &Gguf, tokens []string, types []i32) !Tokenizer {
-	pre := g.value[string]('tokenizer.ggml.pre')!
-	if pre != 'smollm' || g.optional[bool]('tokenizer.ggml.add_space_prefix', false)! {
-		return error('unsupported GPT-2 BPE pre-tokenizer or space prefix setting: ${pre}')
+	pre_name := g.value[string]('tokenizer.ggml.pre')!
+	pre := match pre_name {
+		'smollm' { BpePreTokenizer.smollm }
+		'qwen2' { BpePreTokenizer.qwen2 }
+		else { return error('unsupported GPT-2 BPE pre-tokenizer: ${pre_name}') }
+	}
+	if g.optional[bool]('tokenizer.ggml.add_space_prefix', false)! {
+		return error('unsupported GPT-2 BPE space prefix setting')
 	}
 	bos := g.value[u32]('tokenizer.ggml.bos_token_id')!
 	eos := g.value[u32]('tokenizer.ggml.eos_token_id')!
@@ -72,7 +83,7 @@ fn new_bpe_tokenizer(g &Gguf, tokens []string, types []i32) !Tokenizer {
 		bos:     int(bos)
 		eos:     int(eos)
 		add_bos: g.optional[bool]('tokenizer.ggml.add_bos_token', false)!
-		bpe:     BpeVocabulary{ ranks: ranks, alphabet: alphabet, bytes: bytes, special: special }
+		bpe:     BpeVocabulary{ pre: pre, ranks: ranks, alphabet: alphabet, bytes: bytes, special: special }
 	}
 }
 
@@ -113,7 +124,10 @@ fn (t &Tokenizer) append_bpe(prompt string, bpe &BpeVocabulary, context int, mut
 
 fn (t &Tokenizer) append_bpe_text(text string, bpe &BpeVocabulary, context int, mut ids []int) ! {
 	for start := 0; start < text.len; {
-		end := smollm_chunk_end(text, start)
+		end := match bpe.pre {
+			.smollm { smollm_chunk_end(text, start) }
+			.qwen2 { qwen2_chunk_end(text, start) }
+		}
 		mut word := strings.new_builder(2 * (end - start))
 		for pos in start .. end {
 			word.write_string(bpe.alphabet[text[pos]])
@@ -143,6 +157,18 @@ fn character_class(character rune) CharacterClass {
 	return .other
 }
 
+fn contraction_end(text string, start int, case_insensitive bool) int {
+	end := if text.len - start >= 3 { start + 3 } else { text.len }
+	prefix := text[start..end]
+	piece := if case_insensitive { prefix.to_lower_ascii() } else { prefix }
+	for contraction in ["'s", "'t", "'re", "'ve", "'m", "'ll", "'d"] {
+		if piece.starts_with(contraction) {
+			return start + contraction.len
+		}
+	}
+	return start
+}
+
 // SmolLM splits individual numbers first, then applies GPT-2-style splits.
 // A single ASCII space can join a following word or punctuation run.
 fn smollm_chunk_end(text string, start int) int {
@@ -153,10 +179,9 @@ fn smollm_chunk_end(text string, start int) int {
 		return end
 	}
 	if first == `'` {
-		for contraction in ["'s", "'t", "'re", "'ve", "'m", "'ll", "'d"] {
-			if contraction.len <= text.len - start && text[start..start + contraction.len] == contraction {
-				return start + contraction.len
-			}
+		contraction := contraction_end(text, start, false)
+		if contraction > start {
+			return contraction
 		}
 	}
 	if class == .space {
@@ -189,4 +214,63 @@ fn smollm_chunk_end(text string, start int) int {
 		end += size
 	}
 	return end
+}
+
+// Qwen2 allows a single prefix character before a run of letters, splits
+// numbers individually, and keeps line breaks attached to punctuation or spaces.
+fn qwen2_chunk_end(text string, start int) int {
+	first, width := utf8.decode_rune_at(text, start)
+	mut end := start + width
+	class := character_class(first)
+	if class == .number {
+		return end
+	}
+	if first == `'` {
+		contraction := contraction_end(text, start, true)
+		if contraction > start {
+			return contraction
+		}
+	}
+	next, next_width := utf8.decode_rune_at(text, end)
+	next_class := character_class(next)
+	if class == .letter || (first != `\r` && first != `\n` && next_class == .letter) {
+		for end < text.len {
+			letter, size := utf8.decode_rune_at(text, end)
+			if !utf8.is_letter(letter) {
+				break
+			}
+			end += size
+		}
+		return end
+	}
+	if class == .other || (first == ` ` && next_width > 0 && next_class == .other) {
+		for end < text.len {
+			symbol, size := utf8.decode_rune_at(text, end)
+			if character_class(symbol) != .other {
+				break
+			}
+			end += size
+		}
+		for end < text.len && (text[end] == `\r` || text[end] == `\n`) {
+			end++
+		}
+		return end
+	}
+	mut last_space := start
+	mut line_end := if first == `\r` || first == `\n` { end } else { 0 }
+	for end < text.len {
+		space, size := utf8.decode_rune_at(text, end)
+		if !utf8.is_space(space) {
+			break
+		}
+		last_space = end
+		end += size
+		if space == `\r` || space == `\n` {
+			line_end = end
+		}
+	}
+	if line_end > 0 {
+		return line_end
+	}
+	return if end < text.len && last_space > start { last_space } else { end }
 }
