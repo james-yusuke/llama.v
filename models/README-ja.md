@@ -24,7 +24,7 @@ flowchart LR
 | `SmolLM2-135M.Q8_0.gguf` | Q8_0 | 144.8 MB |
 | `SmolLM2-135M-Instruct-Q8_0.gguf` | Q8_0 | 144.8 MB |
 
-SmolLM2 の Q8_0 版は、F32 に展開した重みがそれぞれ約 513 MiB になります。
+CPU 実行時は SmolLM2 の量子化済みの重みをメモリマップ上で使います。すべて F32 に展開した場合の重みは各モデル約 513 MiB です。
 
 ## 取得と実行
 

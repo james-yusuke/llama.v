@@ -24,7 +24,7 @@ flowchart LR
 | `SmolLM2-135M.Q8_0.gguf` | Q8_0 | 144.8 MB |
 | `SmolLM2-135M-Instruct-Q8_0.gguf` | Q8_0 | 144.8 MB |
 
-Each SmolLM2 Q8_0 model expands to about 513 MiB of F32 weights in memory.
+On CPU, the quantized SmolLM2 weights stay in the memory-mapped GGUF. Fully expanded, each model has about 513 MiB of F32 weights.
 
 ## Download and run
 

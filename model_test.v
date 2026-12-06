@@ -1,0 +1,50 @@
+module main
+
+import os
+
+fn test_bundled_model_matches_llama_cpp_greedy_generation() ! {
+	mut mapping := os.mmap_open(os.join_path(@VMODROOT, 'models', 'stories260K.gguf'), .read_only)!
+	defer {
+		mapping.close()
+	}
+	g := read_gguf(unsafe { mapping.bytes() })!
+	model := load_model(&g, false)!
+	prompt := model.tokenizer.encode('Once upon a time', 16)!
+	steps := 8
+	context := prompt.len + steps - 1
+	mut cache := new_cache(model.config, context)!
+	mut backend := Projector(CpuProjector{})
+	mut logits := []f32{}
+	for position, id in prompt {
+		logits = model.forward(id, position, context, position == prompt.len - 1, mut cache, mut backend)!
+	}
+	mut completion := ''
+	for i in 0 .. steps {
+		id := sample(mut logits, 0)!
+		assert !model.tokenizer.is_end(id)
+		completion += model.tokenizer.piece(id)
+		if i + 1 < steps {
+			logits = model.forward(id, prompt.len + i, context, true, mut cache, mut backend)!
+		}
+	}
+	assert completion == ', there was a little girl'
+}
+
+fn test_weight_budget_counts_packed_matrices_only_for_vulkan() ! {
+	// Each matrix can be decoded individually, but both exceed the F32 budget together.
+	count := f32_weight_byte_limit / 8 + quant_block_size
+	matrix := TensorInfo{ shape: [quant_block_size, count / quant_block_size], count: count, kind: .q8_0 }
+	g := Gguf{
+		tensors: {
+			'first':  matrix
+			'second': matrix
+		}
+	}
+	g.check_weight_budget(false)!
+	mut rejected := false
+	g.check_weight_budget(true) or {
+		assert err.msg().contains('decoded F32 weights exceed')
+		rejected = true
+	}
+	assert rejected
+}

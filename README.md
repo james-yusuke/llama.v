@@ -70,7 +70,8 @@ After building, run the following command. The CLI reports the selected GPU on s
 ## Model support
 
 - Single-file, little-endian GGUF v3 models with a dense Llama architecture and full-dimensional unscaled RoPE. Supported tokenizers include Llama SentencePiece and SmolLM's byte-level BPE.
-- F32, F16, Q4_0, and Q8_0 weights. The file limit is 256 MiB. The loader expands weights to F32, up to 768 MiB, and the KV cache has a 128 MiB limit.
+- F32, F16, Q4_0, and Q8_0 weights. The CPU uses memory-mapped Q4_0 and Q8_0 matrices directly. Vulkan expands quantized matrices to F32 on first upload.
+- GGUF files and expanded F32 weights each have a 768 MiB limit. The KV cache has a 128 MiB limit.
 - CPU and Apple M4 GPU outputs were checked against llama.cpp for `stories260K`, four variants of `stories15M`, and Q8_0 builds of `stories42M`, `SmolLM2-135M`, and `SmolLM2-135M-Instruct`. [Model downloads and examples](models/README.md)
 
 ## License

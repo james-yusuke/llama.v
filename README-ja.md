@@ -70,7 +70,8 @@ v -prod -d vulkan -o llama-v .
 ## 対応範囲
 
 - リトルエンディアンの単一ファイル GGUF v3 に対応します。フル次元・スケーリングなしの RoPE を使う密な Llama アーキテクチャで、Llama SentencePiece と SmolLM のバイトレベル BPE を使用できます。
-- 重み形式は F32、F16、Q4_0、Q8_0 です。上限はファイルが 256 MiB、F32 に展開した重みが 768 MiB、KV キャッシュが 128 MiB です。
+- 重み形式は F32、F16、Q4_0、Q8_0 です。CPU はメモリマップした Q4_0 と Q8_0 の行列をそのまま使います。Vulkan は量子化行列を初回の転送時に F32 に展開します。
+- 上限は GGUF ファイルと F32 に展開する重みがそれぞれ 768 MiB、KV キャッシュが 128 MiB です。
 - `stories260K`、`stories15M` の 4 形式、`stories42M`・`SmolLM2-135M`・`SmolLM2-135M-Instruct` の Q8_0 で、CPU と Apple M4 GPU の生成出力を llama.cpp と照合しました。[モデルの取得と実行例](models/README-ja.md)
 
 ## ライセンス

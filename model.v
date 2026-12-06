@@ -1,7 +1,6 @@
 module main
 
 import math
-import vtl
 
 struct Config {
 	dim       int
@@ -17,23 +16,23 @@ struct Config {
 }
 
 struct Layer {
-	attn_norm &vtl.Tensor[f32] = unsafe { nil }
-	wq        &vtl.Tensor[f32] = unsafe { nil }
-	wk        &vtl.Tensor[f32] = unsafe { nil }
-	wv        &vtl.Tensor[f32] = unsafe { nil }
-	wo        &vtl.Tensor[f32] = unsafe { nil }
-	ffn_norm  &vtl.Tensor[f32] = unsafe { nil }
-	gate      &vtl.Tensor[f32] = unsafe { nil }
-	down      &vtl.Tensor[f32] = unsafe { nil }
-	up        &vtl.Tensor[f32] = unsafe { nil }
+	attn_norm []f32
+	wq        &WeightMatrix = unsafe { nil }
+	wk        &WeightMatrix = unsafe { nil }
+	wv        &WeightMatrix = unsafe { nil }
+	wo        &WeightMatrix = unsafe { nil }
+	ffn_norm  []f32
+	gate      &WeightMatrix = unsafe { nil }
+	down      &WeightMatrix = unsafe { nil }
+	up        &WeightMatrix = unsafe { nil }
 }
 
 struct Model {
 	config     Config
 	tokenizer  Tokenizer
-	embedding  &vtl.Tensor[f32] = unsafe { nil }
-	norm       &vtl.Tensor[f32] = unsafe { nil }
-	classifier &vtl.Tensor[f32] = unsafe { nil }
+	embedding  &WeightMatrix = unsafe { nil }
+	norm       []f32
+	classifier &WeightMatrix = unsafe { nil }
 	layers     []Layer
 	rope_freq  []f64
 }
@@ -76,16 +75,20 @@ fn read_config(g &Gguf) !Config {
 	}
 }
 
-fn load_model(path string) !Model {
-	g := read_gguf(path)!
-	c := read_config(&g)!
-	tokenizer := new_tokenizer(&g)!
+fn load_model(g &Gguf, gpu bool) !Model {
+	architecture := g.value[string]('general.architecture')!
+	if architecture != 'llama' {
+		return error('unsupported model architecture: ${architecture}')
+	}
+	g.check_weight_budget(gpu)!
+	c := read_config(g)!
+	tokenizer := new_tokenizer(g)!
 	vocab_size := tokenizer.tokens.len
-	embedding := g.tensor('token_embd.weight', vocab_size, c.dim)!
-	norm := g.tensor('output_norm.weight', 0, c.dim)!
+	embedding := g.matrix('token_embd.weight', vocab_size, c.dim)!
+	norm := g.vector('output_norm.weight', c.dim)!
 	has_output := 'output.weight' in g.tensors
 	classifier := if has_output {
-		g.tensor('output.weight', vocab_size, c.dim)!
+		g.matrix('output.weight', vocab_size, c.dim)!
 	} else {
 		embedding
 	}
@@ -94,15 +97,15 @@ fn load_model(path string) !Model {
 	for i in 0 .. c.layers {
 		prefix := 'blk.${i}.'
 		layers << Layer{
-			attn_norm: g.tensor(prefix + 'attn_norm.weight', 0, c.dim)!
-			wq:        g.tensor(prefix + 'attn_q.weight', c.dim, c.dim)!
-			wk:        g.tensor(prefix + 'attn_k.weight', c.kv_size, c.dim)!
-			wv:        g.tensor(prefix + 'attn_v.weight', c.kv_size, c.dim)!
-			wo:        g.tensor(prefix + 'attn_output.weight', c.dim, c.dim)!
-			ffn_norm:  g.tensor(prefix + 'ffn_norm.weight', 0, c.dim)!
-			gate:      g.tensor(prefix + 'ffn_gate.weight', c.hidden, c.dim)!
-			down:      g.tensor(prefix + 'ffn_down.weight', c.dim, c.hidden)!
-			up:        g.tensor(prefix + 'ffn_up.weight', c.hidden, c.dim)!
+			attn_norm: g.vector(prefix + 'attn_norm.weight', c.dim)!
+			wq:        g.matrix(prefix + 'attn_q.weight', c.dim, c.dim)!
+			wk:        g.matrix(prefix + 'attn_k.weight', c.kv_size, c.dim)!
+			wv:        g.matrix(prefix + 'attn_v.weight', c.kv_size, c.dim)!
+			wo:        g.matrix(prefix + 'attn_output.weight', c.dim, c.dim)!
+			ffn_norm:  g.vector(prefix + 'ffn_norm.weight', c.dim)!
+			gate:      g.matrix(prefix + 'ffn_gate.weight', c.hidden, c.dim)!
+			down:      g.matrix(prefix + 'ffn_down.weight', c.dim, c.hidden)!
+			up:        g.matrix(prefix + 'ffn_up.weight', c.hidden, c.dim)!
 		}
 	}
 	if g.tensors.len != expected_count {
@@ -208,8 +211,7 @@ fn attention(query []f32, keys []f32, values []f32, c Config, position int) []f3
 
 fn (m &Model) forward(id int, position int, context int, need_logits bool, mut cache KvCache, mut backend Projector) ![]f32 {
 	c := m.config
-	embed_start := id * c.dim
-	mut x := m.embedding.data.data[embed_start..embed_start + c.dim].clone()
+	mut x := m.embedding.row(id)
 	mut cosine := []f32{len: m.rope_freq.len}
 	mut sine := []f32{len: m.rope_freq.len}
 	for i, freq in m.rope_freq {
@@ -219,7 +221,7 @@ fn (m &Model) forward(id int, position int, context int, need_logits bool, mut c
 	}
 
 	for index, layer in m.layers {
-		normed := rms_norm(x, layer.attn_norm.data.data, c.epsilon)
+		normed := rms_norm(x, layer.attn_norm, c.epsilon)
 		mut q := backend.project(layer.wq, normed)!
 		mut k := backend.project(layer.wk, normed)!
 		v := backend.project(layer.wv, normed)!
@@ -238,7 +240,7 @@ fn (m &Model) forward(id int, position int, context int, need_logits bool, mut c
 			x[i] += projected[i]
 		}
 
-		ffn_input := rms_norm(x, layer.ffn_norm.data.data, c.epsilon)
+		ffn_input := rms_norm(x, layer.ffn_norm, c.epsilon)
 		mut gate := backend.project(layer.gate, ffn_input)!
 		up := backend.project(layer.up, ffn_input)!
 		for i, value in gate {
@@ -253,5 +255,5 @@ fn (m &Model) forward(id int, position int, context int, need_logits bool, mut c
 	if !need_logits {
 		return []f32{}
 	}
-	return backend.project(m.classifier, rms_norm(x, m.norm.data.data, c.epsilon))
+	return backend.project(m.classifier, rms_norm(x, m.norm, c.epsilon))
 }

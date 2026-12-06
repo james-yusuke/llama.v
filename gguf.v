@@ -2,10 +2,9 @@ module main
 
 import encoding.binary
 import math
-import os
 import vtl
 
-const model_byte_limit = 256 * 1024 * 1024
+const model_byte_limit = 768 * 1024 * 1024
 const f32_weight_byte_limit = 768 * 1024 * 1024
 
 type Metadata = []f32 | []i32 | []string | SkippedMetadata | bool | f32 | string | u32
@@ -20,9 +19,10 @@ mut:
 
 struct TensorInfo {
 	shape  []int
-	kind   u32
+	kind   WeightKind
 	offset u64
 	size   int
+	count  int
 }
 
 struct Gguf {
@@ -143,14 +143,11 @@ fn (g &Gguf) optional[T](key string, fallback T) !T {
 	return fallback
 }
 
-fn read_gguf(path string) !Gguf {
-	if !os.is_file(path) {
-		return error('model file not found: ${path}')
+fn read_gguf(data []u8) !Gguf {
+	if data.len > model_byte_limit {
+		return error('GGUF file exceeds the 768 MiB limit')
 	}
-	if os.file_size(path) > model_byte_limit {
-		return error('GGUF file exceeds the 256 MiB limit')
-	}
-	mut r := Reader{ data: os.read_bytes(path)! }
+	mut r := Reader{ data: data }
 	if r.take(4)!.bytestr() != 'GGUF' || r.uint32()! != 3 {
 		return error('expected a little-endian GGUF v3 file')
 	}
@@ -167,10 +164,7 @@ fn read_gguf(path string) !Gguf {
 		}
 		meta[key] = r.metadata(key)!
 	}
-	mut g := Gguf{ meta: meta }
-	if g.value[string]('general.architecture')! != 'llama' {
-		return error('only the llama architecture is supported')
-	}
+	g := Gguf{ meta: meta }
 	if g.optional[u32]('split.count', 1)! != 1 {
 		return error('split GGUF files are not supported')
 	}
@@ -179,7 +173,6 @@ fn read_gguf(path string) !Gguf {
 		return error('invalid GGUF alignment')
 	}
 	mut tensors := map[string]TensorInfo{}
-	mut expanded_bytes := u64(0)
 	for _ in 0 .. int(tensor_count) {
 		name := r.string()!
 		if name in tensors {
@@ -199,27 +192,24 @@ fn read_gguf(path string) !Gguf {
 			count *= dimension
 			shape << int(dimension)
 		}
-		expanded_bytes += count * 4
-		if expanded_bytes > f32_weight_byte_limit {
-			return error('decoded F32 weights exceed the 768 MiB limit')
+		type_id := r.uint32()!
+		kind := match type_id {
+			0 { WeightKind.fp32 }
+			1 { WeightKind.fp16 }
+			2 { WeightKind.q4_0 }
+			8 { WeightKind.q8_0 }
+			else { return error('unsupported GGML type ${type_id} for tensor ${name}') }
 		}
-		kind := r.uint32()!
 		offset := r.uint64()!
 		if offset % alignment != 0 {
 			return error('invalid offset alignment for tensor ${name}')
 		}
-		size := match kind {
-			0 { int(count) * 4 } // F32
-			1 { int(count) * 2 } // F16
-			2, 8 {
-				if shape[0] % 32 != 0 {
-					return error('invalid quantized row width for tensor ${name}')
-				}
-				int(count / 32) * if kind == 2 { 18 } else { 34 }
-			}
-			else { return error('unsupported GGML type ${kind} for tensor ${name}') }
+		if kind.is_quantized() && shape[0] % quant_block_size != 0 {
+			return error('invalid quantized row width for tensor ${name}')
 		}
-		tensors[name] = TensorInfo{ shape: shape, kind: kind, offset: offset, size: size }
+		blocks := if kind.is_quantized() { int(count / quant_block_size) } else { int(count) }
+		size := blocks * kind.block_bytes()
+		tensors[name] = TensorInfo{ shape: shape, kind: kind, offset: offset, size: size, count: int(count) }
 	}
 	align := int(alignment)
 	start := (r.pos + align - 1) / align * align
@@ -236,72 +226,49 @@ fn read_gguf(path string) !Gguf {
 		}
 		end = info.offset + u64(info.size)
 	}
-	g = Gguf{ data: r.data, meta: meta, tensors: tensors, start: start }
-	return g
+	return Gguf{ data: data, meta: meta, tensors: tensors, start: start }
 }
 
-// GGUF places the innermost dimension first. VTL uses [rows, columns].
-fn (g &Gguf) tensor(name string, rows int, cols int) !&vtl.Tensor[f32] {
+fn (g &Gguf) check_weight_budget(gpu bool) ! {
+	mut bytes := u64(0)
+	for _, info in g.tensors {
+		if gpu || info.shape.len == 1 || !info.kind.is_quantized() {
+			bytes += u64(info.count) * sizeof(f32)
+		}
+	}
+	if bytes > f32_weight_byte_limit {
+		return error('decoded F32 weights exceed the 768 MiB limit')
+	}
+}
+
+// GGUF places the innermost dimension first.
+fn (g &Gguf) tensor_info(name string, expected []int) !TensorInfo {
 	info := g.tensors[name] or { return error('missing tensor ${name}') }
-	expected := if rows == 0 { [cols] } else { [cols, rows] }
 	if info.shape != expected {
 		return error('invalid shape for ${name}: expected ${expected}, got ${info.shape}')
 	}
+	return info
+}
+
+fn (g &Gguf) tensor_bytes(info TensorInfo) []u8 {
 	start := g.start + int(info.offset)
-	data := g.data[start..start + info.size]
-	shape := if rows == 0 { [cols] } else { [rows, cols] }
-	mut tensor := vtl.zeros[f32](shape)
-	decode_weights(data, info.kind, mut tensor.data.data)
-	return tensor
+	return g.data[start..start + info.size]
 }
 
-fn half_to_float(bits u16) f32 {
-	sign := u32(bits & 0x8000) << 16
-	exp := u32(bits >> 10) & 31
-	mantissa := u32(bits & 1023)
-	return match exp {
-		0 {
-			// Binary16 subnormals are mantissa * 2^-24.
-			magnitude := f32(mantissa) * f32(1.0 / 16777216.0)
-			math.f32_from_bits(math.f32_bits(magnitude) | sign)
-		}
-		31 { math.f32_from_bits(sign | 0x7f800000 | (mantissa << 13)) }
-		else { math.f32_from_bits(sign | ((exp + 112) << 23) | (mantissa << 13)) }
-	}
+fn (g &Gguf) vector(name string, cols int) ![]f32 {
+	info := g.tensor_info(name, [cols])!
+	mut values := []f32{len: cols}
+	decode_weights(g.tensor_bytes(info), info.kind, mut values)
+	return values
 }
 
-fn decode_weights(data []u8, kind u32, mut out []f32) {
-	match kind {
-		0 {
-			for i in 0 .. out.len {
-				out[i] = math.f32_from_bits(binary.little_endian_u32_at(data, i * 4))
-			}
-		}
-		1 {
-			for i in 0 .. out.len {
-				out[i] = half_to_float(binary.little_endian_u16_at(data, i * 2))
-			}
-		}
-		2 {
-			for block in 0 .. out.len / 32 {
-				base := block * 18
-				scale := half_to_float(binary.little_endian_u16_at(data, base))
-				for i in 0 .. 16 {
-					packed := data[base + 2 + i]
-					out[block * 32 + i] = scale * f32(int(packed & 15) - 8)
-					out[block * 32 + 16 + i] = scale * f32(int(packed >> 4) - 8)
-				}
-			}
-		}
-		8 {
-			for block in 0 .. out.len / 32 {
-				base := block * 34
-				scale := half_to_float(binary.little_endian_u16_at(data, base))
-				for i in 0 .. 32 {
-					out[block * 32 + i] = scale * f32(i8(data[base + 2 + i]))
-				}
-			}
-		}
-		else {}
+fn (g &Gguf) matrix(name string, rows int, cols int) !&WeightMatrix {
+	info := g.tensor_info(name, [cols, rows])!
+	data := g.tensor_bytes(info)
+	if info.kind.is_quantized() {
+		return &WeightMatrix{ rows: rows, cols: cols, kind: info.kind, packed: data }
 	}
+	mut dense := vtl.zeros[f32]([rows, cols])
+	decode_weights(data, info.kind, mut dense.data.data)
+	return &WeightMatrix{ rows: rows, cols: cols, kind: info.kind, dense: dense }
 }

@@ -105,7 +105,15 @@ fn sample(mut logits []f32, temperature f64) !int {
 }
 
 fn run(opts Options) ! {
-	model := load_model(opts.model)!
+	if !os.is_file(opts.model) {
+		return error('model file not found: ${opts.model}')
+	}
+	mut mapping := os.mmap_open(opts.model, .read_only)!
+	defer {
+		mapping.close()
+	}
+	g := read_gguf(unsafe { mapping.bytes() })!
+	model := load_model(&g, opts.gpu)!
 	context := if opts.context == 0 { model.config.context } else { opts.context }
 	if context > model.config.context {
 		return error('--ctx-size exceeds the model context (${model.config.context})')

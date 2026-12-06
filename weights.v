@@ -1,0 +1,117 @@
+module main
+
+import encoding.binary
+import math
+import vtl
+
+const quant_block_size = 32
+const q4_block_bytes = 18
+const q8_block_bytes = 34
+
+enum WeightKind {
+	fp32
+	fp16
+	q4_0
+	q8_0
+}
+
+fn (kind WeightKind) is_quantized() bool {
+	return kind == .q4_0 || kind == .q8_0
+}
+
+fn (kind WeightKind) block_bytes() int {
+	return match kind {
+		.fp32 { 4 }
+		.fp16 { 2 }
+		.q4_0 { q4_block_bytes }
+		.q8_0 { q8_block_bytes }
+	}
+}
+
+@[heap]
+struct WeightMatrix {
+	rows   int
+	cols   int
+	kind   WeightKind
+	dense  &vtl.Tensor[f32] = unsafe { nil }
+	packed []u8
+}
+
+fn (w &WeightMatrix) check_input(input []f32) ! {
+	if input.len != w.cols {
+		return error('projection expects ${w.cols} input values, got ${input.len}')
+	}
+}
+
+fn (w &WeightMatrix) row(index int) []f32 {
+	if !w.kind.is_quantized() {
+		offset := index * w.cols
+		return w.dense.data.data[offset..offset + w.cols].clone()
+	}
+	stride := w.cols / quant_block_size * w.kind.block_bytes()
+	offset := index * stride
+	mut out := []f32{len: w.cols}
+	decode_weights(w.packed[offset..offset + stride], w.kind, mut out)
+	return out
+}
+
+// Vulkan uploads a dense tensor on first use. The CPU reads packed blocks directly.
+fn (w &WeightMatrix) f32_tensor() &vtl.Tensor[f32] {
+	if !w.kind.is_quantized() {
+		return w.dense
+	}
+	mut dense := vtl.zeros[f32]([w.rows, w.cols])
+	decode_weights(w.packed, w.kind, mut dense.data.data)
+	return dense
+}
+
+@[inline]
+fn half_to_float(bits u16) f32 {
+	sign := u32(bits & 0x8000) << 16
+	exp := u32(bits >> 10) & 31
+	mantissa := u32(bits & 1023)
+	return match exp {
+		0 {
+			// Binary16 subnormals are mantissa * 2^-24.
+			magnitude := f32(mantissa) * f32(1.0 / 16777216.0)
+			math.f32_from_bits(math.f32_bits(magnitude) | sign)
+		}
+		31 { math.f32_from_bits(sign | 0x7f800000 | (mantissa << 13)) }
+		else { math.f32_from_bits(sign | ((exp + 112) << 23) | (mantissa << 13)) }
+	}
+}
+
+fn decode_weights(data []u8, kind WeightKind, mut out []f32) {
+	match kind {
+		.fp32 {
+			for i in 0 .. out.len {
+				out[i] = math.f32_from_bits(binary.little_endian_u32_at(data, i * 4))
+			}
+		}
+		.fp16 {
+			for i in 0 .. out.len {
+				out[i] = half_to_float(binary.little_endian_u16_at(data, i * 2))
+			}
+		}
+		.q4_0 {
+			for block in 0 .. out.len / quant_block_size {
+				base := block * kind.block_bytes()
+				scale := half_to_float(binary.little_endian_u16_at(data, base))
+				for i in 0 .. quant_block_size / 2 {
+					packed := data[base + 2 + i]
+					out[block * quant_block_size + i] = scale * f32(int(packed & 15) - 8)
+					out[block * quant_block_size + quant_block_size / 2 + i] = scale * f32(int(packed >> 4) - 8)
+				}
+			}
+		}
+		.q8_0 {
+			for block in 0 .. out.len / quant_block_size {
+				base := block * kind.block_bytes()
+				scale := half_to_float(binary.little_endian_u16_at(data, base))
+				for i in 0 .. quant_block_size {
+					out[block * quant_block_size + i] = scale * f32(i8(data[base + 2 + i]))
+				}
+			}
+		}
+	}
+}

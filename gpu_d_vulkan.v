@@ -24,12 +24,13 @@ fn new_gpu_projector() !Projector {
 	return GpuProjector{ anchor: anchor }
 }
 
-fn (mut backend GpuProjector) project(weight &vtl.Tensor[f32], input []f32) ![]f32 {
+fn (mut backend GpuProjector) project(weight &WeightMatrix, input []f32) ![]f32 {
+	weight.check_input(input)!
 	device := backend.anchor.data.data.device
 	// Model tensors live for the entire inference session and have stable addresses.
 	key := u64(voidptr(weight))
 	matrix := backend.weights[key] or {
-		uploaded := weight.vulkan(storage.vulkan_params_for_device(device))!
+		uploaded := weight.f32_tensor().vulkan(storage.vulkan_params_for_device(device))!
 		backend.weights[key] = uploaded
 		uploaded
 	}
@@ -38,7 +39,7 @@ fn (mut backend GpuProjector) project(weight &vtl.Tensor[f32], input []f32) ![]f
 		backend.inputs[input.len] = buffer
 		buffer
 	}
-	rows := weight.shape[0]
+	rows := weight.rows
 	y := backend.outputs[rows] or {
 		buffer := vtl.vulkan_tensor_zeros_f32([rows, 1], device)!
 		backend.outputs[rows] = buffer
