@@ -6,7 +6,7 @@
 
 ## CPU で実行
 
-V 0.5.2 で動作確認しています。`v install --locked` で VTL とその推移依存を固定バージョンで取得します。約 1.2 MB の `stories260K.gguf` を同梱しています。
+V 0.5.2 のリビジョン `ba41fa1` で動作確認しています。`v install --locked` で VTL とその推移依存を固定バージョンで取得します。約 1.2 MB の `stories260K.gguf` を同梱しています。
 
 ```sh
 v install --locked
@@ -68,6 +68,12 @@ v -prod -d vulkan -o llama-v .
 ```sh
 ./llama-v --gpu -m models/stories260K.gguf -p 'Once upon a time' -n 32
 ```
+
+## CI とリリース
+
+GitHub Actions はプルリクエスト、`main` への push、手動実行で動きます。CPU テストを実行し、Linux x86-64 と Apple Silicon Mac の CPU 版・Vulkan 版をビルドします。各パッケージを展開し、同梱の `stories260K.gguf` で CPU 推論を確認します。 [ワークフロー](.github/workflows/ci.yml)
+
+`v0.1.0` などのバージョンタグを push すると、同じ検証を通過したアーカイブと `SHA256SUMS` が GitHub Releases に公開されます。macOS の Vulkan 版には MoltenVK が付属します。Linux の Vulkan 版には Vulkan ローダー（Ubuntu では `libvulkan1`）が必要で、`--gpu` で実行するには GPU 用ドライバーも必要です。 [GitHub Releases](https://github.com/james-yusuke/llama.v/releases)
 
 ## 対応範囲
 

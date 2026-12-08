@@ -6,7 +6,7 @@ llama.v is a command-line tool written in V that generates text with small Llama
 
 ## Run on CPU
 
-The project has been tested with V 0.5.2. Run `v install --locked` to install the pinned versions of VTL and its transitive dependencies. The repository includes `stories260K.gguf`, a sample model of about 1.2 MB.
+The project has been tested with V 0.5.2 at revision `ba41fa1`. Run `v install --locked` to install the pinned versions of VTL and its transitive dependencies. The repository includes `stories260K.gguf`, a sample model of about 1.2 MB.
 
 ```sh
 v install --locked
@@ -68,6 +68,12 @@ After building, run the following command. The CLI reports the selected GPU on s
 ```sh
 ./llama-v --gpu -m models/stories260K.gguf -p 'Once upon a time' -n 32
 ```
+
+## CI and releases
+
+GitHub Actions runs on pull requests, pushes to `main`, and manual dispatches. It runs CPU tests and builds CPU and Vulkan packages for Linux x86-64 and macOS Apple Silicon. Every package is extracted and checked with a CPU inference run using the included `stories260K.gguf`. [Workflow](.github/workflows/ci.yml)
+
+Pushing a version tag such as `v0.1.0` runs the same checks and publishes the archives and `SHA256SUMS` to GitHub Releases. The macOS Vulkan package includes MoltenVK. The Linux Vulkan package requires a Vulkan loader (`libvulkan1` on Ubuntu) and a GPU driver for `--gpu`. [GitHub Releases](https://github.com/james-yusuke/llama.v/releases)
 
 ## Model support
 
