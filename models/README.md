@@ -145,6 +145,10 @@ curl -fL "https://huggingface.co/mradermacher/loggenix-moe-0.12B-A0.08B-e5-lr5e4
 
 Set `size` to `0.8B`, `2B`, `4B`, or `9B`. Use a Vulkan build for the example. Omit `--gpu` to run on CPU. [Vulkan build instructions](../README.md#run-on-gpu)
 
+`--until-answer` wraps the question in ChatML and opens a `<think>` block. It gives the model up to 96 thinking tokens and reserves room for the answer. If the model is still thinking at that point, llama.v adds `</think>` and lets it generate the answer. The mode uses `-n auto` by default. Add `-n N` to cap all generated tokens, including thinking and the answer.
+
+Use `--thinking -n auto` to let the model close the block on its own. The 0.8B model can repeat its thinking until the context fills. When supplying ChatML manually, write `<think>` without a backslash. For a direct answer, end the assistant prompt with `<think>\n\n</think>\n\n`. [Qwen3.5 model card](https://huggingface.co/Qwen/Qwen3.5-0.8B#thinking-mode) · [Chat template](https://huggingface.co/Qwen/Qwen3.5-0.8B/blob/main/chat_template.jinja)
+
 ```sh
 size=0.8B
 case "$size" in
@@ -156,8 +160,8 @@ esac
 model="Qwen3.5-$size"
 file="$model-Q4_0.gguf"
 curl -fL "https://huggingface.co/unsloth/$model-GGUF/resolve/$revision/$file" -o "models/$file"
-./llama-v --gpu -m "models/$file" -c 256 -n 32 \
-  -p $'<|im_start|>user\nWhat is 2 + 2?<|im_end|>\n<|im_start|>assistant\n<think>\n\n</think>\n\n'
+./llama-v --gpu -m "models/$file" -c 256 --until-answer \
+  -p 'What is 2 + 2?'
 ```
 
 </details>

@@ -18,7 +18,9 @@ v -prod -o llama-v .
 Once upon a time, there was a little girl named Lily. She loved to play outside in the park. One day, she saw
 ```
 
-`-n` sets the maximum number of tokens to generate. Generation stops at an end-of-sequence token or when the context is full. Use `--temp 0.8 --seed 42` for seeded sampling. Run `./llama-v --help` for all options.
+`-n N` caps the number of new tokens. `-n auto` (or `--auto`) generates until the model's end token or the context available within the cache limit. Use `--temp 0.8 --seed 42` for seeded sampling. Run `./llama-v --help` for all options.
+
+For Qwen3-family models, `--thinking` formats a plain question as a thinking turn. `--until-answer` enables thinking, reserves room for the answer, and defaults to automatic generation. [Qwen3.5 example](models/README.md#download-and-run)
 
 ## Run on GPU
 

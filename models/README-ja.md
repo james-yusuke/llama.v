@@ -145,6 +145,10 @@ curl -fL "https://huggingface.co/mradermacher/loggenix-moe-0.12B-A0.08B-e5-lr5e4
 
 `size` で `0.8B`、`2B`、`4B`、`9B` から選びます。GPU で実行するには Vulkan 対応ビルドを使います。CPU で実行する場合は `--gpu` を外します。 [Vulkan ビルド手順](../README-ja.md#gpu-で実行)
 
+`--until-answer` は質問文から ChatML を組み立てて `<think>` を開きます。思考は最大96トークンとし、回答用の枠を残します。上限までにモデルが思考を終えない場合は、llama.v が `</think>` を補い、モデルに回答を生成させます。デフォルトは `-n auto` です。思考と回答を合わせた生成数に上限を設ける場合は `-n N` を追加します。
+
+モデル自身が思考を終えるまで生成するには `--thinking -n auto` を使います。0.8B では同じ思考を繰り返し、コンテキストの上限に達する場合があります。ChatML を手書きするときは `<think>` の前にバックスラッシュを付けません。すぐに回答を生成するには、アシスタントのプロンプトを `<think>\n\n</think>\n\n` で終えます。 [Qwen3.5 のモデルカード](https://huggingface.co/Qwen/Qwen3.5-0.8B#thinking-mode) · [チャットテンプレート](https://huggingface.co/Qwen/Qwen3.5-0.8B/blob/main/chat_template.jinja)
+
 ```sh
 size=0.8B
 case "$size" in
@@ -156,8 +160,8 @@ esac
 model="Qwen3.5-$size"
 file="$model-Q4_0.gguf"
 curl -fL "https://huggingface.co/unsloth/$model-GGUF/resolve/$revision/$file" -o "models/$file"
-./llama-v --gpu -m "models/$file" -c 256 -n 32 \
-  -p $'<|im_start|>user\nWhat is 2 + 2?<|im_end|>\n<|im_start|>assistant\n<think>\n\n</think>\n\n'
+./llama-v --gpu -m "models/$file" -c 256 --until-answer \
+  -p '2+2を答えて下さい。'
 ```
 
 </details>

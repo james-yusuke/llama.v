@@ -230,13 +230,32 @@ mut:
 	recurrent []DeltaState
 }
 
-fn new_cache(c Config, positions int) !KvCache {
+const cache_element_limit = i64(128 * 1024 * 1024 / sizeof(f32))
+
+fn (c Config) cache_elements() (i64, i64) {
 	attention_layers := if c.delta.interval > 0 { c.layers / c.delta.interval } else { c.layers }
-	elements := i64(attention_layers) * positions * c.kv_size
 	recurrent_elements := i64(c.layers - attention_layers) * (c.delta.history_size() + c.delta.memory_size())
-	if (elements * 2 + recurrent_elements) * sizeof(f32) > 128 * 1024 * 1024 {
+	return i64(attention_layers) * c.kv_size, recurrent_elements
+}
+
+fn (c Config) max_cache_positions() i64 {
+	per_position, recurrent := c.cache_elements()
+	if recurrent > cache_element_limit {
+		return 0
+	}
+	return if per_position == 0 {
+		i64(c.context)
+	} else {
+		(cache_element_limit - recurrent) / (2 * per_position)
+	}
+}
+
+fn new_cache(c Config, positions int) !KvCache {
+	if i64(positions) > c.max_cache_positions() {
 		return error('inference cache exceeds 128 MiB; choose a smaller --ctx-size')
 	}
+	per_position, _ := c.cache_elements()
+	elements := per_position * positions
 	mut recurrent := []DeltaState{len: c.layers}
 	for index in 0 .. c.layers {
 		if c.delta.recurrent(index) {
