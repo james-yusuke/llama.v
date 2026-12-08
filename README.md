@@ -71,7 +71,7 @@ After building, run the following command. The CLI reports the selected GPU on s
 
 ## CI and releases
 
-GitHub Actions runs on pull requests, pushes to `main`, and manual dispatches. It runs CPU tests and builds CPU and Vulkan packages for Linux x86-64 and macOS Apple Silicon. Every package is extracted and checked with a CPU inference run using the included `stories260K.gguf`. [Workflow](.github/workflows/ci.yml)
+GitHub Actions runs on pull requests, pushes to `main`, and manual dispatches. It fetches dependencies directly from the Git repositories and revisions in `v.mod.lock`. It runs CPU tests and builds CPU and Vulkan packages for Linux x86-64 and macOS Apple Silicon. Every package is extracted and checked with a CPU inference run using the included `stories260K.gguf`. [Workflow](.github/workflows/ci.yml)
 
 Pushing a version tag such as `v0.1.0` runs the same checks and publishes the archives and `SHA256SUMS` to GitHub Releases. The macOS Vulkan package includes MoltenVK. The Linux Vulkan package requires a Vulkan loader (`libvulkan1` on Ubuntu) and a GPU driver for `--gpu`. [GitHub Releases](https://github.com/james-yusuke/llama.v/releases)
 

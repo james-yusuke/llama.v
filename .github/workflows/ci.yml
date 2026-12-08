@@ -64,7 +64,18 @@ jobs:
           printf 'VFLAGS=-d use_bundled_libgc\n' >> "$GITHUB_ENV"
 
       - name: Install locked dependencies
-        run: v install --locked
+        run: |
+          # The lockfile already records the Git sources and exact revisions.
+          jq -er '.modules | to_entries[] | [.key, .value.url, .value.revision] | @tsv' \
+            v.mod.lock > "$RUNNER_TEMP/dependencies.tsv"
+          while IFS=$'\t' read -r module source revision; do
+            directory="$VMODULES/$module"
+            git init --quiet "$directory"
+            git -C "$directory" fetch --depth=1 -- "$source" "$revision"
+            git -C "$directory" checkout --quiet --detach FETCH_HEAD
+            test "$(git -C "$directory" rev-parse HEAD)" = "$revision"
+            git -C "$directory" submodule update --init --recursive --depth 1
+          done < "$RUNNER_TEMP/dependencies.tsv"
 
       - name: Verify formatting
         if: matrix.target == 'linux-x86_64-cpu'

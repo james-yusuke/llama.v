@@ -71,7 +71,7 @@ v -prod -d vulkan -o llama-v .
 
 ## CI とリリース
 
-GitHub Actions はプルリクエスト、`main` への push、手動実行で動きます。CPU テストを実行し、Linux x86-64 と Apple Silicon Mac の CPU 版・Vulkan 版をビルドします。各パッケージを展開し、同梱の `stories260K.gguf` で CPU 推論を確認します。 [ワークフロー](.github/workflows/ci.yml)
+GitHub Actions はプルリクエスト、`main` への push、手動実行で動きます。依存関係は `v.mod.lock` に記録された Git リポジトリとリビジョンから直接取得します。CPU テストを実行し、Linux x86-64 と Apple Silicon Mac の CPU 版・Vulkan 版をビルドします。各パッケージを展開し、同梱の `stories260K.gguf` で CPU 推論を確認します。 [ワークフロー](.github/workflows/ci.yml)
 
 `v0.1.0` などのバージョンタグを push すると、同じ検証を通過したアーカイブと `SHA256SUMS` が GitHub Releases に公開されます。macOS の Vulkan 版には MoltenVK が付属します。Linux の Vulkan 版には Vulkan ローダー（Ubuntu では `libvulkan1`）が必要で、`--gpu` で実行するには GPU 用ドライバーも必要です。 [GitHub Releases](https://github.com/james-yusuke/llama.v/releases)
 
