@@ -38,6 +38,9 @@ pub mut:
 	frequency_penalty f32
 	presence_penalty  f32
 	logit_bias        map[int]f32
+	mirostat          int
+	mirostat_tau      f32 = 5
+	mirostat_eta      f32 = 0.1
 }
 
 pub struct SampleCandidate {
@@ -54,14 +57,15 @@ pub struct Sampler {
 	stages  []SamplerStage
 	seed    u32
 mut:
-	candidates []SampleCandidate
-	has_sample bool
-	sorted     bool
-	history    []int
-	oldest     int
-	counts     map[int]int
-	draw       SamplerRng
-	xtc_draw   SamplerRng
+	candidates  []SampleCandidate
+	has_sample  bool
+	sorted      bool
+	history     []int
+	oldest      int
+	counts      map[int]int
+	draw        SamplerRng
+	xtc_draw    SamplerRng
+	mirostat_mu f32
 }
 
 // new_sampler creates a CPU sampler with independent distribution and XTC RNG state.
@@ -91,12 +95,19 @@ pub fn new_sampler(options SamplerOptions) !&Sampler {
 	if options.repeat_penalty <= 0 || options.repeat_last_n < 0 || options.min_keep < 0 {
 		return error('invalid sampler penalty or candidate count')
 	}
+	if options.mirostat !in [0, 1, 2] || !finite_logit(2 * options.mirostat_tau)
+		|| !finite_logit(options.mirostat_eta) || options.mirostat_tau < 0
+		|| options.mirostat_eta < 0 {
+		return error('invalid Mirostat version, target surprise, or learning rate')
+	}
 	for id, bias in options.logit_bias {
 		if id < 0 || math.is_nan(bias) || math.is_inf(bias, 1) {
 			return error('invalid logit bias for token ${id}')
 		}
 	}
-	order := options.order or { sampler_order }
+	order := options.order or {
+		if options.mirostat == 0 { sampler_order } else { [SamplerStage.temperature] }
+	}
 	mut stages := []SamplerStage{cap: order.len}
 	for stage in order {
 		if stage in stages {
@@ -128,6 +139,7 @@ pub fn (mut sampler Sampler) reset() {
 	sampler.history.clear()
 	sampler.counts.clear()
 	sampler.oldest = 0
+	sampler.mirostat_mu = 2 * sampler.options.mirostat_tau
 	sampler.draw.seed(sampler.seed)
 	sampler.xtc_draw.seed(sampler.seed)
 }
@@ -204,7 +216,7 @@ pub fn (mut sampler Sampler) sample(logits []f32) !int {
 			.xtc { sampler.apply_xtc()! }
 			.temperature {
 				if sampler.options.temperature == 0 && sampler.options.dynamic_range == 0
-					&& i == sampler.stages.len - 1 {
+					&& sampler.options.mirostat == 0 && i == sampler.stages.len - 1 {
 					id := sampler.select_greedy()!
 					sampler.has_sample = true
 					return id
@@ -213,7 +225,11 @@ pub fn (mut sampler Sampler) sample(logits []f32) !int {
 			}
 		}
 	}
-	id := sampler.select_distribution()!
+	id := if sampler.options.mirostat == 0 {
+		sampler.select_distribution()!
+	} else {
+		sampler.select_mirostat(logits.len)!
+	}
 	sampler.has_sample = true
 	return id
 }

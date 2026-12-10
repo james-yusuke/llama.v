@@ -34,7 +34,7 @@ fn test_sampler_matches_pinned_cpu_reference() ! {
 	fixture := os.join_path(@VMODROOT, 'tests', 'reference', 'samplers.json')
 	reference := json2.decode[SamplerReference](os.read_file(fixture)!)!
 	assert reference.reference == '1579b02545274244eb159d204218d8dfab37baf0'
-	assert reference.cases.len == 7
+	assert reference.cases.len == 9
 	for spec in reference.cases {
 		mut sampler := new_sampler(spec.options)!
 		// Run twice to verify that reset rewinds both history and random draws.
@@ -64,6 +64,17 @@ fn test_sampler_matches_pinned_cpu_reference() ! {
 			}
 			sampler.reset()
 		}
+	}
+}
+
+fn test_mirostat_accepts_a_single_unmasked_candidate() ! {
+	masked := f32(math.inf(-1))
+	for version in [1, 2] {
+		mut sampler := new_sampler(mirostat: version, temperature: 1)!
+		id := sampler.sample([masked, 1, masked])!
+		assert id == 1
+		assert sampler.candidates().len == 1
+		assert sampler.candidates()[0].probability == 1
 	}
 }
 

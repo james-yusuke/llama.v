@@ -20,6 +20,8 @@ struct config {
     float xtc_probability, xtc_threshold, repeat_penalty, frequency_penalty, presence_penalty;
     int bias_token;
     float bias;
+    int mirostat;
+    float mirostat_tau, mirostat_eta;
 };
 
 static struct llama_sampler *create_stage(enum stage type, const struct config *p) {
@@ -49,6 +51,8 @@ static void print_options(const struct config *p, const enum stage *stages, size
            p->temperature, p->dynamic_range, p->dynamic_exponent);
     printf("\"xtc_probability\":%.9g,\"xtc_threshold\":%.9g,\"repeat_penalty\":%.9g,",
            p->xtc_probability, p->xtc_threshold, p->repeat_penalty);
+    printf("\"mirostat\":%d,\"mirostat_tau\":%.9g,\"mirostat_eta\":%.9g,",
+           p->mirostat, p->mirostat_tau, p->mirostat_eta);
     printf("\"frequency_penalty\":%.9g,\"presence_penalty\":%.9g,\"order\":[",
            p->frequency_penalty, p->presence_penalty);
     for (size_t i = 0; i < n_stages; ++i) {
@@ -69,7 +73,13 @@ static void compare_case(const char *name, const struct config *p,
     for (size_t i = 0; i < n_stages; ++i) {
         llama_sampler_chain_add(chain, create_stage(stages[i], p));
     }
-    llama_sampler_chain_add(chain, llama_sampler_init_dist(p->seed));
+    if (p->mirostat == 1) {
+        llama_sampler_chain_add(chain, llama_sampler_init_mirostat(9, p->seed, p->mirostat_tau, p->mirostat_eta, 100));
+    } else if (p->mirostat == 2) {
+        llama_sampler_chain_add(chain, llama_sampler_init_mirostat_v2(p->seed, p->mirostat_tau, p->mirostat_eta));
+    } else {
+        llama_sampler_chain_add(chain, llama_sampler_init_dist(p->seed));
+    }
     const llama_token prompt[] = {2, 4, 2, 1};
     const int warmup = strcmp(name, "singleton") == 0 ? 320 : 0;
     printf("{\"name\":\"%s\",\"options\":", name);
@@ -120,6 +130,7 @@ int main(void) {
         .seed = 42, .top_p = 1.0f, .typical_p = 1.0f, .temperature = 0.8f,
         .dynamic_exponent = 1.0f, .xtc_threshold = 0.1f, .repeat_penalty = 1.0f,
         .repeat_last_n = 64, .bias_token = -1,
+        .mirostat_tau = 5.0f, .mirostat_eta = 0.1f,
     };
     const enum stage common[] = {PENALTIES, TOP_N_SIGMA, TOP_K, TYPICAL, TOP_P, MIN_P, XTC, TEMPERATURE};
     const enum stage dynamic[] = {XTC, TEMPERATURE};
@@ -169,5 +180,14 @@ int main(void) {
     cfg = neutral;
     cfg.top_k = 6;
     compare_case("heap", &cfg, common, sizeof(common)/sizeof(common[0]));
+    printf(",");
+    cfg = neutral;
+    cfg.mirostat = 1;
+    cfg.mirostat_tau = 1.5f;
+    cfg.mirostat_eta = 0.25f;
+    compare_case("mirostat-v1", &cfg, temperature, 1);
+    printf(",");
+    cfg.mirostat = 2;
+    compare_case("mirostat-v2", &cfg, temperature, 1);
     puts("]}");
 }

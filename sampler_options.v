@@ -8,6 +8,7 @@ const sampler_usage = '      --top-k N, --top-p P, --min-p P, --typical P
       --top-n-sigma N, --min-keep N
       --repeat-last-n N, --repeat-penalty P, --frequency-penalty P, --presence-penalty P
       --xtc-probability P, --xtc-threshold P, --dynatemp-range N, --dynatemp-exp N
+      --mirostat 0|1|2, --mirostat-tau N, --mirostat-eta N
       --samplers LIST   Semicolon-delimited sampler stage order
       --logit-bias ID+N Add N to a token logit (negative values accepted)'
 
@@ -34,11 +35,12 @@ fn parse_sampler_option(mut opts Options, flag string, value string) ! {
 		'--seed' {
 			opts.sampling.seed = u32(strconv.parse_uint(value, 10, 32)!)
 		}
-		'--top-k', '--min-keep', '--repeat-last-n' {
+		'--top-k', '--min-keep', '--repeat-last-n', '--mirostat' {
 			count := int(strconv.parse_int(value, 10, 32)!)
 			match flag {
 				'--top-k' { opts.sampling.top_k = count }
 				'--min-keep' { opts.sampling.min_keep = count }
+				'--mirostat' { opts.sampling.mirostat = count }
 				else { opts.sampling.repeat_last_n = count }
 			}
 		}
@@ -78,6 +80,8 @@ fn parse_sampler_option(mut opts Options, flag string, value string) ! {
 				'--repeat-penalty' { opts.sampling.repeat_penalty = number }
 				'--frequency-penalty' { opts.sampling.frequency_penalty = number }
 				'--presence-penalty' { opts.sampling.presence_penalty = number }
+				'--mirostat-tau' { opts.sampling.mirostat_tau = number }
+				'--mirostat-eta' { opts.sampling.mirostat_eta = number }
 				else { return error('unknown sampler option ${flag}') }
 			}
 		}

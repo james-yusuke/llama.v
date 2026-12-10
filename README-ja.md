@@ -22,6 +22,8 @@ Once upon a time, there was a little girl named Lily. She loved to play outside 
 
 シード付き実行に `--top-k 40 --top-p 0.95 --min-p 0.05` を加えると候補を絞れます。`--samplers 'penalties;top-k;top-p;min-p;temperature'` で適用順を指定できます。温度の既定値は 0 です。V の `engine.new_sampler` でも同じ処理を使え、シードと受け入れたトークンの履歴をサンプラーごとに保持します。
 
+`--mirostat 1` または `--mirostat 2` と正の `--temp` を組み合わせると、候補数を生成中に調整できます。`--mirostat-tau` で目標のサプライザル、`--mirostat-eta` で学習率を設定します。
+
 `--grammar` または `--grammar-file` を指定すると、生成部分に GBNF 文法を適用できます。開始ルールは既定で `root` です。`--grammar-root` で変更できます。V API からは `model.new_grammar` で利用できます。
 
 ```sh

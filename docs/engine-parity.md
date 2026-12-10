@@ -24,7 +24,7 @@ backend, inputs and numerical tolerance for each check. [Inference API](https://
 | Model loading and inference | Supported text models and weights listed above | Exercise the pinned GGUF versions, tensor kinds, tokenizer families and inference architectures. Compare token IDs, end conditions, tensor operations and fixed-sequence logits. |
 | Batches and sequences | Selected logit positions, interleaved sequences with independent caches, and whole-prefix copy between sequence slots. Tests compare with standalone contexts. | Verify range removal, position shifts and cache sharing for common prefixes where upstream supports them. |
 | State save and restore | V snapshots include the position, final logits, F32 KV cache and recurrent state. A batch context can save and restore one sequence independently. | Compare additional state types and upstream sequence operations as they are ported. |
-| Sampling and constraints | Greedy and seeded CPU distribution, configurable order, logit bias, repeat/frequency/presence penalties, top-n-sigma, top-k, typical, top-p, min-p, XTC, and static and dynamic temperature. GBNF constrains generated tokens eagerly or after a token or literal trigger. Pinned comparisons check seeded selections, grammar masks and EOG. | Port the remaining sampler stages, backend sampling, regular-expression grammar triggers and JSON Schema conversion. Expand grammar parity to further vocabularies and grammars. |
+| Sampling and constraints | Greedy and seeded CPU distribution, Mirostat v1/v2, configurable order, logit bias, repeat/frequency/presence penalties, top-n-sigma, top-k, typical, top-p, min-p, XTC, and static and dynamic temperature. GBNF constrains generated tokens eagerly or after a token or literal trigger. Pinned comparisons check seeded selections, grammar masks and EOG. | Port the remaining sampler stages, backend sampling, regular-expression grammar triggers and JSON Schema conversion. Expand grammar parity to further vocabularies and grammars. |
 | Adapters and embeddings | Token embeddings and mean, CLS, and last-token pooling on supported causal models. `stories260K` embeddings are checked component by component against the pinned CPU reference. Normalization modes have numeric unit checks. | Compare LoRA scaling, adapter combinations, encoder architectures, reranker pooling and more decoder embeddings. |
 | Speculative decoding | Pending | Compare verified continuations, accepted tokens and target state after draft rollback. |
 | Image and audio inference | Pending | Compare preprocessing, projected inputs, text token IDs and logits for the pinned multimodal architectures. [Multimodal support](https://github.com/ggml-org/llama.cpp/blob/v1.1.1/docs/multimodal.md) |
@@ -78,7 +78,7 @@ in `models/`. The Llama 3.2 and LFM2 runs use their checksummed Q4_0 GGUFs.
 [Model sources and licenses](../models/README.md)
 
 Use `--case samplers` to regenerate the sampler fixture without loading a GGUF.
-It records seven traces from the pinned CPU sampler. Equal logits use ascending
+It records nine traces from the pinned CPU sampler. Equal logits use ascending
 token IDs in the V stage sorts for deterministic ties. The CLI retains its
 zero-temperature default, and seeded runs use the 32-bit MT19937 stream.
 
@@ -100,6 +100,11 @@ embeddings.
 With mean pooling and L2 normalization, the maximum CPU–Vulkan difference
 on Apple M4 was `9.0e-8` for `stories260K` and `2.27e-7` for
 `Qwen3.5-0.8B Q4_0`.
+For the same Qwen input on CPU, the raw token embeddings differed from the
+pinned Q4_0 reference by up to `5.8462`, with cosine similarity `0.9892`
+across the recorded rows. Using identical dequantized F32 weights in both
+engines reduced the maximum difference to `0.000124`. All 4,096 components
+in that run met the bundled model's comparison tolerance.
 
 ## Baseline observations
 
