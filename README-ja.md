@@ -20,6 +20,8 @@ Once upon a time, there was a little girl named Lily. She loved to play outside 
 
 `-n N` は最大生成トークン数です。`-n auto` または `--auto` を指定すると、モデルの終了トークンか、キャッシュ内で使えるコンテキストの上限まで生成します。`--temp 0.8 --seed 42` でシード付きのサンプリングを使えます。オプション一覧は `./llama-v --help` で表示します。
 
+シード付き実行に `--top-k 40 --top-p 0.95 --min-p 0.05` を加えると候補を絞れます。`--samplers 'penalties;top-k;top-p;min-p;temperature'` で適用順を指定できます。温度の既定値は 0 です。V の `engine.new_sampler` でも同じ処理を使え、シードと受け入れたトークンの履歴をサンプラーごとに保持します。
+
 Qwen3 系で `--thinking` を指定すると、`-p` の質問文から思考用のプロンプトを組み立てます。`--until-answer` は思考を有効にし、回答用の枠を確保します。`--until-answer` のデフォルトの生成モードは `auto` です。 [Qwen3.5 の実行例](models/README-ja.md#取得と実行)
 
 ## GPU で実行

@@ -1,0 +1,2671 @@
+{
+  "reference": "1579b02545274244eb159d204218d8dfab37baf0",
+  "cases": [
+    {
+      "name": "ordered-filters",
+      "options": {
+        "seed": 42,
+        "top_k": 5,
+        "min_keep": 0,
+        "repeat_last_n": 64,
+        "top_p": 0.910000026,
+        "min_p": 0.230000004,
+        "typical_p": 0.810000002,
+        "top_n_sigma": 0,
+        "temperature": 0.800000012,
+        "dynamic_range": 0,
+        "dynamic_exponent": 1,
+        "xtc_probability": 0,
+        "xtc_threshold": 0.100000001,
+        "repeat_penalty": 1,
+        "frequency_penalty": 0,
+        "presence_penalty": 0,
+        "order": [
+          "penalties",
+          "top_n_sigma",
+          "top_k",
+          "typical",
+          "top_p",
+          "min_p",
+          "xtc",
+          "temperature"
+        ],
+        "logit_bias": {}
+      },
+      "prompt": [
+        2,
+        4,
+        2,
+        1
+      ],
+      "warmup": 0,
+      "frames": [
+        {
+          "logits": [
+            -2.20000005,
+            0.910000026,
+            1.40999997,
+            -0.330000013,
+            0.519999981,
+            0.0199999996,
+            1.75,
+            -0.810000002,
+            0.310000002
+          ],
+          "selected": 1,
+          "candidates": [
+            {
+              "id": 6,
+              "logit": 2.1875,
+              "masked": false,
+              "probability": 0.450729579
+            },
+            {
+              "id": 2,
+              "logit": 1.76249993,
+              "masked": false,
+              "probability": 0.294673353
+            },
+            {
+              "id": 1,
+              "logit": 1.13750005,
+              "masked": false,
+              "probability": 0.157727301
+            },
+            {
+              "id": 4,
+              "logit": 0.649999976,
+              "masked": false,
+              "probability": 0.0968697742
+            }
+          ]
+        },
+        {
+          "logits": [
+            -2.20000005,
+            0.910000026,
+            1.17999995,
+            -0.100000009,
+            0.519999981,
+            0.0199999996,
+            1.75,
+            -0.810000002,
+            0.310000002
+          ],
+          "selected": 6,
+          "candidates": [
+            {
+              "id": 6,
+              "logit": 2.1875,
+              "masked": false,
+              "probability": 0.48655358
+            },
+            {
+              "id": 2,
+              "logit": 1.4749999,
+              "masked": false,
+              "probability": 0.238613948
+            },
+            {
+              "id": 1,
+              "logit": 1.13750005,
+              "masked": false,
+              "probability": 0.170263469
+            },
+            {
+              "id": 4,
+              "logit": 0.649999976,
+              "masked": false,
+              "probability": 0.104568988
+            }
+          ]
+        },
+        {
+          "logits": [
+            -2.20000005,
+            0.910000026,
+            1.17999995,
+            -0.330000013,
+            0.75,
+            0.0199999996,
+            1.75,
+            -0.810000002,
+            0.310000002
+          ],
+          "selected": 1,
+          "candidates": [
+            {
+              "id": 6,
+              "logit": 2.1875,
+              "masked": false,
+              "probability": 0.470176876
+            },
+            {
+              "id": 2,
+              "logit": 1.4749999,
+              "masked": false,
+              "probability": 0.230582535
+            },
+            {
+              "id": 1,
+              "logit": 1.13750005,
+              "masked": false,
+              "probability": 0.164532647
+            },
+            {
+              "id": 4,
+              "logit": 0.9375,
+              "masked": false,
+              "probability": 0.134707928
+            }
+          ]
+        },
+        {
+          "logits": [
+            -2.20000005,
+            0.910000026,
+            1.17999995,
+            -0.330000013,
+            0.519999981,
+            0.25,
+            1.75,
+            -0.810000002,
+            0.310000002
+          ],
+          "selected": 2,
+          "candidates": [
+            {
+              "id": 6,
+              "logit": 2.1875,
+              "masked": false,
+              "probability": 0.48655358
+            },
+            {
+              "id": 2,
+              "logit": 1.4749999,
+              "masked": false,
+              "probability": 0.238613948
+            },
+            {
+              "id": 1,
+              "logit": 1.13750005,
+              "masked": false,
+              "probability": 0.170263469
+            },
+            {
+              "id": 4,
+              "logit": 0.649999976,
+              "masked": false,
+              "probability": 0.104568988
+            }
+          ]
+        },
+        {
+          "logits": [
+            -2.20000005,
+            0.910000026,
+            1.17999995,
+            -0.330000013,
+            0.519999981,
+            0.0199999996,
+            1.98000002,
+            -0.810000002,
+            0.310000002
+          ],
+          "selected": 6,
+          "candidates": [
+            {
+              "id": 6,
+              "logit": 2.4749999,
+              "masked": false,
+              "probability": 0.558160841
+            },
+            {
+              "id": 2,
+              "logit": 1.4749999,
+              "masked": false,
+              "probability": 0.2053359
+            },
+            {
+              "id": 1,
+              "logit": 1.13750005,
+              "masked": false,
+              "probability": 0.146517858
+            },
+            {
+              "id": 4,
+              "logit": 0.649999976,
+              "masked": false,
+              "probability": 0.0899853855
+            }
+          ]
+        },
+        {
+          "logits": [
+            -2.20000005,
+            0.910000026,
+            1.17999995,
+            -0.330000013,
+            0.519999981,
+            0.0199999996,
+            1.75,
+            -0.579999983,
+            0.310000002
+          ],
+          "selected": 6,
+          "candidates": [
+            {
+              "id": 6,
+              "logit": 2.1875,
+              "masked": false,
+              "probability": 0.48655358
+            },
+            {
+              "id": 2,
+              "logit": 1.4749999,
+              "masked": false,
+              "probability": 0.238613948
+            },
+            {
+              "id": 1,
+              "logit": 1.13750005,
+              "masked": false,
+              "probability": 0.170263469
+            },
+            {
+              "id": 4,
+              "logit": 0.649999976,
+              "masked": false,
+              "probability": 0.104568988
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "penalties-and-bias",
+      "options": {
+        "seed": 42,
+        "top_k": 0,
+        "min_keep": 0,
+        "repeat_last_n": 3,
+        "top_p": 1,
+        "min_p": 0,
+        "typical_p": 1,
+        "top_n_sigma": 1.29999995,
+        "temperature": 0.800000012,
+        "dynamic_range": 0,
+        "dynamic_exponent": 1,
+        "xtc_probability": 0,
+        "xtc_threshold": 0.100000001,
+        "repeat_penalty": 1.35000002,
+        "frequency_penalty": 0.200000003,
+        "presence_penalty": 0.100000001,
+        "order": [
+          "penalties",
+          "top_n_sigma",
+          "top_k",
+          "typical",
+          "top_p",
+          "min_p",
+          "xtc",
+          "temperature"
+        ],
+        "logit_bias": {
+          "2": 0.649999976
+        }
+      },
+      "prompt": [
+        2,
+        4,
+        2,
+        1
+      ],
+      "warmup": 0,
+      "frames": [
+        {
+          "logits": [
+            -2.20000005,
+            0.910000026,
+            1.40999997,
+            -0.330000013,
+            0.519999981,
+            0.0199999996,
+            1.75,
+            -0.810000002,
+            0.310000002
+          ],
+          "selected": 6,
+          "candidates": [
+            {
+              "id": 0,
+              "logit": 0,
+              "masked": true,
+              "probability": 0
+            },
+            {
+              "id": 1,
+              "logit": 0.467592537,
+              "masked": false,
+              "probability": 0.105437249
+            },
+            {
+              "id": 2,
+              "logit": 1.5324074,
+              "masked": false,
+              "probability": 0.305799901
+            },
+            {
+              "id": 3,
+              "logit": 0,
+              "masked": true,
+              "probability": 0
+            },
+            {
+              "id": 4,
+              "logit": 0,
+              "masked": true,
+              "probability": 0
+            },
+            {
+              "id": 5,
+              "logit": 0,
+              "masked": true,
+              "probability": 0
+            },
+            {
+              "id": 6,
+              "logit": 2.1875,
+              "masked": false,
+              "probability": 0.588762879
+            },
+            {
+              "id": 7,
+              "logit": 0,
+              "masked": true,
+              "probability": 0
+            },
+            {
+              "id": 8,
+              "logit": 0,
+              "masked": true,
+              "probability": 0
+            }
+          ]
+        },
+        {
+          "logits": [
+            -2.20000005,
+            0.910000026,
+            1.17999995,
+            -0.100000009,
+            0.519999981,
+            0.0199999996,
+            1.75,
+            -0.810000002,
+            0.310000002
+          ],
+          "selected": 2,
+          "candidates": [
+            {
+              "id": 0,
+              "logit": 0,
+              "masked": true,
+              "probability": 0
+            },
+            {
+              "id": 1,
+              "logit": 0.467592537,
+              "masked": false,
+              "probability": 0.113134868
+            },
+            {
+              "id": 2,
+              "logit": 1.31944442,
+              "masked": false,
+              "probability": 0.26518628
+            },
+            {
+              "id": 3,
+              "logit": -0.125000015,
+              "masked": false,
+              "probability": 0.0625513643
+            },
+            {
+              "id": 4,
+              "logit": 0.649999976,
+              "masked": false,
+              "probability": 0.135773495
+            },
+            {
+              "id": 5,
+              "logit": 0.0249999985,
+              "masked": false,
+              "probability": 0.0726743191
+            },
+            {
+              "id": 6,
+              "logit": 1.24537027,
+              "masked": false,
+              "probability": 0.246252716
+            },
+            {
+              "id": 7,
+              "logit": 0,
+              "masked": true,
+              "probability": 0
+            },
+            {
+              "id": 8,
+              "logit": 0.387499988,
+              "masked": false,
+              "probability": 0.104426973
+            }
+          ]
+        },
+        {
+          "logits": [
+            -2.20000005,
+            0.910000026,
+            1.17999995,
+            -0.330000013,
+            0.75,
+            0.0199999996,
+            1.75,
+            -0.810000002,
+            0.310000002
+          ],
+          "selected": 6,
+          "candidates": [
+            {
+              "id": 0,
+              "logit": 0,
+              "masked": true,
+              "probability": 0
+            },
+            {
+              "id": 1,
+              "logit": 0.467592537,
+              "masked": false,
+              "probability": 0.115129657
+            },
+            {
+              "id": 2,
+              "logit": 1.31944442,
+              "masked": false,
+              "probability": 0.269862026
+            },
+            {
+              "id": 3,
+              "logit": 0,
+              "masked": true,
+              "probability": 0
+            },
+            {
+              "id": 4,
+              "logit": 0.9375,
+              "masked": false,
+              "probability": 0.184189737
+            },
+            {
+              "id": 5,
+              "logit": 0.0249999985,
+              "masked": false,
+              "probability": 0.0739557147
+            },
+            {
+              "id": 6,
+              "logit": 1.24537027,
+              "masked": false,
+              "probability": 0.250594646
+            },
+            {
+              "id": 7,
+              "logit": 0,
+              "masked": true,
+              "probability": 0
+            },
+            {
+              "id": 8,
+              "logit": 0.387499988,
+              "masked": false,
+              "probability": 0.106268227
+            }
+          ]
+        },
+        {
+          "logits": [
+            -2.20000005,
+            0.910000026,
+            1.17999995,
+            -0.330000013,
+            0.519999981,
+            0.25,
+            1.75,
+            -0.810000002,
+            0.310000002
+          ],
+          "selected": 4,
+          "candidates": [
+            {
+              "id": 0,
+              "logit": 0,
+              "masked": true,
+              "probability": 0
+            },
+            {
+              "id": 1,
+              "logit": 1.13750005,
+              "masked": false,
+              "probability": 0.217778698
+            },
+            {
+              "id": 2,
+              "logit": 1.31944442,
+              "masked": false,
+              "probability": 0.261235863
+            },
+            {
+              "id": 3,
+              "logit": 0,
+              "masked": true,
+              "probability": 0
+            },
+            {
+              "id": 4,
+              "logit": 0.649999976,
+              "masked": false,
+              "probability": 0.133750916
+            },
+            {
+              "id": 5,
+              "logit": 0.3125,
+              "masked": false,
+              "probability": 0.095438242
+            },
+            {
+              "id": 6,
+              "logit": 0.995370269,
+              "masked": false,
+              "probability": 0.188924909
+            },
+            {
+              "id": 7,
+              "logit": 0,
+              "masked": true,
+              "probability": 0
+            },
+            {
+              "id": 8,
+              "logit": 0.387499988,
+              "masked": false,
+              "probability": 0.102871358
+            }
+          ]
+        },
+        {
+          "logits": [
+            -2.20000005,
+            0.910000026,
+            1.17999995,
+            -0.330000013,
+            0.519999981,
+            0.0199999996,
+            1.98000002,
+            -0.810000002,
+            0.310000002
+          ],
+          "selected": 2,
+          "candidates": [
+            {
+              "id": 0,
+              "logit": 0,
+              "masked": true,
+              "probability": 0
+            },
+            {
+              "id": 1,
+              "logit": 1.13750005,
+              "masked": false,
+              "probability": 0.211167842
+            },
+            {
+              "id": 2,
+              "logit": 1.31944442,
+              "masked": false,
+              "probability": 0.253305852
+            },
+            {
+              "id": 3,
+              "logit": 0,
+              "masked": true,
+              "probability": 0
+            },
+            {
+              "id": 4,
+              "logit": 0.106481425,
+              "masked": false,
+              "probability": 0.0753116384
+            },
+            {
+              "id": 5,
+              "logit": 0.0249999985,
+              "masked": false,
+              "probability": 0.0694184899
+            },
+            {
+              "id": 6,
+              "logit": 1.45833337,
+              "masked": false,
+              "probability": 0.291047543
+            },
+            {
+              "id": 7,
+              "logit": 0,
+              "masked": true,
+              "probability": 0
+            },
+            {
+              "id": 8,
+              "logit": 0.387499988,
+              "masked": false,
+              "probability": 0.0997486115
+            }
+          ]
+        },
+        {
+          "logits": [
+            -2.20000005,
+            0.910000026,
+            1.17999995,
+            -0.330000013,
+            0.519999981,
+            0.0199999996,
+            1.75,
+            -0.579999983,
+            0.310000002
+          ],
+          "selected": 1,
+          "candidates": [
+            {
+              "id": 0,
+              "logit": 0,
+              "masked": true,
+              "probability": 0
+            },
+            {
+              "id": 1,
+              "logit": 1.13750005,
+              "masked": false,
+              "probability": 0.223653778
+            },
+            {
+              "id": 2,
+              "logit": 1.31944442,
+              "masked": false,
+              "probability": 0.268283308
+            },
+            {
+              "id": 3,
+              "logit": 0,
+              "masked": true,
+              "probability": 0
+            },
+            {
+              "id": 4,
+              "logit": 0.106481425,
+              "masked": false,
+              "probability": 0.0797646642
+            },
+            {
+              "id": 5,
+              "logit": 0.0249999985,
+              "masked": false,
+              "probability": 0.0735230669
+            },
+            {
+              "id": 6,
+              "logit": 1.24537027,
+              "masked": false,
+              "probability": 0.24912864
+            },
+            {
+              "id": 7,
+              "logit": 0,
+              "masked": true,
+              "probability": 0
+            },
+            {
+              "id": 8,
+              "logit": 0.387499988,
+              "masked": false,
+              "probability": 0.105646551
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "xtc-and-dynamic-temperature",
+      "options": {
+        "seed": 19,
+        "top_k": 0,
+        "min_keep": 2,
+        "repeat_last_n": 64,
+        "top_p": 1,
+        "min_p": 0,
+        "typical_p": 1,
+        "top_n_sigma": 0,
+        "temperature": 0.800000012,
+        "dynamic_range": 0.5,
+        "dynamic_exponent": 1.29999995,
+        "xtc_probability": 0.75,
+        "xtc_threshold": 0.129999995,
+        "repeat_penalty": 1,
+        "frequency_penalty": 0,
+        "presence_penalty": 0,
+        "order": [
+          "xtc",
+          "temperature"
+        ],
+        "logit_bias": {}
+      },
+      "prompt": [
+        2,
+        4,
+        2,
+        1
+      ],
+      "warmup": 0,
+      "frames": [
+        {
+          "logits": [
+            -2.20000005,
+            0.910000026,
+            1.40999997,
+            -0.330000013,
+            0.519999981,
+            0.0199999996,
+            1.75,
+            -0.810000002,
+            0.310000002
+          ],
+          "selected": 4,
+          "candidates": [
+            {
+              "id": 1,
+              "logit": 0.795653284,
+              "masked": false,
+              "probability": 0.295118481
+            },
+            {
+              "id": 4,
+              "logit": 0.454658985,
+              "masked": false,
+              "probability": 0.209847823
+            },
+            {
+              "id": 8,
+              "logit": 0.271046698,
+              "masked": false,
+              "probability": 0.174647599
+            },
+            {
+              "id": 5,
+              "logit": 0.0174868833,
+              "masked": false,
+              "probability": 0.135532364
+            },
+            {
+              "id": 3,
+              "logit": -0.288533598,
+              "masked": false,
+              "probability": 0.0998021737
+            },
+            {
+              "id": 7,
+              "logit": -0.708218813,
+              "masked": false,
+              "probability": 0.0655953437
+            },
+            {
+              "id": 0,
+              "logit": -1.92355728,
+              "masked": false,
+              "probability": 0.0194562096
+            }
+          ]
+        },
+        {
+          "logits": [
+            -2.20000005,
+            0.910000026,
+            1.17999995,
+            -0.100000009,
+            0.519999981,
+            0.0199999996,
+            1.75,
+            -0.810000002,
+            0.310000002
+          ],
+          "selected": 4,
+          "candidates": [
+            {
+              "id": 1,
+              "logit": 0.789755702,
+              "masked": false,
+              "probability": 0.287595302
+            },
+            {
+              "id": 4,
+              "logit": 0.451288968,
+              "masked": false,
+              "probability": 0.205015898
+            },
+            {
+              "id": 8,
+              "logit": 0.269037664,
+              "masked": false,
+              "probability": 0.170858592
+            },
+            {
+              "id": 5,
+              "logit": 0.0173572674,
+              "masked": false,
+              "probability": 0.132841393
+            },
+            {
+              "id": 3,
+              "logit": -0.0867863521,
+              "masked": false,
+              "probability": 0.119702831
+            },
+            {
+              "id": 7,
+              "logit": -0.702969372,
+              "masked": false,
+              "probability": 0.0646397248
+            },
+            {
+              "id": 0,
+              "logit": -1.90929949,
+              "masked": false,
+              "probability": 0.0193462595
+            }
+          ]
+        },
+        {
+          "logits": [
+            -2.20000005,
+            0.910000026,
+            1.17999995,
+            -0.330000013,
+            0.75,
+            0.0199999996,
+            1.75,
+            -0.810000002,
+            0.310000002
+          ],
+          "selected": 4,
+          "candidates": [
+            {
+              "id": 6,
+              "logit": 1.59672475,
+              "masked": false,
+              "probability": 0.311564535
+            },
+            {
+              "id": 2,
+              "logit": 1.07664871,
+              "masked": false,
+              "probability": 0.18521744
+            },
+            {
+              "id": 1,
+              "logit": 0.830296934,
+              "masked": false,
+              "probability": 0.144774705
+            },
+            {
+              "id": 4,
+              "logit": 0.684310615,
+              "masked": false,
+              "probability": 0.125109881
+            },
+            {
+              "id": 8,
+              "logit": 0.282848388,
+              "masked": false,
+              "probability": 0.083741121
+            },
+            {
+              "id": 5,
+              "logit": 0.0182482824,
+              "masked": false,
+              "probability": 0.0642723888
+            },
+            {
+              "id": 3,
+              "logit": -0.301096678,
+              "masked": false,
+              "probability": 0.0467019118
+            },
+            {
+              "id": 7,
+              "logit": -0.739055455,
+              "masked": false,
+              "probability": 0.0301391929
+            },
+            {
+              "id": 0,
+              "logit": -2.00731111,
+              "masked": false,
+              "probability": 0.00847881474
+            }
+          ]
+        },
+        {
+          "logits": [
+            -2.20000005,
+            0.910000026,
+            1.17999995,
+            -0.330000013,
+            0.519999981,
+            0.25,
+            1.75,
+            -0.810000002,
+            0.310000002
+          ],
+          "selected": 1,
+          "candidates": [
+            {
+              "id": 1,
+              "logit": 0.792354763,
+              "masked": false,
+              "probability": 0.285872281
+            },
+            {
+              "id": 4,
+              "logit": 0.452774107,
+              "masked": false,
+              "probability": 0.203560755
+            },
+            {
+              "id": 8,
+              "logit": 0.269923031,
+              "masked": false,
+              "probability": 0.16954416
+            },
+            {
+              "id": 5,
+              "logit": 0.217679873,
+              "masked": false,
+              "probability": 0.160914034
+            },
+            {
+              "id": 3,
+              "logit": -0.287337422,
+              "masked": false,
+              "probability": 0.0971108451
+            },
+            {
+              "id": 7,
+              "logit": -0.705282748,
+              "masked": false,
+              "probability": 0.0639376044
+            },
+            {
+              "id": 0,
+              "logit": -1.9155829,
+              "masked": false,
+              "probability": 0.0190602969
+            }
+          ]
+        },
+        {
+          "logits": [
+            -2.20000005,
+            0.910000026,
+            1.17999995,
+            -0.330000013,
+            0.519999981,
+            0.0199999996,
+            1.98000002,
+            -0.810000002,
+            0.310000002
+          ],
+          "selected": 8,
+          "candidates": [
+            {
+              "id": 1,
+              "logit": 0.795653284,
+              "masked": false,
+              "probability": 0.295118481
+            },
+            {
+              "id": 4,
+              "logit": 0.454658985,
+              "masked": false,
+              "probability": 0.209847823
+            },
+            {
+              "id": 8,
+              "logit": 0.271046698,
+              "masked": false,
+              "probability": 0.174647599
+            },
+            {
+              "id": 5,
+              "logit": 0.0174868833,
+              "masked": false,
+              "probability": 0.135532364
+            },
+            {
+              "id": 3,
+              "logit": -0.288533598,
+              "masked": false,
+              "probability": 0.0998021737
+            },
+            {
+              "id": 7,
+              "logit": -0.708218813,
+              "masked": false,
+              "probability": 0.0655953437
+            },
+            {
+              "id": 0,
+              "logit": -1.92355728,
+              "masked": false,
+              "probability": 0.0194562096
+            }
+          ]
+        },
+        {
+          "logits": [
+            -2.20000005,
+            0.910000026,
+            1.17999995,
+            -0.330000013,
+            0.519999981,
+            0.0199999996,
+            1.75,
+            -0.579999983,
+            0.310000002
+          ],
+          "selected": 1,
+          "candidates": [
+            {
+              "id": 1,
+              "logit": 0.788917482,
+              "masked": false,
+              "probability": 0.28957209
+            },
+            {
+              "id": 4,
+              "logit": 0.450809956,
+              "masked": false,
+              "probability": 0.206499249
+            },
+            {
+              "id": 8,
+              "logit": 0.268752098,
+              "masked": false,
+              "probability": 0.172128081
+            },
+            {
+              "id": 5,
+              "logit": 0.0173388459,
+              "masked": false,
+              "probability": 0.133864164
+            },
+            {
+              "id": 3,
+              "logit": -0.28609097,
+              "masked": false,
+              "probability": 0.0988294706
+            },
+            {
+              "id": 7,
+              "logit": -0.502826512,
+              "masked": false,
+              "probability": 0.0795718357
+            },
+            {
+              "id": 0,
+              "logit": -1.90727305,
+              "masked": false,
+              "probability": 0.019535115
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "unsorted-min-p",
+      "options": {
+        "seed": 42,
+        "top_k": 0,
+        "min_keep": 3,
+        "repeat_last_n": 64,
+        "top_p": 1,
+        "min_p": 0.550000012,
+        "typical_p": 1,
+        "top_n_sigma": 0,
+        "temperature": 0.800000012,
+        "dynamic_range": 0,
+        "dynamic_exponent": 1,
+        "xtc_probability": 0,
+        "xtc_threshold": 0.100000001,
+        "repeat_penalty": 1,
+        "frequency_penalty": 0,
+        "presence_penalty": 0,
+        "order": [
+          "min_p"
+        ],
+        "logit_bias": {}
+      },
+      "prompt": [
+        2,
+        4,
+        2,
+        1
+      ],
+      "warmup": 0,
+      "frames": [
+        {
+          "logits": [
+            -1.21000004,
+            0.500500023,
+            0.879000008,
+            -0.181500018,
+            0.285999984,
+            0.0109999999,
+            0.962500036,
+            -0.445500016,
+            0.17050001
+          ],
+          "selected": 6,
+          "candidates": [
+            {
+              "id": 1,
+              "logit": 0.500500023,
+              "masked": false,
+              "probability": 0.247075975
+            },
+            {
+              "id": 2,
+              "logit": 0.879000008,
+              "masked": false,
+              "probability": 0.360753834
+            },
+            {
+              "id": 6,
+              "logit": 0.962500036,
+              "masked": false,
+              "probability": 0.392170191
+            }
+          ]
+        },
+        {
+          "logits": [
+            -2.20000005,
+            0.910000026,
+            1.17999995,
+            -0.100000009,
+            0.519999981,
+            0.0199999996,
+            1.75,
+            -0.810000002,
+            0.310000002
+          ],
+          "selected": 6,
+          "candidates": [
+            {
+              "id": 6,
+              "logit": 1.75,
+              "masked": false,
+              "probability": 0.50069195
+            },
+            {
+              "id": 2,
+              "logit": 1.17999995,
+              "masked": false,
+              "probability": 0.283154041
+            },
+            {
+              "id": 1,
+              "logit": 0.910000026,
+              "masked": false,
+              "probability": 0.216153994
+            }
+          ]
+        },
+        {
+          "logits": [
+            -1.21000004,
+            0.500500023,
+            0.648999989,
+            -0.181500018,
+            0.515999973,
+            0.0109999999,
+            0.962500036,
+            -0.445500016,
+            0.17050001
+          ],
+          "selected": 6,
+          "candidates": [
+            {
+              "id": 1,
+              "logit": 0.500500023,
+              "masked": false,
+              "probability": 0.209953532
+            },
+            {
+              "id": 2,
+              "logit": 0.648999989,
+              "masked": false,
+              "probability": 0.243565574
+            },
+            {
+              "id": 4,
+              "logit": 0.515999973,
+              "masked": false,
+              "probability": 0.213233143
+            },
+            {
+              "id": 6,
+              "logit": 0.962500036,
+              "masked": false,
+              "probability": 0.333247751
+            }
+          ]
+        },
+        {
+          "logits": [
+            -2.20000005,
+            0.910000026,
+            1.17999995,
+            -0.330000013,
+            0.519999981,
+            0.25,
+            1.75,
+            -0.810000002,
+            0.310000002
+          ],
+          "selected": 2,
+          "candidates": [
+            {
+              "id": 6,
+              "logit": 1.75,
+              "masked": false,
+              "probability": 0.50069195
+            },
+            {
+              "id": 2,
+              "logit": 1.17999995,
+              "masked": false,
+              "probability": 0.283154041
+            },
+            {
+              "id": 1,
+              "logit": 0.910000026,
+              "masked": false,
+              "probability": 0.216153994
+            }
+          ]
+        },
+        {
+          "logits": [
+            -1.21000004,
+            0.500500023,
+            0.648999989,
+            -0.181500018,
+            0.285999984,
+            0.0109999999,
+            1.1925,
+            -0.445500016,
+            0.17050001
+          ],
+          "selected": 6,
+          "candidates": [
+            {
+              "id": 6,
+              "logit": 1.1925,
+              "masked": false,
+              "probability": 0.480472147
+            },
+            {
+              "id": 2,
+              "logit": 0.648999989,
+              "masked": false,
+              "probability": 0.279016018
+            },
+            {
+              "id": 1,
+              "logit": 0.500500023,
+              "masked": false,
+              "probability": 0.240511835
+            }
+          ]
+        },
+        {
+          "logits": [
+            -2.20000005,
+            0.910000026,
+            1.17999995,
+            -0.330000013,
+            0.519999981,
+            0.0199999996,
+            1.75,
+            -0.579999983,
+            0.310000002
+          ],
+          "selected": 6,
+          "candidates": [
+            {
+              "id": 6,
+              "logit": 1.75,
+              "masked": false,
+              "probability": 0.50069195
+            },
+            {
+              "id": 2,
+              "logit": 1.17999995,
+              "masked": false,
+              "probability": 0.283154041
+            },
+            {
+              "id": 1,
+              "logit": 0.910000026,
+              "masked": false,
+              "probability": 0.216153994
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "top-p-only",
+      "options": {
+        "seed": 42,
+        "top_k": 0,
+        "min_keep": 2,
+        "repeat_last_n": 64,
+        "top_p": 0.519999981,
+        "min_p": 0,
+        "typical_p": 1,
+        "top_n_sigma": 0,
+        "temperature": 0.800000012,
+        "dynamic_range": 0,
+        "dynamic_exponent": 1,
+        "xtc_probability": 0,
+        "xtc_threshold": 0.100000001,
+        "repeat_penalty": 1,
+        "frequency_penalty": 0,
+        "presence_penalty": 0,
+        "order": [
+          "top_p"
+        ],
+        "logit_bias": {}
+      },
+      "prompt": [
+        2,
+        4,
+        2,
+        1
+      ],
+      "warmup": 0,
+      "frames": [
+        {
+          "logits": [
+            -2.20000005,
+            0.910000026,
+            1.40999997,
+            -0.330000013,
+            0.519999981,
+            0.0199999996,
+            1.75,
+            -0.810000002,
+            0.310000002
+          ],
+          "selected": 2,
+          "candidates": [
+            {
+              "id": 6,
+              "logit": 1.75,
+              "masked": false,
+              "probability": 0.584190547
+            },
+            {
+              "id": 2,
+              "logit": 1.40999997,
+              "masked": false,
+              "probability": 0.415809482
+            }
+          ]
+        },
+        {
+          "logits": [
+            -2.20000005,
+            0.910000026,
+            1.17999995,
+            -0.100000009,
+            0.519999981,
+            0.0199999996,
+            1.75,
+            -0.810000002,
+            0.310000002
+          ],
+          "selected": 6,
+          "candidates": [
+            {
+              "id": 6,
+              "logit": 1.75,
+              "masked": false,
+              "probability": 0.638763189
+            },
+            {
+              "id": 2,
+              "logit": 1.17999995,
+              "masked": false,
+              "probability": 0.361236811
+            }
+          ]
+        },
+        {
+          "logits": [
+            -2.20000005,
+            0.910000026,
+            1.17999995,
+            -0.330000013,
+            0.75,
+            0.0199999996,
+            1.75,
+            -0.810000002,
+            0.310000002
+          ],
+          "selected": 2,
+          "candidates": [
+            {
+              "id": 6,
+              "logit": 1.75,
+              "masked": false,
+              "probability": 0.638763189
+            },
+            {
+              "id": 2,
+              "logit": 1.17999995,
+              "masked": false,
+              "probability": 0.361236811
+            }
+          ]
+        },
+        {
+          "logits": [
+            -2.20000005,
+            0.910000026,
+            1.17999995,
+            -0.330000013,
+            0.519999981,
+            0.25,
+            1.75,
+            -0.810000002,
+            0.310000002
+          ],
+          "selected": 6,
+          "candidates": [
+            {
+              "id": 6,
+              "logit": 1.75,
+              "masked": false,
+              "probability": 0.638763189
+            },
+            {
+              "id": 2,
+              "logit": 1.17999995,
+              "masked": false,
+              "probability": 0.361236811
+            }
+          ]
+        },
+        {
+          "logits": [
+            -2.20000005,
+            0.910000026,
+            1.17999995,
+            -0.330000013,
+            0.519999981,
+            0.0199999996,
+            1.98000002,
+            -0.810000002,
+            0.310000002
+          ],
+          "selected": 6,
+          "candidates": [
+            {
+              "id": 6,
+              "logit": 1.98000002,
+              "masked": false,
+              "probability": 0.689974487
+            },
+            {
+              "id": 2,
+              "logit": 1.17999995,
+              "masked": false,
+              "probability": 0.310025513
+            }
+          ]
+        },
+        {
+          "logits": [
+            -2.20000005,
+            0.910000026,
+            1.17999995,
+            -0.330000013,
+            0.519999981,
+            0.0199999996,
+            1.75,
+            -0.579999983,
+            0.310000002
+          ],
+          "selected": 6,
+          "candidates": [
+            {
+              "id": 6,
+              "logit": 1.75,
+              "masked": false,
+              "probability": 0.638763189
+            },
+            {
+              "id": 2,
+              "logit": 1.17999995,
+              "masked": false,
+              "probability": 0.361236811
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "singleton",
+      "options": {
+        "seed": 42,
+        "top_k": 0,
+        "min_keep": 0,
+        "repeat_last_n": 64,
+        "top_p": 1,
+        "min_p": 0,
+        "typical_p": 1,
+        "top_n_sigma": 0,
+        "temperature": 0.800000012,
+        "dynamic_range": 0,
+        "dynamic_exponent": 1,
+        "xtc_probability": 0,
+        "xtc_threshold": 0.100000001,
+        "repeat_penalty": 1,
+        "frequency_penalty": 0,
+        "presence_penalty": 0,
+        "order": [
+          "temperature"
+        ],
+        "logit_bias": {}
+      },
+      "prompt": [
+        2,
+        4,
+        2,
+        1
+      ],
+      "warmup": 320,
+      "frames": [
+        {
+          "logits": [
+            -1.97000003
+          ],
+          "selected": 0,
+          "candidates": [
+            {
+              "id": 0,
+              "logit": -2.4625001,
+              "masked": false,
+              "probability": 1
+            }
+          ]
+        },
+        {
+          "logits": [
+            -2.20000005,
+            0.910000026,
+            1.17999995,
+            -0.100000009,
+            0.519999981,
+            0.0199999996,
+            1.75,
+            -0.810000002,
+            0.310000002
+          ],
+          "selected": 2,
+          "candidates": [
+            {
+              "id": 0,
+              "logit": -2.75,
+              "masked": false,
+              "probability": 0.00288916193
+            },
+            {
+              "id": 1,
+              "logit": 1.13750005,
+              "masked": false,
+              "probability": 0.140958637
+            },
+            {
+              "id": 2,
+              "logit": 1.4749999,
+              "masked": false,
+              "probability": 0.197545007
+            },
+            {
+              "id": 3,
+              "logit": -0.125000015,
+              "masked": false,
+              "probability": 0.0398836508
+            },
+            {
+              "id": 4,
+              "logit": 0.649999976,
+              "masked": false,
+              "probability": 0.0865711346
+            },
+            {
+              "id": 5,
+              "logit": 0.0249999985,
+              "masked": false,
+              "probability": 0.0463381968
+            },
+            {
+              "id": 6,
+              "logit": 2.1875,
+              "masked": false,
+              "probability": 0.402810603
+            },
+            {
+              "id": 7,
+              "logit": -1.01249993,
+              "masked": false,
+              "probability": 0.0164194517
+            },
+            {
+              "id": 8,
+              "logit": 0.387499988,
+              "masked": false,
+              "probability": 0.0665841475
+            }
+          ]
+        },
+        {
+          "logits": [
+            -2.20000005,
+            0.910000026,
+            1.17999995,
+            -0.330000013,
+            0.75,
+            0.0199999996,
+            1.75,
+            -0.810000002,
+            0.310000002
+          ],
+          "selected": 7,
+          "candidates": [
+            {
+              "id": 0,
+              "logit": -2.75,
+              "masked": false,
+              "probability": 0.00283565163
+            },
+            {
+              "id": 1,
+              "logit": 1.13750005,
+              "masked": false,
+              "probability": 0.138347939
+            },
+            {
+              "id": 2,
+              "logit": 1.4749999,
+              "masked": false,
+              "probability": 0.193886265
+            },
+            {
+              "id": 3,
+              "logit": -0.412500024,
+              "masked": false,
+              "probability": 0.0293640718
+            },
+            {
+              "id": 4,
+              "logit": 0.9375,
+              "masked": false,
+              "probability": 0.113269709
+            },
+            {
+              "id": 5,
+              "logit": 0.0249999985,
+              "masked": false,
+              "probability": 0.0454799645
+            },
+            {
+              "id": 6,
+              "logit": 2.1875,
+              "masked": false,
+              "probability": 0.395350128
+            },
+            {
+              "id": 7,
+              "logit": -1.01249993,
+              "masked": false,
+              "probability": 0.0161153451
+            },
+            {
+              "id": 8,
+              "logit": 0.387499988,
+              "masked": false,
+              "probability": 0.0653509349
+            }
+          ]
+        },
+        {
+          "logits": [
+            -2.20000005,
+            0.910000026,
+            1.17999995,
+            -0.330000013,
+            0.519999981,
+            0.25,
+            1.75,
+            -0.810000002,
+            0.310000002
+          ],
+          "selected": 6,
+          "candidates": [
+            {
+              "id": 0,
+              "logit": -2.75,
+              "masked": false,
+              "probability": 0.00287344609
+            },
+            {
+              "id": 1,
+              "logit": 1.13750005,
+              "masked": false,
+              "probability": 0.140191883
+            },
+            {
+              "id": 2,
+              "logit": 1.4749999,
+              "masked": false,
+              "probability": 0.196470439
+            },
+            {
+              "id": 3,
+              "logit": -0.412500024,
+              "masked": false,
+              "probability": 0.0297554452
+            },
+            {
+              "id": 4,
+              "logit": 0.649999976,
+              "masked": false,
+              "probability": 0.0861002281
+            },
+            {
+              "id": 5,
+              "logit": 0.3125,
+              "masked": false,
+              "probability": 0.0614369884
+            },
+            {
+              "id": 6,
+              "logit": 2.1875,
+              "masked": false,
+              "probability": 0.400619477
+            },
+            {
+              "id": 7,
+              "logit": -1.01249993,
+              "masked": false,
+              "probability": 0.016330136
+            },
+            {
+              "id": 8,
+              "logit": 0.387499988,
+              "masked": false,
+              "probability": 0.0662219599
+            }
+          ]
+        },
+        {
+          "logits": [
+            -2.20000005,
+            0.910000026,
+            1.17999995,
+            -0.330000013,
+            0.519999981,
+            0.0199999996,
+            1.98000002,
+            -0.810000002,
+            0.310000002
+          ],
+          "selected": 6,
+          "candidates": [
+            {
+              "id": 0,
+              "logit": -2.75,
+              "masked": false,
+              "probability": 0.00256995577
+            },
+            {
+              "id": 1,
+              "logit": 1.13750005,
+              "masked": false,
+              "probability": 0.125384971
+            },
+            {
+              "id": 2,
+              "logit": 1.4749999,
+              "masked": false,
+              "probability": 0.17571944
+            },
+            {
+              "id": 3,
+              "logit": -0.412500024,
+              "masked": false,
+              "probability": 0.0266127065
+            },
+            {
+              "id": 4,
+              "logit": 0.649999976,
+              "masked": false,
+              "probability": 0.0770064071
+            },
+            {
+              "id": 5,
+              "logit": 0.0249999985,
+              "masked": false,
+              "probability": 0.0412185639
+            },
+            {
+              "id": 6,
+              "logit": 2.4749999,
+              "masked": false,
+              "probability": 0.477654934
+            },
+            {
+              "id": 7,
+              "logit": -1.01249993,
+              "masked": false,
+              "probability": 0.0146053648
+            },
+            {
+              "id": 8,
+              "logit": 0.387499988,
+              "masked": false,
+              "probability": 0.059227664
+            }
+          ]
+        },
+        {
+          "logits": [
+            -2.20000005,
+            0.910000026,
+            1.17999995,
+            -0.330000013,
+            0.519999981,
+            0.0199999996,
+            1.75,
+            -0.579999983,
+            0.310000002
+          ],
+          "selected": 6,
+          "candidates": [
+            {
+              "id": 0,
+              "logit": -2.75,
+              "masked": false,
+              "probability": 0.00290221116
+            },
+            {
+              "id": 1,
+              "logit": 1.13750005,
+              "masked": false,
+              "probability": 0.141595304
+            },
+            {
+              "id": 2,
+              "logit": 1.4749999,
+              "masked": false,
+              "probability": 0.198437244
+            },
+            {
+              "id": 3,
+              "logit": -0.412500024,
+              "masked": false,
+              "probability": 0.0300533175
+            },
+            {
+              "id": 4,
+              "logit": 0.649999976,
+              "masked": false,
+              "probability": 0.0869621485
+            },
+            {
+              "id": 5,
+              "logit": 0.0249999985,
+              "masked": false,
+              "probability": 0.0465474874
+            },
+            {
+              "id": 6,
+              "logit": 2.1875,
+              "masked": false,
+              "probability": 0.404629946
+            },
+            {
+              "id": 7,
+              "logit": -0.724999964,
+              "masked": false,
+              "probability": 0.0219874755
+            },
+            {
+              "id": 8,
+              "logit": 0.387499988,
+              "masked": false,
+              "probability": 0.0668848827
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "heap",
+      "options": {
+        "seed": 42,
+        "top_k": 6,
+        "min_keep": 0,
+        "repeat_last_n": 64,
+        "top_p": 1,
+        "min_p": 0,
+        "typical_p": 1,
+        "top_n_sigma": 0,
+        "temperature": 0.800000012,
+        "dynamic_range": 0,
+        "dynamic_exponent": 1,
+        "xtc_probability": 0,
+        "xtc_threshold": 0.100000001,
+        "repeat_penalty": 1,
+        "frequency_penalty": 0,
+        "presence_penalty": 0,
+        "order": [
+          "penalties",
+          "top_n_sigma",
+          "top_k",
+          "typical",
+          "top_p",
+          "min_p",
+          "xtc",
+          "temperature"
+        ],
+        "logit_bias": {}
+      },
+      "prompt": [
+        2,
+        4,
+        2,
+        1
+      ],
+      "warmup": 0,
+      "frames": [
+        {
+          "logits": [
+            -3.9000001,
+            -0.680000067,
+            2.53999996,
+            -3.62000012,
+            -0.400000095,
+            2.81999993,
+            -3.34000015,
+            -0.120000079,
+            3.0999999,
+            -3.06000018,
+            0.159999922,
+            3.37999988,
+            -2.78000021,
+            0.439999938,
+            3.65999985,
+            -2.5,
+            0.719999909,
+            3.94000006,
+            -2.22000003,
+            0.99999994,
+            4.21999979,
+            -1.94000006,
+            1.27999997,
+            4.5,
+            -1.66000009,
+            1.55999994,
+            4.77999973,
+            -1.38000011,
+            1.83999991,
+            5.05999994,
+            -1.10000014,
+            2.11999989,
+            5.34000015,
+            -0.820000052,
+            2.39999986,
+            -3.75999999,
+            -0.540000081,
+            2.67999983,
+            -3.48000002,
+            -0.26000008,
+            2.96000004,
+            -3.20000005,
+            0.0199999213,
+            3.24000001,
+            -2.92000008,
+            0.299999923,
+            3.51999998,
+            -2.6400001,
+            0.579999924,
+            3.79999995,
+            -2.36000013,
+            0.859999895,
+            4.07999992,
+            -2.08000016,
+            1.13999987,
+            4.36000013,
+            -1.80000007,
+            1.41999996,
+            4.63999987,
+            -1.5200001,
+            1.69999993,
+            4.92000008,
+            -1.24000013,
+            1.9799999
+          ],
+          "selected": 58,
+          "candidates": [
+            {
+              "id": 32,
+              "logit": 6.67500019,
+              "masked": false,
+              "probability": 0.280928254
+            },
+            {
+              "id": 29,
+              "logit": 6.32499981,
+              "masked": false,
+              "probability": 0.197966725
+            },
+            {
+              "id": 61,
+              "logit": 6.1500001,
+              "masked": false,
+              "probability": 0.166184604
+            },
+            {
+              "id": 26,
+              "logit": 5.97499943,
+              "masked": false,
+              "probability": 0.139504746
+            },
+            {
+              "id": 58,
+              "logit": 5.79999971,
+              "masked": false,
+              "probability": 0.117108271
+            },
+            {
+              "id": 23,
+              "logit": 5.625,
+              "masked": false,
+              "probability": 0.098307386
+            }
+          ]
+        },
+        {
+          "logits": [
+            -2.36000013,
+            0.859999895,
+            4.07999992,
+            -2.08000016,
+            1.13999987,
+            4.36000013,
+            -1.80000007,
+            1.41999996,
+            4.63999987,
+            -1.5200001,
+            1.69999993,
+            4.92000008,
+            -1.24000013,
+            1.9799999,
+            5.19999981,
+            -0.960000098,
+            2.25999999,
+            -3.9000001,
+            -0.680000067,
+            2.53999996,
+            -3.62000012,
+            -0.400000095,
+            2.81999993,
+            -3.34000015,
+            -0.120000079,
+            3.0999999,
+            -3.06000018,
+            0.159999922,
+            3.37999988,
+            -2.78000021,
+            0.439999938,
+            3.65999985,
+            -2.5,
+            0.719999909,
+            3.94000006,
+            -2.22000003,
+            0.99999994,
+            4.21999979,
+            -1.94000006,
+            1.27999997,
+            4.5,
+            -1.66000009,
+            1.55999994,
+            4.77999973,
+            -1.38000011,
+            1.83999991,
+            5.05999994,
+            -1.10000014,
+            2.11999989,
+            5.34000015,
+            -0.820000052,
+            2.39999986,
+            -3.75999999,
+            -0.540000081,
+            2.67999983,
+            -3.48000002,
+            -0.26000008,
+            2.96000004,
+            -3.20000005,
+            0.0199999213,
+            3.24000001,
+            -2.92000008,
+            0.299999923,
+            3.51999998
+          ],
+          "selected": 49,
+          "candidates": [
+            {
+              "id": 49,
+              "logit": 6.67500019,
+              "masked": false,
+              "probability": 0.246965632
+            },
+            {
+              "id": 14,
+              "logit": 6.49999952,
+              "masked": false,
+              "probability": 0.20731689
+            },
+            {
+              "id": 46,
+              "logit": 6.32499981,
+              "masked": false,
+              "probability": 0.174033687
+            },
+            {
+              "id": 11,
+              "logit": 6.1500001,
+              "masked": false,
+              "probability": 0.14609383
+            },
+            {
+              "id": 43,
+              "logit": 5.97499943,
+              "masked": false,
+              "probability": 0.12263941
+            },
+            {
+              "id": 8,
+              "logit": 5.79999971,
+              "masked": false,
+              "probability": 0.102950551
+            }
+          ]
+        },
+        {
+          "logits": [
+            -0.820000052,
+            2.39999986,
+            -3.75999999,
+            -0.540000081,
+            2.67999983,
+            -3.48000002,
+            -0.26000008,
+            2.96000004,
+            -3.20000005,
+            0.0199999213,
+            3.24000001,
+            -2.92000008,
+            0.299999923,
+            3.51999998,
+            -2.6400001,
+            0.579999924,
+            3.79999995,
+            -2.36000013,
+            0.859999895,
+            4.07999992,
+            -2.08000016,
+            1.13999987,
+            4.36000013,
+            -1.80000007,
+            1.41999996,
+            4.63999987,
+            -1.5200001,
+            1.69999993,
+            4.92000008,
+            -1.24000013,
+            1.9799999,
+            5.19999981,
+            -0.960000098,
+            2.25999999,
+            -3.9000001,
+            -0.680000067,
+            2.53999996,
+            -3.62000012,
+            -0.400000095,
+            2.81999993,
+            -3.34000015,
+            -0.120000079,
+            3.0999999,
+            -3.06000018,
+            0.159999922,
+            3.37999988,
+            -2.78000021,
+            0.439999938,
+            3.65999985,
+            -2.5,
+            0.719999909,
+            3.94000006,
+            -2.22000003,
+            0.99999994,
+            4.21999979,
+            -1.94000006,
+            1.27999997,
+            4.5,
+            -1.66000009,
+            1.55999994,
+            4.77999973,
+            -1.38000011,
+            1.83999991,
+            5.05999994
+          ],
+          "selected": 25,
+          "candidates": [
+            {
+              "id": 31,
+              "logit": 6.49999952,
+              "masked": false,
+              "probability": 0.246965498
+            },
+            {
+              "id": 63,
+              "logit": 6.32499981,
+              "masked": false,
+              "probability": 0.20731698
+            },
+            {
+              "id": 28,
+              "logit": 6.1500001,
+              "masked": false,
+              "probability": 0.174033746
+            },
+            {
+              "id": 60,
+              "logit": 5.97499943,
+              "masked": false,
+              "probability": 0.146093741
+            },
+            {
+              "id": 25,
+              "logit": 5.79999971,
+              "masked": false,
+              "probability": 0.122639455
+            },
+            {
+              "id": 57,
+              "logit": 5.625,
+              "masked": false,
+              "probability": 0.10295058
+            }
+          ]
+        },
+        {
+          "logits": [
+            0.719999909,
+            3.94000006,
+            -2.22000003,
+            0.99999994,
+            4.21999979,
+            -1.94000006,
+            1.27999997,
+            4.5,
+            -1.66000009,
+            1.55999994,
+            4.77999973,
+            -1.38000011,
+            1.83999991,
+            5.05999994,
+            -1.10000014,
+            2.11999989,
+            5.34000015,
+            -0.820000052,
+            2.39999986,
+            -3.75999999,
+            -0.540000081,
+            2.67999983,
+            -3.48000002,
+            -0.26000008,
+            2.96000004,
+            -3.20000005,
+            0.0199999213,
+            3.24000001,
+            -2.92000008,
+            0.299999923,
+            3.51999998,
+            -2.6400001,
+            0.579999924,
+            3.79999995,
+            -2.36000013,
+            0.859999895,
+            4.07999992,
+            -2.08000016,
+            1.13999987,
+            4.36000013,
+            -1.80000007,
+            1.41999996,
+            4.63999987,
+            -1.5200001,
+            1.69999993,
+            4.92000008,
+            -1.24000013,
+            1.9799999,
+            5.19999981,
+            -0.960000098,
+            2.25999999,
+            -3.9000001,
+            -0.680000067,
+            2.53999996,
+            -3.62000012,
+            -0.400000095,
+            2.81999993,
+            -3.34000015,
+            -0.120000079,
+            3.0999999,
+            -3.06000018,
+            0.159999922,
+            3.37999988,
+            -2.78000021
+          ],
+          "selected": 13,
+          "candidates": [
+            {
+              "id": 16,
+              "logit": 6.67500019,
+              "masked": false,
+              "probability": 0.246965632
+            },
+            {
+              "id": 48,
+              "logit": 6.49999952,
+              "masked": false,
+              "probability": 0.20731689
+            },
+            {
+              "id": 13,
+              "logit": 6.32499981,
+              "masked": false,
+              "probability": 0.174033687
+            },
+            {
+              "id": 45,
+              "logit": 6.1500001,
+              "masked": false,
+              "probability": 0.14609383
+            },
+            {
+              "id": 10,
+              "logit": 5.97499943,
+              "masked": false,
+              "probability": 0.12263941
+            },
+            {
+              "id": 42,
+              "logit": 5.79999971,
+              "masked": false,
+              "probability": 0.102950551
+            }
+          ]
+        },
+        {
+          "logits": [
+            2.25999999,
+            -3.9000001,
+            -0.680000067,
+            2.53999996,
+            -3.62000012,
+            -0.400000095,
+            2.81999993,
+            -3.34000015,
+            -0.120000079,
+            3.0999999,
+            -3.06000018,
+            0.159999922,
+            3.37999988,
+            -2.78000021,
+            0.439999938,
+            3.65999985,
+            -2.5,
+            0.719999909,
+            3.94000006,
+            -2.22000003,
+            0.99999994,
+            4.21999979,
+            -1.94000006,
+            1.27999997,
+            4.5,
+            -1.66000009,
+            1.55999994,
+            4.77999973,
+            -1.38000011,
+            1.83999991,
+            5.05999994,
+            -1.10000014,
+            2.11999989,
+            5.34000015,
+            -0.820000052,
+            2.39999986,
+            -3.75999999,
+            -0.540000081,
+            2.67999983,
+            -3.48000002,
+            -0.26000008,
+            2.96000004,
+            -3.20000005,
+            0.0199999213,
+            3.24000001,
+            -2.92000008,
+            0.299999923,
+            3.51999998,
+            -2.6400001,
+            0.579999924,
+            3.79999995,
+            -2.36000013,
+            0.859999895,
+            4.07999992,
+            -2.08000016,
+            1.13999987,
+            4.36000013,
+            -1.80000007,
+            1.41999996,
+            4.63999987,
+            -1.5200001,
+            1.69999993,
+            4.92000008,
+            -1.24000013
+          ],
+          "selected": 30,
+          "candidates": [
+            {
+              "id": 33,
+              "logit": 6.67500019,
+              "masked": false,
+              "probability": 0.280928254
+            },
+            {
+              "id": 30,
+              "logit": 6.32499981,
+              "masked": false,
+              "probability": 0.197966725
+            },
+            {
+              "id": 62,
+              "logit": 6.1500001,
+              "masked": false,
+              "probability": 0.166184604
+            },
+            {
+              "id": 27,
+              "logit": 5.97499943,
+              "masked": false,
+              "probability": 0.139504746
+            },
+            {
+              "id": 59,
+              "logit": 5.79999971,
+              "masked": false,
+              "probability": 0.117108271
+            },
+            {
+              "id": 24,
+              "logit": 5.625,
+              "masked": false,
+              "probability": 0.098307386
+            }
+          ]
+        },
+        {
+          "logits": [
+            3.79999995,
+            -2.36000013,
+            0.859999895,
+            4.07999992,
+            -2.08000016,
+            1.13999987,
+            4.36000013,
+            -1.80000007,
+            1.41999996,
+            4.63999987,
+            -1.5200001,
+            1.69999993,
+            4.92000008,
+            -1.24000013,
+            1.9799999,
+            5.19999981,
+            -0.960000098,
+            2.25999999,
+            -3.9000001,
+            -0.680000067,
+            2.53999996,
+            -3.62000012,
+            -0.400000095,
+            2.81999993,
+            -3.34000015,
+            -0.120000079,
+            3.0999999,
+            -3.06000018,
+            0.159999922,
+            3.37999988,
+            -2.78000021,
+            0.439999938,
+            3.65999985,
+            -2.5,
+            0.719999909,
+            3.94000006,
+            -2.22000003,
+            0.99999994,
+            4.21999979,
+            -1.94000006,
+            1.27999997,
+            4.5,
+            -1.66000009,
+            1.55999994,
+            4.77999973,
+            -1.38000011,
+            1.83999991,
+            5.05999994,
+            -1.10000014,
+            2.11999989,
+            5.34000015,
+            -0.820000052,
+            2.39999986,
+            -3.75999999,
+            -0.540000081,
+            2.67999983,
+            -3.48000002,
+            -0.26000008,
+            2.96000004,
+            -3.20000005,
+            0.0199999213,
+            3.24000001,
+            -2.92000008,
+            0.299999923
+          ],
+          "selected": 50,
+          "candidates": [
+            {
+              "id": 50,
+              "logit": 6.67500019,
+              "masked": false,
+              "probability": 0.246965632
+            },
+            {
+              "id": 15,
+              "logit": 6.49999952,
+              "masked": false,
+              "probability": 0.20731689
+            },
+            {
+              "id": 47,
+              "logit": 6.32499981,
+              "masked": false,
+              "probability": 0.174033687
+            },
+            {
+              "id": 12,
+              "logit": 6.1500001,
+              "masked": false,
+              "probability": 0.14609383
+            },
+            {
+              "id": 44,
+              "logit": 5.97499943,
+              "masked": false,
+              "probability": 0.12263941
+            },
+            {
+              "id": 9,
+              "logit": 5.79999971,
+              "masked": false,
+              "probability": 0.102950551
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}

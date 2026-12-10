@@ -1,0 +1,269 @@
+module engine
+
+import math
+import rand
+
+pub enum SamplerStage {
+	penalties
+	top_n_sigma
+	top_k
+	typical
+	top_p
+	min_p
+	xtc
+	temperature
+}
+
+const sampler_order = [SamplerStage.penalties, .top_n_sigma, .top_k, .typical, .top_p, .min_p,
+	.xtc, .temperature]
+
+@[params]
+pub struct SamplerOptions {
+pub mut:
+	seed              ?u32
+	order             ?[]SamplerStage
+	top_k             int
+	top_p             f32 = 1
+	min_p             f32
+	typical_p         f32 = 1
+	top_n_sigma       f32
+	temperature       f32
+	dynamic_range     f32
+	dynamic_exponent  f32 = 1
+	xtc_probability   f32
+	xtc_threshold     f32 = 0.1
+	min_keep          int
+	repeat_last_n     int = 64
+	repeat_penalty    f32 = 1
+	frequency_penalty f32
+	presence_penalty  f32
+	logit_bias        map[int]f32
+}
+
+pub struct SampleCandidate {
+pub:
+	id int
+pub mut:
+	logit       f32
+	probability f32
+}
+
+@[heap; noinit]
+pub struct Sampler {
+	options SamplerOptions
+	stages  []SamplerStage
+	seed    u32
+mut:
+	candidates []SampleCandidate
+	has_sample bool
+	sorted     bool
+	history    []int
+	oldest     int
+	counts     map[int]int
+	draw       SamplerRng
+	xtc_draw   SamplerRng
+}
+
+// new_sampler creates a CPU sampler with independent distribution and XTC RNG state.
+pub fn new_sampler(options SamplerOptions) !&Sampler {
+	for label, value in {
+		'top-p':           options.top_p
+		'min-p':           options.min_p
+		'typical':         options.typical_p
+		'XTC probability': options.xtc_probability
+		'XTC threshold':   options.xtc_threshold
+	} {
+		if !finite_logit(value) || value < 0 || value > 1 {
+			return error('${label} must be between 0 and 1')
+		}
+	}
+	for value in [options.temperature, options.dynamic_range, options.dynamic_exponent,
+		options.top_n_sigma, options.repeat_penalty, options.frequency_penalty,
+		options.presence_penalty] {
+		if !finite_logit(value) {
+			return error('sampler parameters must be finite')
+		}
+	}
+	if options.dynamic_range < 0 || options.dynamic_exponent <= 0
+		|| !finite_logit(options.temperature + options.dynamic_range) {
+		return error('invalid dynamic temperature range or exponent')
+	}
+	if options.repeat_penalty <= 0 || options.repeat_last_n < 0 || options.min_keep < 0 {
+		return error('invalid sampler penalty or candidate count')
+	}
+	for id, bias in options.logit_bias {
+		if id < 0 || math.is_nan(bias) || math.is_inf(bias, 1) {
+			return error('invalid logit bias for token ${id}')
+		}
+	}
+	order := options.order or { sampler_order }
+	mut stages := []SamplerStage{cap: order.len}
+	for stage in order {
+		if stage in stages {
+			return error('sampler stage ${stage} is listed twice')
+		}
+		stages << stage
+	}
+	seed := options.seed or { rand.u32() }
+	mut sampler := &Sampler{
+		options: SamplerOptions{
+			...options
+			logit_bias: options.logit_bias.clone()
+		}
+		stages:  stages
+		seed:    seed
+	}
+	sampler.reset()
+	return sampler
+}
+
+fn finite_logit(value f32) bool {
+	return !math.is_nan(value) && !math.is_inf(value, 0)
+}
+
+// reset rewinds the RNGs and clears accepted token history.
+pub fn (mut sampler Sampler) reset() {
+	sampler.has_sample = false
+	sampler.candidates.clear()
+	sampler.history.clear()
+	sampler.counts.clear()
+	sampler.oldest = 0
+	sampler.draw.seed(sampler.seed)
+	sampler.xtc_draw.seed(sampler.seed)
+}
+
+fn (sampler &Sampler) penalties_enabled() bool {
+	cfg := sampler.options
+	return cfg.repeat_last_n > 0 && (cfg.repeat_penalty != 1 || cfg.frequency_penalty != 0
+		|| cfg.presence_penalty != 0)
+}
+
+// accept adds a prompt or generated token to the history used for penalties.
+pub fn (mut sampler Sampler) accept(token int) {
+	if !sampler.penalties_enabled() || .penalties !in sampler.stages {
+		return
+	}
+	if sampler.history.len == sampler.options.repeat_last_n {
+		old := sampler.history[sampler.oldest]
+		sampler.counts[old]--
+		if sampler.counts[old] == 0 {
+			sampler.counts.delete(old)
+		}
+		sampler.history[sampler.oldest] = token
+		sampler.oldest = (sampler.oldest + 1) % sampler.history.len
+	} else {
+		sampler.history << token
+	}
+	sampler.counts[token]++
+}
+
+// candidates returns a copy of the last selection's normalized candidates.
+pub fn (sampler &Sampler) candidates() []SampleCandidate {
+	if !sampler.has_sample {
+		return []
+	}
+	return sampler.candidates.clone()
+}
+
+// sample applies the configured stages and selects a token. Call accept for tokens
+// that enter the sequence, including any tokens supplied by a caller or constraint.
+pub fn (mut sampler Sampler) sample(logits []f32) !int {
+	sampler.has_sample = false
+	sampler.candidates.clear()
+	sampler.sorted = false
+	if logits.len == 0 {
+		return error('cannot sample an empty vocabulary')
+	}
+	for id, logit in logits {
+		if math.is_nan(logit) || math.is_inf(logit, 1) {
+			return error('inference produced non-finite logits')
+		}
+		sampler.candidates << SampleCandidate{ id: id, logit: logit }
+	}
+	for id, bias in sampler.options.logit_bias {
+		if id >= logits.len {
+			return error('logit bias token ${id} is outside the vocabulary')
+		}
+		sampler.candidates[id].logit += bias
+	}
+	// All reductions compare finite candidates or an explicit -infinity mask.
+	sampler.best_candidate()!
+	for i, stage in sampler.stages {
+		match stage {
+			.penalties {
+				if sampler.counts.len > 0 {
+					sampler.apply_penalties()
+					sampler.best_candidate()!
+				}
+			}
+			.top_n_sigma { sampler.apply_top_n_sigma() }
+			.top_k { sampler.apply_top_k() }
+			.typical { sampler.apply_typical()! }
+			.top_p { sampler.apply_top_p()! }
+			.min_p { sampler.apply_min_p()! }
+			.xtc { sampler.apply_xtc()! }
+			.temperature {
+				if sampler.options.temperature == 0 && sampler.options.dynamic_range == 0
+					&& i == sampler.stages.len - 1 {
+					id := sampler.select_greedy()!
+					sampler.has_sample = true
+					return id
+				}
+				sampler.apply_temperature()!
+			}
+		}
+	}
+	id := sampler.select_distribution()!
+	sampler.has_sample = true
+	return id
+}
+
+fn (sampler &Sampler) best_candidate() !int {
+	mut best := 0
+	for i, item in sampler.candidates {
+		if math.is_nan(item.logit) || math.is_inf(item.logit, 1) {
+			return error('sampler produced non-finite logits')
+		}
+		if item.logit > sampler.candidates[best].logit {
+			best = i
+		}
+	}
+	if !finite_logit(sampler.candidates[best].logit) {
+		return error('sampler has no unmasked candidates')
+	}
+	return best
+}
+
+fn (mut sampler Sampler) select_greedy() !int {
+	best := sampler.best_candidate()!
+	for i, mut item in sampler.candidates {
+		item.probability = if i == best { 1 } else { 0 }
+	}
+	return sampler.candidates[best].id
+}
+
+fn (mut sampler Sampler) select_distribution() !int {
+	best := sampler.best_candidate()!
+	maximum := sampler.candidates[best].logit
+	mut total := f64(0)
+	for mut item in sampler.candidates {
+		item.probability = probability_weight(item.logit - maximum)
+		total += item.probability
+	}
+	target := sampler.draw.uniform_f64() * total
+	mut cumulative := f64(0)
+	mut selected := -1
+	for mut item in sampler.candidates {
+		cumulative += item.probability
+		if selected == -1 && item.probability > 0 && cumulative >= target {
+			selected = item.id
+		}
+		item.probability = f32(f64(item.probability) / total)
+	}
+	return if selected >= 0 { selected } else { sampler.candidates[best].id }
+}
+
+@[inline]
+fn probability_weight(logit f32) f32 {
+	return f32(math.exp(f64(logit)))
+}

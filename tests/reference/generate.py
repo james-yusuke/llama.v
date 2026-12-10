@@ -31,12 +31,18 @@ def digest(path):
         return sha.hexdigest()
 
 
+def build_probe(checkout, libraries, source, output):
+    subprocess.run(["cc", "-O2", "-Wno-deprecated-declarations", "-I", checkout / "include",
+                    "-I", checkout / "ggml/include", HERE / source, "-L", libraries,
+                    f"-Wl,-rpath,{libraries}", "-l", "llama", "-o", output], check=True)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("checkout", type=Path)
     parser.add_argument("build", type=Path)
     parser.add_argument("--models", type=Path, default=HERE.parent.parent / "models")
-    parser.add_argument("--case", choices=[case[0] for case in CASES], action="append")
+    parser.add_argument("--case", choices=[case[0] for case in CASES] + ["samplers"], action="append")
     args = parser.parse_args()
     sha = subprocess.check_output(["git", "-C", args.checkout, "rev-parse", "HEAD"], text=True).strip()
     if sha != REFERENCE:
@@ -45,13 +51,17 @@ def main():
         parser.error("the upstream checkout must be clean")
     libraries = (args.build / "bin").resolve()
     with tempfile.TemporaryDirectory() as directory:
+        if not args.case or "samplers" in args.case:
+            sampler_probe = Path(directory) / "sampler_probe"
+            build_probe(args.checkout, libraries, "sampler_probe.c", sampler_probe)
+            payload = dict(reference=REFERENCE, **json.loads(subprocess.check_output([sampler_probe])))
+            (HERE / "samplers.json").write_text(json.dumps(payload, indent=2) + "\n", encoding="utf-8")
+        model_cases = [case for case in CASES if not args.case or case[0] in args.case]
+        if not model_cases:
+            return
         probe = Path(directory) / "probe"
-        subprocess.run(["cc", "-O2", "-Wno-deprecated-declarations", "-I", args.checkout / "include",
-                        "-I", args.checkout / "ggml/include", HERE / "probe.c", "-L", libraries,
-                        f"-Wl,-rpath,{libraries}", "-l", "llama", "-o", probe], check=True)
-        for name, file, sha256, prompt, context in CASES:
-            if args.case and name not in args.case:
-                continue
+        build_probe(args.checkout, libraries, "probe.c", probe)
+        for name, file, sha256, prompt, context in model_cases:
             model = args.models / file
             if digest(model) != sha256:
                 parser.error(f"unexpected SHA-256 for {model}")

@@ -27,6 +27,19 @@ fn test_select_projection_backend() ! {
 	assert parse_options(['-m', 'model.gguf', '--gpu', '--backend', 'cuda'])!.engine.backend == .cuda
 }
 
+fn test_parse_sampler_stages_and_controls() ! {
+	opts := parse_options(['-m', 'model.gguf', '--top-k', '7', '--min-p', '0.22', '--repeat-last-n',
+		'-1', '--logit-bias', '4-0.25', '--logit-bias', '4+0.5', '--samplers', 'min-p;top-k;temperature',
+		'--seed', '13'])!
+	assert opts.sampling.top_k == 7
+	assert opts.sampling.min_p == f32(0.22)
+	assert opts.sampling.repeat_last_n == -1
+	assert opts.sampling.logit_bias[4] == f32(0.25)
+	assert opts.sampling.seed? == 13
+	stages := opts.sampling.order?
+	assert stages[0] == .min_p && stages[1] == .top_k && stages[2] == .temperature
+}
+
 fn test_model_budgets_in_mib() ! {
 	defaults := parse_options(['-m', 'model.gguf'])!
 	assert defaults.engine.max_model_bytes == u64(12) * 1024 * 1024 * 1024

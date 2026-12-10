@@ -20,6 +20,8 @@ Once upon a time, there was a little girl named Lily. She loved to play outside 
 
 `-n N` caps the number of new tokens. `-n auto` (or `--auto`) generates until the model's end token or the context available within the cache limit. Use `--temp 0.8 --seed 42` for seeded sampling. Run `./llama-v --help` for all options.
 
+For example, add `--top-k 40 --top-p 0.95 --min-p 0.05` to a seeded run to narrow its candidate set. Use `--samplers 'penalties;top-k;top-p;min-p;temperature'` to select the order. The default temperature is zero. The V `engine.new_sampler` API supports the same stages and keeps the seed and accepted token history per sampler.
+
 For Qwen3-family models, `--thinking` formats a plain question as a thinking turn. `--until-answer` enables thinking, reserves room for the answer, and defaults to automatic generation. [Qwen3.5 example](models/README.md#download-and-run)
 
 ## Run on GPU

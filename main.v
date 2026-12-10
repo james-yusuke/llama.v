@@ -3,7 +3,6 @@ module main
 import engine
 import math
 import os
-import rand
 import strconv
 
 const usage = 'Usage: llama-v -m MODEL.gguf [options]
@@ -17,6 +16,7 @@ const usage = 'Usage: llama-v -m MODEL.gguf [options]
       --until-answer    Bound Qwen3-family thinking and continue the answer (default: auto)
       --temp T          Sampling temperature (default: 0, greedy)
       --seed N          Sampling seed (default: random)
+' + sampler_usage + '
       --backend NAME    Use cpu (default), vulkan, or cuda for matrix-vector products
       --gpu             Use the built-in GPU backend (Vulkan takes priority)
       --model-budget-mib N       Total mapped GGUF size (default: 12288)
@@ -33,8 +33,7 @@ mut:
 	prompt       string
 	predict      ?int
 	context      int
-	temperature  f64
-	seed         ?u32
+	sampling     engine.SamplerOptions
 	engine       engine.ModelOptions
 	help         bool
 	thinking     bool
@@ -63,7 +62,12 @@ fn parse_options(args []string) !Options {
 			'--thinking' { opts.thinking = true }
 			'--until-answer' { opts.until_answer = true }
 			'-m', '--model', '-p', '--prompt', '-n', '--n-predict', '-c', '--ctx-size', '--temp',
-			'--seed', '--backend', '--model-budget-mib', '--host-weight-budget-mib',
+			'--seed', '--top-k', '--top-p', '--min-p', '--min-keep', '--typical', '--typical-p',
+			'--top-n-sigma', '--top-nsigma', '--xtc-probability', '--xtc-threshold',
+			'--dynatemp-range',
+			'--dynatemp-exp', '--repeat-last-n', '--repeat-penalty', '--frequency-penalty',
+			'--presence-penalty', '--samplers', '--logit-bias',
+			'--backend', '--model-budget-mib', '--host-weight-budget-mib',
 			'--gpu-budget-mib', '--cache-budget-mib' {
 				i++
 				if i >= args.len {
@@ -86,14 +90,6 @@ fn parse_options(args []string) !Options {
 							return error('${arg} must be positive')
 						}
 					}
-					'--temp' {
-						opts.temperature = strconv.atof64(value)!
-						if opts.temperature < 0 || math.is_nan(opts.temperature)
-							|| math.is_inf(opts.temperature, 0) {
-							return error('--temp must be a finite, non-negative number')
-						}
-					}
-					'--seed' { opts.seed = u32(strconv.parse_uint(value, 10, 32)!) }
 					'--backend' { opts.engine.backend = engine.parse_backend(value)! }
 					'--model-budget-mib' { opts.engine.max_model_bytes = budget_bytes(arg, value)! }
 					'--host-weight-budget-mib' {
@@ -103,7 +99,7 @@ fn parse_options(args []string) !Options {
 						opts.engine.max_gpu_weight_bytes = budget_bytes(arg, value)!
 					}
 					'--cache-budget-mib' { opts.engine.max_cache_bytes = budget_bytes(arg, value)! }
-					else {}
+					else { parse_sampler_option(mut opts, arg, value)! }
 				}
 			}
 			else { return error('unknown argument ${arg}') }
@@ -147,13 +143,18 @@ fn run(opts Options) ! {
 		}
 		return
 	}
+	mut sampling := opts.sampling
+	if sampling.repeat_last_n == -1 {
+		sampling.repeat_last_n = context
+	}
+	mut sampler := engine.new_sampler(sampling)!
+	for id in prompt {
+		sampler.accept(id)
+	}
 	cache_positions := prompt.len + steps - 1
 	mut session := model.new_context(cache_positions)!
 	defer {
 		session.close()
-	}
-	if seed := opts.seed {
-		rand.seed([seed, u32(0)])
 	}
 	mut logits := session.decode(prompt)!
 	print(prompt_text)
@@ -172,7 +173,7 @@ fn run(opts Options) ! {
 		mut id := if closing_index >= 0 {
 			closing[closing_index]
 		} else {
-			engine.sample(mut logits, opts.temperature)!
+			sampler.sample(logits)!
 		}
 		if closing_index == -1 && model.is_end(id) {
 			if !thinking {
@@ -211,6 +212,7 @@ fn run(opts Options) ! {
 			eprintln('llama-v: stopped at a repeated answer')
 			break
 		}
+		sampler.accept(id)
 		if i + 1 < steps {
 			logits = session.decode([id])!
 		}
