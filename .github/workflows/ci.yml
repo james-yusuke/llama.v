@@ -199,6 +199,11 @@ jobs:
           ngram=$(./"$executable" "${ngram_args[@]}" --spec-type ngram-simple \
             --spec-ngram-simple-size-n 2 --spec-ngram-simple-size-m 4)
           test "$ordinary" = "$ngram"
+          for method in ngram-map-k ngram-map-k4v; do
+            ngram=$(./"$executable" "${ngram_args[@]}" --spec-type "$method" \
+              "--spec-${method}-size-n" 2 "--spec-${method}-size-m" 4)
+            test "$ordinary" = "$ngram"
+          done
           actual=$(./"$executable" -m models/stories260K.gguf -p 'Output: ' -n auto \
             --model-draft models/stories260K.gguf --grammar 'root ::= "{\"ok\":true}"' | tr -d '\r')
           test "$actual" = 'Output: {"ok":true}'

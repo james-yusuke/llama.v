@@ -29,13 +29,19 @@ const usage = 'Usage: llama-v -m MODEL.gguf [options]
       --backend NAME    Use cpu (default), vulkan, cuda, or metal for matrix-vector products
       --gpu             Use the first compiled GPU backend in the order Vulkan, CUDA, Metal
       --model-draft PATH       Draft GGUF for speculative decoding
-      --spec-type MODE         draft-simple, ngram-simple, or none
+      --spec-type MODE         draft-simple, ngram-simple, ngram-map-k, ngram-map-k4v, or none
       --spec-draft-n-max N     Maximum draft tokens per verification (default: 3)
       --spec-draft-n-min N     Minimum draft tokens to verify (default: 0)
       --spec-draft-p-min P     Minimum top-10 draft probability (default: 0)
       --spec-draft-sampling MODE   greedy or probabilistic (default: greedy)
       --spec-ngram-simple-size-n N Lookup suffix length (default: 12)
       --spec-ngram-simple-size-m N Maximum continuation length (default: 48)
+      --spec-ngram-map-k-size-n N  Indexed suffix length (default: 12)
+      --spec-ngram-map-k-size-m N  Indexed continuation length (default: 48)
+      --spec-ngram-map-k-min-hits N Key-only compatibility setting (default: 1)
+      --spec-ngram-map-k4v-size-n N    Indexed suffix length (default: 12)
+      --spec-ngram-map-k4v-size-m N    Indexed continuation length (default: 48)
+      --spec-ngram-map-k4v-min-hits N  Minimum key hits before drafting (default: 1)
       --lora PATH       Apply a LoRA adapter at scale 1
       --lora-scaled PATH:SCALE Apply an adapter at the given scale
       --model-budget-mib N       Total mapped GGUF size (default: 12288)
@@ -73,6 +79,8 @@ mut:
 	draft_options engine.DraftModelOptions
 	spec_types    []string
 	ngram_options engine.NgramDraftOptions
+	ngram_k       engine.NgramMapOptions = engine.NgramMapOptions{ key_only: true }
+	ngram_k4v     engine.NgramMapOptions
 }
 
 fn budget_bytes(flag string, value string) !u64 {
@@ -110,6 +118,9 @@ fn parse_options(args []string) !Options {
 			'--backend', '--model-draft', '-md', '--spec-draft-model', '--spec-draft-n-max',
 			'--spec-draft-n-min', '--spec-draft-p-min', '--draft-p-min', '--spec-type',
 			'--spec-draft-sampling', '--spec-ngram-simple-size-n', '--spec-ngram-simple-size-m',
+			'--spec-ngram-map-k-size-n', '--spec-ngram-map-k-size-m', '--spec-ngram-map-k-min-hits',
+			'--spec-ngram-map-k4v-size-n', '--spec-ngram-map-k4v-size-m',
+			'--spec-ngram-map-k4v-min-hits',
 			'--model-budget-mib',
 			'--host-weight-budget-mib',
 			'--gpu-budget-mib', '--cache-budget-mib' {
@@ -160,7 +171,8 @@ fn parse_options(args []string) !Options {
 					}
 					'--spec-type' {
 						for mode in value.split(',') {
-							if mode !in ['draft-simple', 'ngram-simple', 'none'] {
+							if mode !in ['draft-simple', 'ngram-simple', 'ngram-map-k', 'ngram-map-k4v',
+								'none'] {
 								return error('unsupported speculative decoding type ${mode}')
 							}
 							opts.spec_types << mode
@@ -175,6 +187,31 @@ fn parse_options(args []string) !Options {
 							opts.ngram_options.size_n = size
 						} else {
 							opts.ngram_options.size_m = size
+						}
+					}
+					'--spec-ngram-map-k-size-n', '--spec-ngram-map-k-size-m',
+					'--spec-ngram-map-k-min-hits', '--spec-ngram-map-k4v-size-n',
+					'--spec-ngram-map-k4v-size-m', '--spec-ngram-map-k4v-min-hits' {
+						mut settings := if arg.starts_with('--spec-ngram-map-k4v-') {
+							&opts.ngram_k4v
+						} else {
+							&opts.ngram_k
+						}
+						count := int(strconv.parse_uint(value, 10, 16)!)
+						if arg.ends_with('-min-hits') {
+							if count < 1 {
+								return error('${arg} must be positive')
+							}
+							settings.min_hits = count
+						} else {
+							if count < 1 || count > 1024 {
+								return error('${arg} must be between 1 and 1024')
+							}
+							if arg.ends_with('-size-n') {
+								settings.size_n = count
+							} else {
+								settings.size_m = count
+							}
 						}
 					}
 					'--lora', '--lora-scaled' {
@@ -335,7 +372,17 @@ fn run(opts Options) ! {
 	mut answered := false
 	mut ended := false
 	mut answer_output := AnswerOutput{}
-	use_ngram := 'ngram-simple' in opts.spec_types
+	simple_ngram := 'ngram-simple' in opts.spec_types
+	mut ngram_maps := []&engine.NgramMap{cap: 2}
+	for mode in ['ngram-map-k', 'ngram-map-k4v'] {
+		if mode in opts.spec_types {
+			settings := if mode == 'ngram-map-k' { opts.ngram_k } else { opts.ngram_k4v }
+			mut index := engine.new_ngram_map(settings)!
+			index.begin(prompt.len - 1)!
+			ngram_maps << index
+		}
+	}
+	use_ngram := simple_ngram || ngram_maps.len > 0
 	mut history := if use_ngram { prompt.clone() } else { []int{} }
 	mut verified_tokens := []int{}
 	mut verified_index := 0
@@ -346,14 +393,27 @@ fn run(opts Options) ! {
 		// The last printable token can use the current logits without another
 		// cache slot. Reserve it for the ordinary path, as with a single model.
 		if verified_index == verified_tokens.len && steps - i > 2 && closing_index < 0 && !thinking {
-			proposal := if use_ngram {
+			mut proposal := if simple_ngram {
 				engine.ngram_draft(history, opts.ngram_options)!
 			} else {
 				[]int{}
 			}
+			mut proposed_by := -1
+			for i, mut index in ngram_maps {
+				if proposal.len > 0 {
+					break
+				}
+				proposal = index.propose(history)!
+				if proposal.len > 0 {
+					proposed_by = i
+				}
+			}
 			if proposal.len > 0 {
 				length := math.min(proposal.len, steps - i - 2)
 				result := session.verify_draft(proposal[..length], mut sampler, grammar: grammar)!
+				if proposed_by >= 0 {
+					ngram_maps[proposed_by].accept(result.accepted)
+				}
 				verified_tokens = result.tokens
 				verified_index = 0
 				if !isnil(draft) {
