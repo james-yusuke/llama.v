@@ -129,6 +129,7 @@ fn parse_options(args []string) !Options {
 			'--mirostat-eta',
 			'--dry-multiplier', '--dry-base', '--dry-allowed-length', '--dry-penalty-last-n',
 			'--dry-sequence-breaker',
+			'--adaptive-target', '--adaptive-decay',
 			'--grammar', '--grammar-file', '--grammar-root', '--grammar-trigger-token',
 			'--grammar-trigger-word',
 			'--pooling', '--embd-normalize', '--lora', '--lora-scaled',

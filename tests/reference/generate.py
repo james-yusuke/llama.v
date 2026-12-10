@@ -61,7 +61,7 @@ def main():
     parser.add_argument("--case", choices=[case[0] for case in CASES] + ["samplers", "grammar", "embeddings",
                                                                       "lora", "lora-moe", "draft-rejection",
                                                                       "ngram-simple", "ngram-map", "ngram-mod",
-                                                                      "ngram-cache", "dry", "dry-bpe"],
+                                                                      "ngram-cache", "dry", "dry-bpe", "adaptive"],
                         action="append")
     args = parser.parse_args()
     sha = subprocess.check_output(["git", "-C", args.checkout, "rev-parse", "HEAD"], text=True).strip()
@@ -170,6 +170,11 @@ def main():
                 payload = dict(reference=REFERENCE, file=file, sha256=sha256,
                                **json.loads(subprocess.check_output([dry_probe, model])))
                 (HERE / (name + ".json")).write_text(json.dumps(payload, indent=2) + "\n", encoding="utf-8")
+        if not args.case or "adaptive" in args.case:
+            adaptive_probe = Path(directory) / "adaptive_probe"
+            build_probe(args.checkout, libraries, "adaptive_probe.c", adaptive_probe)
+            payload = dict(reference=REFERENCE, **json.loads(subprocess.check_output([adaptive_probe])))
+            (HERE / "adaptive.json").write_text(json.dumps(payload, indent=2) + "\n", encoding="utf-8")
         model_cases = [case for case in CASES if not args.case or case[0] in args.case]
         if not model_cases:
             return

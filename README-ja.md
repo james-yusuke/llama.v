@@ -26,6 +26,8 @@ Once upon a time, there was a little girl named Lily. She loved to play outside 
 
 `--dry-multiplier 1.5` を指定すると、直近のトークン列の繰り返しを延長する候補が選ばれにくくなります。`--dry-allowed-length` で許容する繰り返し長、`--dry-penalty-last-n` で調べる履歴の長さを指定できます。`--dry-sequence-breaker TEXT` を繰り返すと既定の境界を置き換えられ、`--dry-sequence-breaker none` で境界を空にできます。
 
+`--samplers 'min-p;adaptive-p' --min-p 0.03 --adaptive-target 0.2` は目標確率に近いトークンを選びやすくします。`--adaptive-decay` で採用トークンの確率を目標へ反映する速さを調整できます。
+
 `--grammar` または `--grammar-file` を指定すると、生成部分に GBNF 文法を適用できます。開始ルールは既定で `root` です。`--grammar-root` で変更できます。V API からは `model.new_grammar` で利用できます。
 
 ```sh

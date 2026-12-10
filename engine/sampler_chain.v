@@ -13,6 +13,7 @@ pub enum SamplerStage {
 	xtc
 	temperature
 	dry
+	adaptive_p
 }
 
 const sampler_order = [SamplerStage.penalties, .dry, .top_n_sigma, .top_k, .typical, .top_p, .min_p,
@@ -43,6 +44,8 @@ pub mut:
 	mirostat_tau      f32 = 5
 	mirostat_eta      f32 = 0.1
 	dry               DryOptions
+	adaptive_target   f32 = -1
+	adaptive_decay    f32 = 0.9
 }
 
 pub struct SampleCandidate {
@@ -61,18 +64,22 @@ pub struct Sampler {
 	dry_breakers        map[int][][]int
 	dry_single_breakers map[int]bool
 mut:
-	candidates  []SampleCandidate
-	has_sample  bool
-	sorted      bool
-	history     []int
-	oldest      int
-	counts      map[int]int
-	draw        SamplerRng
-	xtc_draw    SamplerRng
-	reject_draw SamplerRng
-	mirostat_mu f32
-	dry_history []int
-	dry_oldest  int
+	candidates            []SampleCandidate
+	has_sample            bool
+	sorted                bool
+	history               []int
+	oldest                int
+	counts                map[int]int
+	draw                  SamplerRng
+	xtc_draw              SamplerRng
+	reject_draw           SamplerRng
+	mirostat_mu           f32
+	dry_history           []int
+	dry_oldest            int
+	adaptive_weighted_sum f32
+	adaptive_total_weight f32
+	adaptive_original     f32
+	adaptive_pending      int
 }
 
 // new_sampler creates a CPU sampler with independent distribution and XTC RNG state.
@@ -107,6 +114,10 @@ pub fn new_sampler(options SamplerOptions) !&Sampler {
 		|| cfg.allowed_length < 0 || cfg.last_n < 0 {
 		return error('invalid DRY penalty multiplier, base, or history length')
 	}
+	if !finite_logit(options.adaptive_target) || options.adaptive_target > 1
+		|| !finite_logit(options.adaptive_decay) {
+		return error('invalid adaptive-p target probability or decay')
+	}
 	if options.mirostat !in [0, 1, 2] || !finite_logit(2 * options.mirostat_tau)
 		|| !finite_logit(options.mirostat_eta) || options.mirostat_tau < 0
 		|| options.mirostat_eta < 0 {
@@ -127,6 +138,13 @@ pub fn new_sampler(options SamplerOptions) !&Sampler {
 		}
 		stages << stage
 	}
+	adaptive_slot := stages.index(.adaptive_p)
+	if adaptive_slot >= 0 {
+		stages.delete(adaptive_slot)
+		if options.mirostat == 0 {
+			stages << .adaptive_p
+		}
+	}
 	seed := options.seed or { rand.u32() }
 	mut dry_breakers := map[int][][]int{}
 	mut dry_single_breakers := map[int]bool{}
@@ -145,7 +163,8 @@ pub fn new_sampler(options SamplerOptions) !&Sampler {
 	mut sampler := &Sampler{
 		options:             SamplerOptions{
 			...options
-			logit_bias: options.logit_bias.clone()
+			logit_bias:     options.logit_bias.clone()
+			adaptive_decay: f32(math.clamp(options.adaptive_decay, 0, 0.99))
 		}
 		stages:              stages
 		seed:                seed
@@ -170,6 +189,7 @@ pub fn (mut sampler Sampler) reset() {
 	sampler.counts.clear()
 	sampler.oldest = 0
 	sampler.mirostat_mu = 2 * sampler.options.mirostat_tau
+	sampler.reset_adaptive()
 	sampler.draw.seed(sampler.seed)
 	sampler.xtc_draw.seed(sampler.seed)
 	sampler.reject_draw.seed(sampler.seed ^ u32(0x9e3779b9))
@@ -183,6 +203,7 @@ fn (sampler &Sampler) penalties_enabled() bool {
 
 // accept adds a prompt or generated token to the history used for penalties.
 pub fn (mut sampler Sampler) accept(token int) {
+	sampler.accept_adaptive(token)
 	if sampler.options.dry.enabled() && .dry in sampler.stages {
 		sampler.accept_dry(token)
 	}
@@ -215,6 +236,7 @@ pub fn (sampler &Sampler) candidates() []SampleCandidate {
 // that enter the sequence, including any tokens supplied by a caller or constraint.
 pub fn (mut sampler Sampler) sample(logits []f32) !int {
 	sampler.has_sample = false
+	sampler.adaptive_pending = -1
 	sampler.candidates.clear()
 	sampler.sorted = false
 	if logits.len == 0 {
@@ -262,6 +284,11 @@ pub fn (mut sampler Sampler) sample(logits []f32) !int {
 					return id
 				}
 				sampler.apply_temperature()!
+			}
+			.adaptive_p {
+				id := sampler.select_adaptive()!
+				sampler.has_sample = true
+				return id
 			}
 		}
 	}

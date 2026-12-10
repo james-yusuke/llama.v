@@ -11,6 +11,7 @@ const sampler_usage = '      --top-k N, --top-p P, --min-p P, --typical P
       --mirostat 0|1|2, --mirostat-tau N, --mirostat-eta N
       --dry-multiplier N, --dry-base N, --dry-allowed-length N, --dry-penalty-last-n N
       --dry-sequence-breaker TEXT   Set a DRY boundary (repeatable, none clears them)
+      --adaptive-target P, --adaptive-decay N (used with adaptive-p in --samplers)
       --samplers LIST   Semicolon-delimited sampler stage order
       --logit-bias ID+N Add N to a token logit (negative values accepted)'
 
@@ -20,6 +21,7 @@ fn parse_sampler_order(value string) ![]engine.SamplerStage {
 		order << match name {
 			'penalties' { engine.SamplerStage.penalties }
 			'dry' { engine.SamplerStage.dry }
+			'adaptive-p', 'adaptive_p' { engine.SamplerStage.adaptive_p }
 			'top_n_sigma', 'top-n-sigma' { engine.SamplerStage.top_n_sigma }
 			'top_k', 'top-k' { engine.SamplerStage.top_k }
 			'typ_p', 'typical_p', 'typical' { engine.SamplerStage.typical }
@@ -99,6 +101,8 @@ fn parse_sampler_option(mut opts Options, flag string, value string) ! {
 				'--frequency-penalty' { opts.sampling.frequency_penalty = number }
 				'--presence-penalty' { opts.sampling.presence_penalty = number }
 				'--dry-multiplier' { opts.sampling.dry.multiplier = number }
+				'--adaptive-target' { opts.sampling.adaptive_target = number }
+				'--adaptive-decay' { opts.sampling.adaptive_decay = number }
 				'--dry-base' {
 					if number >= 1 {
 						opts.sampling.dry.base = number

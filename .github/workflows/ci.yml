@@ -217,6 +217,10 @@ jobs:
           dry=$(./"$executable" "${dry_args[@]}")
           with_draft=$(./"$executable" "${dry_args[@]}" --model-draft models/stories260K.gguf)
           test "$dry" = "$with_draft"
+          adaptive_args=("${args[@]}" --samplers 'min-p;adaptive-p' --adaptive-target 0.2 --seed 42)
+          adaptive=$(./"$executable" "${adaptive_args[@]}")
+          with_draft=$(./"$executable" "${adaptive_args[@]}" --model-draft models/stories260K.gguf)
+          test "$adaptive" = "$with_draft"
           actual=$(./"$executable" -m models/stories260K.gguf -p 'Output: ' -n auto \
             --model-draft models/stories260K.gguf --grammar 'root ::= "{\"ok\":true}"' | tr -d '\r')
           test "$actual" = 'Output: {"ok":true}'
