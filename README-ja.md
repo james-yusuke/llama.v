@@ -86,7 +86,7 @@ v -prod -cc msvc -d use_bundled_libgc -d cuda_driver -o llama-v.exe .
 
 ### VSL を使っている箇所
 
-VTL はテンソルの保持と CPU・Vulkan の密行列射影を担当します。`vsl.vulkan` を直接インポートする箇所は Vulkan の量子化射影です。バッファーの確保と GGUF 用シェーダーの実行に使います。VSL は固定している VTL の依存ライブラリでもあります。CUDA はホスト側で VTL のテンソルを使い、GPU は NVIDIA ドライバーから操作します。 [Vulkan の量子化実装](gpu_quantized_d_vulkan.v) · [依存関係のロックファイル](v.mod.lock)
+VTL はテンソルの保持と Vulkan の密行列射影を担当します。CPU パスは密行列射影（`sgemv`）に `vsl.blas`、アテンション・softmax・活性化・残差加算のベクトル化演算に `vsl.float.float32` を直接インポートします。`vsl.vulkan` は Vulkan の量子化射影でバッファーの確保と GGUF 用シェーダーの実行に使います。VSL は固定している VTL の依存ライブラリでもあります。CUDA はホスト側で VTL のテンソルを使い、GPU は NVIDIA ドライバーから操作します。 [CPU バックエンド](backend.v) · [Vulkan の量子化実装](gpu_quantized_d_vulkan.v) · [依存関係のロックファイル](v.mod.lock)
 
 ## CI とリリース
 

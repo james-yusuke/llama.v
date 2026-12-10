@@ -106,3 +106,31 @@ fn test_mixed_ggml_formats_match_known_values() ! {
 		assert actual == [sum]
 	}
 }
+
+fn test_parallel_quantized_projections_match_serial_bit_for_bit() ! {
+	rows := 256
+	cols := 256
+	input := []f32{len: cols, init: f32((index % 17) - 8) * 0.125}
+	for kind in [WeightKind.q4_0, .q8_0, .q4_1, .q4_k, .q5_k, .q6_k] {
+		blocks := (rows * cols) / kind.block_elements()
+		stride := kind.block_bytes()
+		mut packed := []u8{len: blocks * stride}
+		for b in 0 .. blocks {
+			base := b * stride
+			packed[base + 1] = 0x38
+			if kind in [.q4_1, .q4_k, .q5_k] {
+				packed[base + 3] = 0x34
+			} else if kind == .q6_k {
+				packed[base + 209] = 0x38
+			}
+			for j in 4 .. stride - 2 {
+				packed[base + j] = u8((b * 13 + j * 7) & 255)
+			}
+		}
+		mut serial := []f32{len: rows}
+		project_quantized_range(packed, kind, input, unsafe { &f32(serial.data) }, 0, rows)
+		mut parallel := []f32{len: rows}
+		project_quantized_with_workers(packed, kind, input, mut parallel, 4)!
+		assert parallel == serial
+	}
+}

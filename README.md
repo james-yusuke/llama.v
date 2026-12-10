@@ -86,7 +86,7 @@ On 64-bit Linux, build with `v -prod -d cuda_driver -o llama-v .` and pass `--ba
 
 ### Where VSL is used
 
-VTL provides tensor storage and dense CPU and Vulkan projections. The application directly imports `vsl.vulkan` in the packed Vulkan path to allocate buffers and dispatch the GGUF projection shader. VSL is also a dependency of the pinned VTL release. The CUDA path uses the NVIDIA driver directly and uses VTL tensors for dense weights on the host. [Packed Vulkan implementation](gpu_quantized_d_vulkan.v) · [Dependency lockfile](v.mod.lock)
+VTL provides tensor storage and dense Vulkan projections. The CPU path imports `vsl.blas` for dense matrix-vector projections (`sgemv`) and `vsl.float.float32` for vectorized attention, softmax, activation, and residual operations. The packed Vulkan path directly imports `vsl.vulkan` to allocate buffers and dispatch the GGUF projection shader. VSL is also a dependency of the pinned VTL release. The CUDA path uses the NVIDIA driver directly and uses VTL tensors for dense weights on the host. [CPU backend](backend.v) · [Packed Vulkan implementation](gpu_quantized_d_vulkan.v) · [Dependency lockfile](v.mod.lock)
 
 ## CI and releases
 

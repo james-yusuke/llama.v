@@ -1,6 +1,7 @@
 module main
 
 import math
+import vsl.float.float32
 
 type FeedForward = DenseFfn | MoeFfn
 
@@ -34,11 +35,14 @@ fn load_feed_forward(g &Gguf, prefix string, c Config) !FeedForward {
 	return MoeFfn{ router: router, experts: experts }
 }
 
+@[direct_array_access]
 fn (ffn &DenseFfn) project(input []f32, mut backend Projector) ![]f32 {
 	mut gate := backend.project(ffn.gate, input)!
 	up := backend.project(ffn.up, input)!
-	for i, value in gate {
-		gate[i] = value / f32(1.0 + math.exp(-f64(value))) * up[i]
+	mut activated := []f32{len: gate.len}
+	float32.sigmoid_unitary_to(mut activated, gate)
+	for i in 0 .. gate.len {
+		gate[i] = gate[i] * activated[i] * up[i]
 	}
 	return backend.project(ffn.down, gate)
 }
@@ -84,9 +88,7 @@ fn (ffn &MoeFfn) project(input []f32, c Config, mut backend Projector) ![]f32 {
 	for route in routes {
 		values := ffn.experts[route.id].project(input, mut backend)!
 		weight := route.weight * c.expert_scale
-		for i, value in values {
-			result[i] += weight * value
-		}
+		float32.axpy_unitary(weight, values, mut result)
 	}
 	return result
 }
