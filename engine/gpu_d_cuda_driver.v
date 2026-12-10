@@ -1,8 +1,8 @@
-module main
+module engine
 
 import dl
 
-const cuda_shader = $embed_file('shaders/cuda_matvec.ptx')
+const cuda_shader = $embed_file('../shaders/cuda_matvec.ptx')
 const cuda_threads = 128
 
 struct CudaProjector {
@@ -39,6 +39,8 @@ fn new_cuda_projector() !Projector {
 	api.check(api.module_load(&gpu_module, ptx.str), 'load projection PTX (requires Pascal or newer)')!
 	mut kernel := voidptr(0)
 	api.check(api.module_get_function(&kernel, gpu_module, c'llamav_matvec'), 'load projection kernel')!
+	mut previous := voidptr(0)
+	api.check(api.context_pop(&previous), 'detach context')!
 	eprintln('llama-v: NVIDIA CUDA on ${unsafe { cstring_to_vstring(&name[0]) }}')
 	ready = true
 	return CudaProjector{ api: api, context: context, kernel: kernel }
@@ -81,6 +83,13 @@ fn (mut backend CudaProjector) upload(weight &WeightMatrix) !u64 {
 
 fn (mut backend CudaProjector) project(weight &WeightMatrix, input []f32) ![]f32 {
 	weight.check_input(input)!
+	backend.api.check(backend.api.context_push(backend.context), 'attach context')!
+	defer {
+		mut previous := voidptr(0)
+		backend.api.check(backend.api.context_pop(&previous), 'detach context') or {
+			eprintln('llama-v: ${err}')
+		}
+	}
 	matrix := backend.upload(weight)!
 	x := backend.api.vector_buffer(mut backend.inputs, input.len)!
 	y := backend.api.vector_buffer(mut backend.outputs, weight.rows)!

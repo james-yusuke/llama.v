@@ -1,4 +1,4 @@
-module main
+module engine
 
 import dl
 
@@ -15,6 +15,8 @@ type CuDeviceGet = fn (&int, int) int
 type CuDeviceGetName = fn (&char, int, int) int
 type CuCtxCreate = fn (&voidptr, u32, int) int
 type CuCtxDestroy = fn (voidptr) int
+type CuCtxPush = fn (voidptr) int
+type CuCtxPop = fn (&voidptr) int
 type CuModuleLoadData = fn (&voidptr, voidptr) int
 type CuModuleGetFunction = fn (&voidptr, voidptr, &char) int
 type CuMemAlloc = fn (&u64, uint) int
@@ -31,6 +33,8 @@ struct CudaApi {
 	device_name         CuDeviceGetName     @[required]
 	context_create      CuCtxCreate         @[required]
 	context_destroy     CuCtxDestroy        @[required]
+	context_push        CuCtxPush           @[required]
+	context_pop         CuCtxPop            @[required]
 	module_load         CuModuleLoadData    @[required]
 	module_get_function CuModuleGetFunction @[required]
 	mem_alloc           CuMemAlloc          @[required]
@@ -75,6 +79,8 @@ fn bind_cuda_api(library voidptr) !CudaApi {
 		device_name:         CuDeviceGetName(cuda_symbol(library, 'cuDeviceGetName')!)
 		context_create:      CuCtxCreate(cuda_symbol(library, 'cuCtxCreate_v2')!)
 		context_destroy:     CuCtxDestroy(cuda_symbol(library, 'cuCtxDestroy_v2')!)
+		context_push:        CuCtxPush(cuda_symbol(library, 'cuCtxPushCurrent_v2')!)
+		context_pop:         CuCtxPop(cuda_symbol(library, 'cuCtxPopCurrent_v2')!)
 		module_load:         CuModuleLoadData(cuda_symbol(library, 'cuModuleLoadData')!)
 		module_get_function: CuModuleGetFunction(cuda_symbol(library, 'cuModuleGetFunction')!)
 		mem_alloc:           CuMemAlloc(cuda_symbol(library, 'cuMemAlloc_v2')!)

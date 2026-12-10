@@ -1,5 +1,6 @@
 module main
 
+import engine
 import math
 import os
 import rand
@@ -30,7 +31,7 @@ mut:
 	context      int
 	temperature  f64
 	seed         ?u32
-	backend      Backend
+	backend      engine.Backend
 	help         bool
 	thinking     bool
 	until_answer bool
@@ -80,7 +81,7 @@ fn parse_options(args []string) !Options {
 						}
 					}
 					'--seed' { opts.seed = u32(strconv.parse_uint(value, 10, 32)!) }
-					'--backend' { opts.backend = parse_backend(value)! }
+					'--backend' { opts.backend = engine.parse_backend(value)! }
 					else {}
 				}
 			}
@@ -93,66 +94,31 @@ fn parse_options(args []string) !Options {
 	return opts
 }
 
-fn sample(mut logits []f32, temperature f64) !int {
-	mut best := 0
-	for i, logit in logits {
-		if math.is_nan(logit) || math.is_inf(logit, 0) {
-			return error('inference produced non-finite logits')
-		}
-		if logit > logits[best] {
-			best = i
-		}
-	}
-	if temperature == 0 {
-		return best
-	}
-	maximum := logits[best]
-	mut total := f64(0)
-	for i, logit in logits {
-		logits[i] = f32(math.exp((f64(logit) - maximum) / temperature))
-		total += logits[i]
-	}
-	mut target := rand.f64() * total
-	for i, weight in logits {
-		target -= weight
-		if target < 0 {
-			return i
-		}
-	}
-	return best
-}
-
 fn run(opts Options) ! {
-	if !os.is_file(opts.model) {
-		return error('model file not found: ${opts.model}')
-	}
-	mut mapping := map_model(opts.model)!
+	mut model := engine.open_model(opts.model, backend: opts.backend)!
 	defer {
-		mapping.close()
+		model.close() or { eprintln('llama-v: ${err}') }
 	}
-	g := read_gguf_region(mapping.data, mapping.size)!
-	architecture := g.value[string]('general.architecture')!
-	prompt_text := prepare_prompt(opts.prompt, architecture, opts.thinking || opts.until_answer)!
-	model := load_model(&g, opts.backend != .cpu)!
-	mut context := if opts.context == 0 { model.config.context } else { opts.context }
-	if context > model.config.context {
-		return error('--ctx-size exceeds the model context (${model.config.context})')
+	prompt_text := prepare_prompt(opts.prompt, model.architecture(), opts.thinking || opts.until_answer)!
+	mut context := if opts.context == 0 { model.context_limit() } else { opts.context }
+	if context > model.context_limit() {
+		return error('--ctx-size exceeds the model context (${model.context_limit()})')
 	}
 	predict := opts.predict or { if opts.until_answer { automatic_tokens } else { 32 } }
 	automatic := predict == automatic_tokens
 	if automatic {
 		// The last generated token is printed without writing it to the cache.
-		context = int(math.min(i64(context), model.config.max_cache_positions() + 1))
+		context = int(math.min(i64(context), model.max_cache_positions() + 1))
 		if context < 2 {
 			return error('inference cache has no room for a prompt and generated tokens')
 		}
 	}
-	prompt := model.tokenizer.encode(prompt_text, context)!
+	prompt := model.tokenize(prompt_text, context)!
 	if prompt.len == 0 {
 		return error('provide a prompt that produces at least one token')
 	}
 	steps := if automatic { context - prompt.len } else { math.min(predict, context - prompt.len) }
-	closing := if opts.until_answer { thinking_closure(&model.tokenizer, steps)! } else { []int{} }
+	closing := if opts.until_answer { thinking_closure(mut model, steps)! } else { []int{} }
 	if steps == 0 {
 		println(prompt_text)
 		if automatic {
@@ -161,19 +127,14 @@ fn run(opts Options) ! {
 		return
 	}
 	cache_positions := prompt.len + steps - 1
-	mut cache := new_cache(model.config, cache_positions)!
-	mut backend := new_projector(opts.backend)!
+	mut session := model.new_context(cache_positions)!
 	defer {
-		backend.close()
+		session.close()
 	}
 	if seed := opts.seed {
 		rand.seed([seed, u32(0)])
 	}
-	mut logits := []f32{}
-	for position, id in prompt {
-		logits = model.forward(id, position, cache_positions, position == prompt.len - 1,
-			mut cache, mut backend)!
-	}
+	mut logits := session.decode(prompt)!
 	print(prompt_text)
 	flush_stdout()
 	// Leave room for the closing marker and a share of the budget for the answer.
@@ -190,9 +151,9 @@ fn run(opts Options) ! {
 		mut id := if closing_index >= 0 {
 			closing[closing_index]
 		} else {
-			sample(mut logits, opts.temperature)!
+			engine.sample(mut logits, opts.temperature)!
 		}
-		if closing_index == -1 && model.tokenizer.is_end(id) {
+		if closing_index == -1 && model.is_end(id) {
 			if !thinking {
 				ended = true
 				break
@@ -200,7 +161,7 @@ fn run(opts Options) ! {
 			closing_index = 0
 			id = closing[0]
 		}
-		piece := model.tokenizer.piece(id)
+		piece := model.token_piece(id)
 		mut visible := piece
 		mut repeated := false
 		if closing_index >= 0 {
@@ -209,7 +170,7 @@ fn run(opts Options) ! {
 				closing_index = -1
 				thinking = false
 			}
-		} else if opts.until_answer && model.tokenizer.tokens[id] == thinking_end {
+		} else if opts.until_answer && model.token_label(id) == thinking_end {
 			// Some models repeat the closing marker after generating their answer.
 			if answered {
 				ended = true
@@ -230,8 +191,7 @@ fn run(opts Options) ! {
 			break
 		}
 		if i + 1 < steps {
-			logits = model.forward(id, prompt.len + i, cache_positions, true, mut cache,
-				mut backend)!
+			logits = session.decode([id])!
 		}
 	}
 	println(answer_output.tail())

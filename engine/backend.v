@@ -1,4 +1,4 @@
-module main
+module engine
 
 import vsl.blas
 
@@ -8,14 +8,14 @@ mut:
 	close()
 }
 
-enum Backend {
+pub enum Backend {
 	cpu
 	gpu
 	vulkan
 	cuda
 }
 
-fn parse_backend(value string) !Backend {
+pub fn parse_backend(value string) !Backend {
 	return match value {
 		'cpu' { .cpu }
 		'vulkan' { .vulkan }

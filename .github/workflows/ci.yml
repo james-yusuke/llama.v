@@ -11,7 +11,8 @@ permissions:
   contents: read
 
 concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}
+  # Keep a separate CI result for each pushed increment of the V port.
+  group: ${{ github.workflow }}-${{ github.ref_name == 'test/llama-cpp-v-port' && github.sha || github.ref }}
   cancel-in-progress: ${{ github.ref_type != 'tag' }}
 
 defaults:
@@ -93,7 +94,7 @@ jobs:
 
       - name: Verify formatting
         if: matrix.target == 'linux-x86_64-cpu'
-        run: v fmt -verify *.v
+        run: v fmt -verify *.v engine/*.v
 
       - name: Run CPU tests
         if: matrix.backend == 'cpu'

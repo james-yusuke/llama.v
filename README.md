@@ -86,7 +86,7 @@ On 64-bit Linux, build with `v -prod -d cuda_driver -o llama-v .` and pass `--ba
 
 ### Where VSL is used
 
-VTL provides tensor storage and dense Vulkan projections. The CPU path imports `vsl.blas` for dense matrix-vector projections (`sgemv`) and `vsl.float.float32` for vectorized attention, softmax, activation, and residual operations. The packed Vulkan path directly imports `vsl.vulkan` to allocate buffers and dispatch the GGUF projection shader. VSL is also a dependency of the pinned VTL release. The CUDA path uses the NVIDIA driver directly and uses VTL tensors for dense weights on the host. [CPU backend](backend.v) · [Packed Vulkan implementation](gpu_quantized_d_vulkan.v) · [Dependency lockfile](v.mod.lock)
+VTL provides tensor storage and dense Vulkan projections. The CPU path imports `vsl.blas` for dense matrix-vector projections (`sgemv`) and `vsl.float.float32` for vectorized attention, softmax, activation, and residual operations. The packed Vulkan path directly imports `vsl.vulkan` to allocate buffers and dispatch the GGUF projection shader. VSL is also a dependency of the pinned VTL release. The CUDA path uses the NVIDIA driver directly and uses VTL tensors for dense weights on the host. [CPU backend](engine/backend.v) · [Packed Vulkan implementation](engine/gpu_quantized_d_vulkan.v) · [Dependency lockfile](v.mod.lock)
 
 ## CI and releases
 
@@ -97,6 +97,8 @@ Pushing a version tag such as `v0.1.0` runs the same checks and publishes the ar
 ## Model support
 
 The V engine port tracks inference compatibility against llama.cpp v1.1.1. [Parity matrix and reference tests](docs/engine-parity.md)
+
+The CLI uses the `engine` V module. Open a model with `engine.open_model`, tokenize a prompt with `model.tokenize`, and pass the tokens to `context.decode` for logits at the last position. Use `model.new_context` for each independent sequence. Call `context.reset` to reuse a sequence slot and close each context before closing the model. [V API example](engine_api_test.v)
 
 - Single-file, little-endian GGUF v3 with `llama`, `qwen2`, `qwen3`, `qwen3moe`, or text-only `qwen35` layers. Qwen3.5 alternates gated full attention with Gated DeltaNet. The CPU updates its recurrent state, and the selected backend runs its projections.
 - F32, F16, Q4_0, Q4_1, Q8_0, Q4_K, Q5_K, and Q6_K weights. The CPU reads quantized matrices from the memory-mapped GGUF. Vulkan and CUDA upload packed blocks and decode them during the matrix-vector product.

@@ -1,5 +1,7 @@
 module main
 
+import engine
+
 const chat_assistant = '<|im_start|>assistant\n'
 const thinking_open = '<think>\n'
 const thinking_end = '</think>'
@@ -97,12 +99,13 @@ fn prepare_prompt(prompt string, architecture string, thinking bool) !string {
 	return '<|im_start|>user\n${text}<|im_end|>\n' + chat_assistant + thinking_open
 }
 
-fn thinking_closure(tokenizer &Tokenizer, steps int) ![]int {
-	mut ids := tokenizer.encode('\n${thinking_end}\n\n', 32)!
-	if tokenizer.add_bos {
-		ids = ids[1..]
+fn thinking_closure(mut model engine.Model, steps int) ![]int {
+	ids := model.tokenize('\n${thinking_end}\n\n', 32, add_bos: false)!
+	mut has_end := false
+	for id in ids {
+		has_end = has_end || model.token_label(id) == thinking_end
 	}
-	if !ids.any(tokenizer.tokens[it] == thinking_end) {
+	if !has_end {
 		return error('the model tokenizer does not have a </think> token')
 	}
 	if steps <= ids.len {

@@ -1,6 +1,7 @@
-module main
+module engine
 
 import math
+import sync
 import vsl.float.float32
 
 enum RopeLayout {
@@ -48,7 +49,9 @@ struct Layer {
 	ffn       FeedForward
 }
 
-struct Model {
+@[heap; noinit]
+pub struct Model {
+	arch       string
 	config     Config
 	tokenizer  Tokenizer
 	embedding  &WeightMatrix = unsafe { nil }
@@ -56,6 +59,12 @@ struct Model {
 	classifier &WeightMatrix = unsafe { nil }
 	layers     []Layer
 	rope_freq  []f64
+mut:
+	mapping       ModelMapping
+	backend       Backend
+	lifecycle     &sync.Mutex = sync.new_mutex()
+	live_contexts int
+	closed        bool
 }
 
 fn read_config(g &Gguf, architecture string) !Config {
@@ -191,6 +200,7 @@ fn load_model(g &Gguf, gpu bool) !Model {
 		rope_freq[i] = math.pow(c.rope_base, -2.0 * f64(i) / c.head_size)
 	}
 	return Model{
+		arch:       architecture
 		config:     c
 		tokenizer:  tokenizer
 		embedding:  embedding

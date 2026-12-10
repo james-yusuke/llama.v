@@ -1,4 +1,4 @@
-module main
+module engine
 
 import datatypes
 import math
@@ -123,8 +123,18 @@ fn (t &Tokenizer) queue_merge(text string, symbols []Symbol, left int, mut queue
 }
 
 fn (t &Tokenizer) encode(prompt string, context int) ![]int {
+	return t.encode_with_bos(prompt, context, true)
+}
+
+fn (t &Tokenizer) encode_with_bos(prompt string, context int, add_bos bool) ![]int {
+	if context < 0 {
+		return error('token limit must be non-negative')
+	}
 	mut ids := []int{}
-	if t.add_bos {
+	if add_bos && t.add_bos {
+		if context == 0 {
+			return error('prompt exceeds the 0-token context')
+		}
 		ids << t.bos
 	}
 	if bpe := t.bpe {

@@ -86,7 +86,7 @@ v -prod -cc msvc -d use_bundled_libgc -d cuda_driver -o llama-v.exe .
 
 ### VSL を使っている箇所
 
-VTL はテンソルの保持と Vulkan の密行列射影を担当します。CPU パスは密行列射影（`sgemv`）に `vsl.blas`、アテンション・softmax・活性化・残差加算のベクトル化演算に `vsl.float.float32` を直接インポートします。`vsl.vulkan` は Vulkan の量子化射影でバッファーの確保と GGUF 用シェーダーの実行に使います。VSL は固定している VTL の依存ライブラリでもあります。CUDA はホスト側で VTL のテンソルを使い、GPU は NVIDIA ドライバーから操作します。 [CPU バックエンド](backend.v) · [Vulkan の量子化実装](gpu_quantized_d_vulkan.v) · [依存関係のロックファイル](v.mod.lock)
+VTL はテンソルの保持と Vulkan の密行列射影を担当します。CPU パスは密行列射影（`sgemv`）に `vsl.blas`、アテンション・softmax・活性化・残差加算のベクトル化演算に `vsl.float.float32` を直接インポートします。`vsl.vulkan` は Vulkan の量子化射影でバッファーの確保と GGUF 用シェーダーの実行に使います。VSL は固定している VTL の依存ライブラリでもあります。CUDA はホスト側で VTL のテンソルを使い、GPU は NVIDIA ドライバーから操作します。 [CPU バックエンド](engine/backend.v) · [Vulkan の量子化実装](engine/gpu_quantized_d_vulkan.v) · [依存関係のロックファイル](v.mod.lock)
 
 ## CI とリリース
 
@@ -97,6 +97,8 @@ GitHub Actions はプルリクエスト、`main` への push、手動実行で�
 ## 対応範囲
 
 V エンジンの移植は llama.cpp v1.1.1 を基準に進めています。 [対応表と比較テスト](docs/engine-parity.md)
+
+CLI は V の `engine` モジュールを経由します。`engine.open_model` でモデルを開き、`model.tokenize` でプロンプトをトークン化します。`context.decode` にトークンを渡すと末尾位置のロジットが返ります。独立した系列ごとに `model.new_context` を呼び、再利用するときは `context.reset` を使います。モデルを閉じる前に各コンテキストを閉じます。 [V API の使用例](engine_api_test.v)
 
 - リトルエンディアンの単一ファイル GGUF v3 に対応します。対象は `llama`、`qwen2`、`qwen3`、`qwen3moe`、およびテキスト推論用の `qwen35` です。Qwen3.5 はゲート付き全区間アテンションと Gated DeltaNet を組み合わせます。再帰状態は CPU で更新し、射影は選択したバックエンドで計算します。
 - 重み形式は F32、F16、Q4_0、Q4_1、Q8_0、Q4_K、Q5_K、Q6_K です。CPU は量子化行列をメモリマップした GGUF から読み取ります。Vulkan と CUDA は圧縮したブロックを転送し、行列とベクトルの積を計算しながら展開します。

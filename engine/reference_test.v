@@ -1,4 +1,4 @@
-module main
+module engine
 
 import crypto.sha256
 import json2
@@ -52,11 +52,9 @@ fn compare_reference(name string, models string, strict bool) ! {
 	assert spec.tokens.len > 0 && spec.frames.len > 0
 	path := os.join_path(models, spec.file)
 	assert reference_digest(path)! == spec.sha256
-	mut mapping := map_model(path)!
-	defer { mapping.close() }
-	g := read_gguf_region(mapping.data, mapping.size)!
-	model := load_model(&g, false)!
-	prompt := model.tokenizer.encode(spec.prompt, spec.context)!
+	mut model := open_model(path)!
+	defer { model.close() or { panic(err) } }
+	prompt := model.tokenize(spec.prompt, spec.context)!
 	assert prompt == spec.tokens
 	mut eog := []int{}
 	for id in 0 .. model.tokenizer.tokens.len {
@@ -68,13 +66,9 @@ fn compare_reference(name string, models string, strict bool) ! {
 	if strict {
 		assert eog == spec.eog
 	}
-	mut cache := new_cache(model.config, spec.context)!
-	mut backend := Projector(CpuProjector{})
-	mut logits := []f32{}
-	for position, id in prompt {
-		logits = model.forward(id, position, spec.context, position + 1 == prompt.len,
-			mut cache, mut backend)!
-	}
+	mut context := model.new_context(spec.context)!
+	defer { context.close() }
+	mut logits := context.decode(prompt)!
 	mut max_error := f32(0)
 	mut mismatches := 0
 	for i, frame in spec.frames {
@@ -90,8 +84,7 @@ fn compare_reference(name string, models string, strict bool) ! {
 			}
 		}
 		if i + 1 < spec.frames.len {
-			logits = model.forward(frame.next, prompt.len + i, spec.context, true, mut cache,
-				mut backend)!
+			logits = context.decode([frame.next])!
 		}
 	}
 	if strict {

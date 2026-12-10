@@ -11,7 +11,7 @@ while the shipped engine uses V, VTL/VSL and the platform GPU drivers.
 | Model architectures | Llama, Qwen2, Qwen3, Qwen3 MoE, and Qwen3.5 text. |
 | Weights | F32, F16, Q4_0, Q4_1, Q8_0, Q4_K, Q5_K and Q6_K. |
 | Tokenization | SentencePiece-style Llama and byte-level BPE for the supported checkpoints. Additional end-of-generation tokens remain to be matched. |
-| Inference state | Sequential evaluation of a single sequence with a dense F32 KV cache and Qwen3.5 recurrent state. |
+| Inference state | The V `engine` module exposes independent single-sequence contexts with a dense F32 KV cache and Qwen3.5 recurrent state. |
 | CPU | Local reference fixtures on Apple Silicon. The bundled F32 case is checked by CPU jobs on Linux and macOS, and by the Windows CUDA build in CPU mode. |
 | Vulkan | Packed projection kernels and local Apple M4 inference. Hosted CI verifies build and package startup. |
 | CUDA | Packed projection kernels and Windows build verification. NVIDIA hardware verification is pending. |
@@ -37,8 +37,8 @@ cmake -S .build/port-reference/upstream -B .build/port-reference/build \
   -DLLAMA_BUILD_EXAMPLES=OFF -DLLAMA_BUILD_TOOLS=OFF -DLLAMA_BUILD_SERVER=OFF
 cmake --build .build/port-reference/build --target llama --parallel
 python3 tests/reference/generate.py .build/port-reference/upstream .build/port-reference/build
-v -prod reference_test.v
-LLAMA_V_EXTENDED_PARITY=1 v -prod reference_test.v
+v -prod engine/reference_test.v
+LLAMA_V_EXTENDED_PARITY=1 v -prod engine/reference_test.v
 ```
 
 Use `--case stories` when regenerating the bundled fixture alone. For the

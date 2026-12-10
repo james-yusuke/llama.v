@@ -1,4 +1,4 @@
-module main
+module engine
 
 import encoding.utf8
 import strings

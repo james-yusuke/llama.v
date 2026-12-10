@@ -1,4 +1,4 @@
-module main
+module engine
 
 fn test_qwen35_keeps_combining_marks_with_letters() {
 	text := 'é_ภาษา 42'

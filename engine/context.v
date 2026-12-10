@@ -1,0 +1,178 @@
+module engine
+
+import os
+
+@[params]
+pub struct ModelOptions {
+pub:
+	backend Backend
+}
+
+@[params]
+pub struct TokenizeOptions {
+pub:
+	add_bos bool = true
+}
+
+// A Model owns its read-only GGUF mapping. It must outlive its contexts.
+pub fn open_model(path string, options ModelOptions) !&Model {
+	if !os.is_file(path) {
+		return error('model file not found: ${path}')
+	}
+	mut mapping := map_model(path)!
+	g := read_gguf_region(mapping.data, mapping.size) or {
+		mapping.close()
+		return err
+	}
+	mut model := load_model(&g, options.backend != .cpu) or {
+		mapping.close()
+		return err
+	}
+	model.mapping = mapping
+	model.backend = options.backend
+	return &model
+}
+
+pub fn (model &Model) architecture() string {
+	return model.arch
+}
+
+pub fn (model &Model) context_limit() int {
+	return model.config.context
+}
+
+pub fn (model &Model) max_cache_positions() i64 {
+	return model.config.max_cache_positions()
+}
+
+pub fn (mut model Model) tokenize(text string, limit int, options TokenizeOptions) ![]int {
+	model.lifecycle.lock()
+	defer { model.lifecycle.unlock() }
+	if model.closed {
+		return error('model is closed')
+	}
+	return model.tokenizer.encode_with_bos(text, limit, options.add_bos)
+}
+
+pub fn (mut model Model) token_label(id int) string {
+	model.lifecycle.lock()
+	defer { model.lifecycle.unlock() }
+	if model.closed || id < 0 || id >= model.tokenizer.tokens.len {
+		return ''
+	}
+	return model.tokenizer.tokens[id]
+}
+
+pub fn (mut model Model) token_piece(id int) string {
+	model.lifecycle.lock()
+	defer { model.lifecycle.unlock() }
+	if model.closed || id < 0 || id >= model.tokenizer.tokens.len {
+		return ''
+	}
+	return model.tokenizer.piece(id)
+}
+
+pub fn (mut model Model) is_end(id int) bool {
+	model.lifecycle.lock()
+	defer { model.lifecycle.unlock() }
+	return !model.closed && id >= 0 && id < model.tokenizer.tokens.len
+		&& model.tokenizer.is_end(id)
+}
+
+pub fn (mut model Model) close() ! {
+	model.lifecycle.lock()
+	defer { model.lifecycle.unlock() }
+	if model.live_contexts > 0 {
+		return error('close the model contexts before closing the model')
+	}
+	if !model.closed {
+		model.mapping.close()
+		model.closed = true
+	}
+}
+
+// Each Context holds one sequence. Use a separate Context for each caller.
+@[heap; noinit]
+pub struct Context {
+	capacity int
+mut:
+	model    &Model
+	cache    KvCache
+	backend  Projector
+	position int
+	failed   bool
+	closed   bool
+}
+
+pub fn (mut model Model) new_context(positions int) !&Context {
+	model.lifecycle.lock()
+	defer { model.lifecycle.unlock() }
+	if model.closed {
+		return error('model is closed')
+	}
+	if positions < 1 || positions > model.config.context {
+		return error('context positions must be between 1 and ${model.config.context}')
+	}
+	cache := new_cache(model.config, positions)!
+	backend := new_projector(model.backend)!
+	model.live_contexts++
+	return &Context{ capacity: positions, model: model, cache: cache, backend: backend }
+}
+
+// Append tokens and return the logits at the final position in the chunk.
+pub fn (mut context Context) decode(tokens []int) ![]f32 {
+	if context.closed {
+		return error('context is closed')
+	}
+	if context.failed {
+		return error('reset the context after a failed decode')
+	}
+	if tokens.len == 0 || tokens.len > context.capacity - context.position {
+		return error('token chunk is empty or exceeds remaining context positions')
+	}
+	for id in tokens {
+		if id < 0 || id >= context.model.tokenizer.tokens.len {
+			return error('token ID ${id} is outside the model vocabulary')
+		}
+	}
+	mut logits := []f32{}
+	for i, id in tokens {
+		logits = context.model.forward(id, context.position, context.capacity, i + 1 == tokens.len,
+			mut context.cache, mut context.backend) or {
+			context.failed = true
+			return err
+		}
+		context.position++
+	}
+	return logits
+}
+
+pub fn (mut context Context) reset() ! {
+	if context.closed {
+		return error('context is closed')
+	}
+	// Attention overwrites cache rows before reading them. Recurrent state
+	// consumes values from previous steps and must be zeroed explicitly.
+	for mut state in context.cache.recurrent {
+		for i in 0 .. state.history.len {
+			state.history[i] = 0
+		}
+		for i in 0 .. state.memory.len {
+			state.memory[i] = 0
+		}
+	}
+	context.position = 0
+	context.failed = false
+}
+
+pub fn (mut context Context) close() {
+	if context.closed {
+		return
+	}
+	context.backend.close()
+	context.cache = KvCache{}
+	context.closed = true
+	context.model.lifecycle.lock()
+	context.model.live_contexts--
+	context.model.lifecycle.unlock()
+}

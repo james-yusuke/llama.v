@@ -1,4 +1,4 @@
-module main
+module engine
 
 import encoding.binary
 import math
@@ -8,7 +8,7 @@ import vtl
 // Vulkan 1.0 guarantees at least this much range per storage buffer.
 const packed_buffer_limit = 128 * 1024 * 1024
 const packed_rows_per_group = 8
-const packed_shader = $embed_file('shaders/quantized_matvec.spv')
+const packed_shader = $embed_file('../shaders/quantized_matvec.spv')
 
 // VTL handles dense Vulkan tensors. The packed GGUF shader uses VSL's raw
 // storage buffers and compute dispatch so its weights stay quantized on device.
