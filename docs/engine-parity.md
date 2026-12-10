@@ -9,7 +9,7 @@ while the shipped engine uses V, VTL/VSL and the platform GPU drivers.
 | --- | --- |
 | Model loading | Little-endian GGUF v2/v3 with 64-bit tensor offsets and sharded files. Tests check missing shards, metadata mismatches, duplicate names, range errors and offsets above 4 GiB. Mapped files, decoded weights, GPU weights and caches have configurable byte budgets. |
 | Model architectures | Llama, Qwen2, Qwen3, Qwen3 MoE, and Qwen3.5 text. |
-| Weights | F32, F16, BF16, Q4_0, Q4_1, Q8_0, Q4_K, Q5_K and Q6_K. F16 and BF16 weights use F32 projection storage. |
+| Weights | F32, F16, BF16, Q4_0, Q4_1, Q5_0, Q5_1, Q8_0, Q4_K, Q5_K and Q6_K. F16 and BF16 weights use F32 projection storage. |
 | Tokenization | SentencePiece-style Llama and byte-level BPE for the supported checkpoints. End-of-generation IDs match the three reference fixtures. |
 | Inference state | The V `engine` module exposes independent single-sequence contexts with a dense F32 KV cache and Qwen3.5 recurrent state. |
 | CPU | Local reference fixtures on Apple Silicon. The bundled F32 case is checked by CPU jobs on Linux and macOS, and by the Windows CUDA build in CPU mode. |
@@ -56,6 +56,8 @@ in `models/`. [Model sources and licenses](../models/README.md)
 `stories260K` converted to BF16 with the pinned `llama-quantize` matched all
 eight reference greedy IDs on Apple M4 CPU. The maximum observed logit error
 was 0.043. The same GGUF generated the same text on the Apple M4 Vulkan path.
+The Q5_0 and Q5_1 conversions also matched all eight greedy IDs, with maximum
+logit errors of 0.1303 and 0.1019, and generated the same text with Vulkan.
 
 Using the same dequantized F32 Qwen3.5 weights in both engines reduced the
 maximum observed error from 2.797 to 0.0000343 after the partial RoPE correction.

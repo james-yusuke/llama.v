@@ -25,10 +25,18 @@ static __device__ float dot_block_32(const u8 *block, const float *input, u32 la
     if (block_bytes == 34) {
         return scale * (int(block[2 + lane] ^ 128u) - 128) * input[lane];
     }
-    const bool q4_1 = block_bytes == 20;
-    const u8 packed = block[(q4_1 ? 4 : 2) + lane % 16];
-    const int value = (packed >> (4 * (lane / 16))) & 15;
-    const float weight = q4_1 ? scale * value + fp16_at(block + 2) : scale * (value - 8);
+    const bool affine = block_bytes == 20 || block_bytes == 24;
+    const bool five_bits = block_bytes == 22 || block_bytes == 24;
+    const u8 *quants = block + (affine ? 4 : 2);
+    u32 high = 0;
+    if (five_bits) {
+        high = ((quants[lane / 8] >> (lane % 8)) & 1u) << 4;
+        quants += 4;
+    }
+    const u8 packed = quants[lane % 16];
+    const int value = ((packed >> (4 * (lane / 16))) & 15) | high;
+    const float weight = affine ? scale * value + fp16_at(block + 2)
+                                : scale * (value - (five_bits ? 16 : 8));
     return weight * input[lane];
 }
 

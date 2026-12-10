@@ -18,6 +18,8 @@ enum WeightKind {
 	q5_k
 	q6_k
 	bf16
+	q5_0
+	q5_1
 }
 
 fn (kind WeightKind) is_quantized() bool {
@@ -27,7 +29,7 @@ fn (kind WeightKind) is_quantized() bool {
 fn (kind WeightKind) block_elements() int {
 	return match kind {
 		.fp32, .fp16, .bf16 { 1 }
-		.q4_0, .q4_1, .q8_0 { quant_block_size }
+		.q4_0, .q4_1, .q5_0, .q5_1, .q8_0 { quant_block_size }
 		.q4_k, .q5_k, .q6_k { 256 }
 	}
 }
@@ -39,6 +41,8 @@ fn (kind WeightKind) block_bytes() int {
 		.q4_0 { q4_block_bytes }
 		.q8_0 { q8_block_bytes }
 		.q4_1 { 20 }
+		.q5_0 { 22 }
+		.q5_1 { 24 }
 		.q4_k { 144 }
 		.q5_k { 176 }
 		.q6_k { 210 }
@@ -135,7 +139,7 @@ fn decode_weights(data []u8, kind WeightKind, mut out []f32) {
 				}
 			}
 		}
-		.q4_1, .q4_k, .q5_k, .q6_k {
+		.q4_1, .q5_0, .q5_1, .q4_k, .q5_k, .q6_k {
 			for block in 0 .. out.len / kind.block_elements() {
 				decode_quant_block(data, block * kind.block_bytes(), kind, mut out, block * kind.block_elements())
 			}

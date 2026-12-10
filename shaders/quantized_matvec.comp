@@ -82,10 +82,18 @@ void main() {
                 if (shape.block_bytes == 34u) {
                     weight = d * float(int(byte_at(offset + 2u + lane) ^ 128u) - 128);
                 } else {
-                    bool q4_1 = shape.block_bytes == 20u;
-                    uint packed = byte_at(offset + (q4_1 ? 4u : 2u) + lane % 16u);
-                    int value = int((packed >> (4u * (lane / 16u))) & 15u);
-                    weight = q4_1 ? d * float(value) + fp16_at(offset + 2u) : d * float(value - 8);
+                    bool affine = shape.block_bytes == 20u || shape.block_bytes == 24u;
+                    bool five_bits = shape.block_bytes == 22u || shape.block_bytes == 24u;
+                    uint quants = offset + (affine ? 4u : 2u);
+                    uint high = 0u;
+                    if (five_bits) {
+                        high = ((byte_at(quants + lane / 8u) >> (lane % 8u)) & 1u) << 4u;
+                        quants += 4u;
+                    }
+                    uint packed = byte_at(quants + lane % 16u);
+                    int value = int(((packed >> (4u * (lane / 16u))) & 15u) | high);
+                    weight = affine ? d * float(value) + fp16_at(offset + 2u)
+                                    : d * float(value - (five_bits ? 16 : 8));
                 }
                 sum += weight * input_vector.values[block * 32u + lane];
             }

@@ -101,7 +101,7 @@ V エンジンの移植は llama.cpp v1.1.1 を基準に進めています。 [�
 CLI は V の `engine` モジュールを経由します。`engine.open_model` でモデルを開き、`model.tokenize` でプロンプトをトークン化します。`context.decode` にトークンを渡すと末尾位置のロジットが返ります。独立した系列ごとに `model.new_context` を呼び、再利用するときは `context.reset` を使います。モデルを閉じる前に各コンテキストを閉じます。 [V API の使用例](engine_api_test.v)
 
 - リトルエンディアンの GGUF v2 と v3 に対応します。対象は `llama`、`qwen2`、`qwen3`、`qwen3moe`、およびテキスト推論用の `qwen35` です。分割モデルは同じディレクトリに全ファイルを置き、先頭の `*-00001-of-*.gguf` を `-m` に指定します。Qwen3.5 はゲート付き全区間アテンションと Gated DeltaNet を組み合わせます。再帰状態は CPU で更新し、射影は選択したバックエンドで計算します。
-- 重み形式は F32、F16、BF16、Q4_0、Q4_1、Q8_0、Q4_K、Q5_K、Q6_K です。F16 と BF16 の重みは F32 に展開します。CPU は量子化行列をメモリマップした GGUF から読み取ります。Vulkan と CUDA は圧縮したブロックを転送し、行列とベクトルの積を計算しながら展開します。
+- 重み形式は F32、F16、BF16、Q4_0、Q4_1、Q5_0、Q5_1、Q8_0、Q4_K、Q5_K、Q6_K です。F16 と BF16 の重みは F32 に展開します。CPU は量子化行列をメモリマップした GGUF から読み取ります。Vulkan と CUDA は圧縮したブロックを転送し、行列とベクトルの積を計算しながら展開します。
 - 既定の上限は、GGUF 全体で 12 GiB、ホストで展開する重みで 768 MiB、GPU 重みで 12 GiB、コンテキストごとの KV キャッシュと再帰状態で 128 MiB です。CLI の `--model-budget-mib`、`--host-weight-budget-mib`、`--gpu-budget-mib`、`--cache-budget-mib` で MiB 単位、V の `engine.ModelOptions` でバイト単位の上限を指定できます。Qwen3.5 を短いプロンプトで試す場合は `-c 256` を指定できます。
 - Qwen3.5 の 0.8B、2B、4B、9B、Qwen3 0.6B、DeepSeek-R1-Distill-Qwen 1.5B は、CPU と Apple M4 の Vulkan で動作確認済みです。 [モデル一覧](models/README-ja.md)
 - `stories260K`、`stories15M` の 4 形式、`stories42M`・`SmolLM2-135M`・`SmolLM2-135M-Instruct` の Q8_0 で、CPU と Apple M4 GPU の生成出力を llama.cpp と照合しました。

@@ -10,9 +10,55 @@ import sync
 const min_elements_per_worker = i64(524_288)
 const max_projection_workers = 8
 
+struct LinearQuantBlock {
+	scale   f32
+	bias    f32
+	high    u32
+	nibbles int
+}
+
+@[direct_array_access; inline]
+fn linear_quant_block(data []u8, start int, kind WeightKind) LinearQuantBlock {
+	scale := half_to_float(binary.little_endian_u16_at(data, start))
+	if kind == .q4_1 {
+		return LinearQuantBlock{
+			scale:   scale
+			bias:    half_to_float(binary.little_endian_u16_at(data, start + 2))
+			nibbles: start + 4
+		}
+	}
+	signed := kind == .q5_0
+	high_offset := start + if signed { 2 } else { 4 }
+	return LinearQuantBlock{
+		scale:   scale
+		bias:    if signed {
+			-16 * scale
+		} else {
+			half_to_float(binary.little_endian_u16_at(data, start + 2))
+		}
+		high:    binary.little_endian_u32_at(data, high_offset)
+		nibbles: high_offset + 4
+	}
+}
+
+@[direct_array_access; inline]
+fn (block LinearQuantBlock) weight(data []u8, lane int) f32 {
+	packed := data[block.nibbles + lane % 16]
+	low := u32((packed >> (4 * (lane / 16))) & 15)
+	value := low | (((block.high >> lane) & 1) << 4)
+	return block.scale * f32(value) + block.bias
+}
+
 // K-quants store eight groups of 32 values in each 256-value block.
 @[direct_array_access]
 fn decode_quant_block(data []u8, start int, kind WeightKind, mut output []f32, dest int) {
+	if kind.block_elements() == quant_block_size {
+		block := linear_quant_block(data, start, kind)
+		for lane in 0 .. quant_block_size {
+			output[dest + lane] = block.weight(data, lane)
+		}
+		return
+	}
 	if kind == .q6_k {
 		scale := half_to_float(binary.little_endian_u16_at(data, start + 208))
 		for group in 0 .. 8 {
@@ -31,14 +77,6 @@ fn decode_quant_block(data []u8, start int, kind WeightKind, mut output []f32, d
 	}
 	scale := half_to_float(binary.little_endian_u16_at(data, start))
 	minimum := half_to_float(binary.little_endian_u16_at(data, start + 2))
-	if kind == .q4_1 {
-		for lane in 0 .. 16 {
-			packed := data[start + 4 + lane]
-			output[dest + lane] = scale * f32(packed & 15) + minimum
-			output[dest + lane + 16] = scale * f32(packed >> 4) + minimum
-		}
-		return
-	}
 	low := start + if kind == .q5_k { 48 } else { 16 }
 	for group in 0 .. 8 {
 		local_scale, local_min := if group < 4 {
@@ -63,6 +101,13 @@ fn decode_quant_block(data []u8, start int, kind WeightKind, mut output []f32, d
 @[direct_array_access]
 fn dot_quant_block(data []u8, start int, kind WeightKind, input []f32, col int) f32 {
 	mut sum := f32(0)
+	if kind.block_elements() == quant_block_size {
+		block := linear_quant_block(data, start, kind)
+		for lane in 0 .. quant_block_size {
+			sum += block.weight(data, lane) * input[col + lane]
+		}
+		return sum
+	}
 	if kind == .q6_k {
 		scale := half_to_float(binary.little_endian_u16_at(data, start + 208))
 		for group in 0 .. 8 {
@@ -87,17 +132,6 @@ fn dot_quant_block(data []u8, start int, kind WeightKind, input []f32, col int) 
 	}
 	scale := half_to_float(binary.little_endian_u16_at(data, start))
 	minimum := half_to_float(binary.little_endian_u16_at(data, start + 2))
-	if kind == .q4_1 {
-		for lane in 0 .. 16 {
-			packed := data[start + 4 + lane]
-			sum += (scale * f32(packed & 15) + minimum) * input[col + lane]
-		}
-		for lane in 0 .. 16 {
-			packed := data[start + 4 + lane]
-			sum += (scale * f32(packed >> 4) + minimum) * input[col + lane + 16]
-		}
-		return sum
-	}
 	low := start + if kind == .q5_k { 48 } else { 16 }
 	for group in 0 .. 8 {
 		local_scale, local_min := if group < 4 {

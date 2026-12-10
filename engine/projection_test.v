@@ -87,7 +87,7 @@ fn test_packed_projections_match_f32() ! {
 fn test_mixed_ggml_formats_match_known_values() ! {
 	mut backend := projection_test_backend()!
 	defer { backend.close() }
-	for kind in [WeightKind.q4_1, .q4_k, .q5_k, .q6_k] {
+	for kind in [WeightKind.q4_1, .q5_0, .q5_1, .q4_k, .q5_k, .q6_k] {
 		cols := kind.block_elements()
 		mut packed := []u8{len: kind.block_bytes()}
 		mut expected := []f32{}
@@ -95,6 +95,23 @@ fn test_mixed_ggml_formats_match_known_values() ! {
 			packed[1], packed[3] = u8(0x38), u8(0x34)
 			for i in 4 .. packed.len { packed[i] = 0x21 }
 			expected = []f32{len: cols, init: if index < 16 { f32(0.75) } else { f32(1.25) }}
+		} else if kind in [.q5_0, .q5_1] {
+			packed[1] = 0x38
+			high := if kind == .q5_0 { 2 } else { 4 }
+			if kind == .q5_1 {
+				packed[3] = 0x34
+			}
+			for i in high .. high + 4 { packed[i] = 0x55 }
+			for i in high + 4 .. packed.len { packed[i] = 0x21 }
+			for lane in 0 .. cols {
+				low := if lane < 16 { 1 } else { 2 }
+				value := low + if lane % 2 == 0 { 16 } else { 0 }
+				expected << if kind == .q5_0 {
+					f32(value - 16) * 0.5
+				} else {
+					f32(value) * 0.5 + 0.25
+				}
+			}
 		} else if kind == .q6_k {
 			packed[209] = 0x3c
 			for i in 0 .. 128 { packed[i] = 0x21 }
@@ -126,7 +143,7 @@ fn test_parallel_quantized_projections_match_serial_bit_for_bit() ! {
 	rows := 256
 	cols := 256
 	input := []f32{len: cols, init: f32((index % 17) - 8) * 0.125}
-	for kind in [WeightKind.q4_0, .q8_0, .q4_1, .q4_k, .q5_k, .q6_k] {
+	for kind in [WeightKind.q4_0, .q8_0, .q4_1, .q5_0, .q5_1, .q4_k, .q5_k, .q6_k] {
 		blocks := (rows * cols) / kind.block_elements()
 		stride := kind.block_bytes()
 		mut packed := []u8{len: blocks * stride}
