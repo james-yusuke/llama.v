@@ -200,6 +200,7 @@ fn read_gguf_region(data &u8, size u64) !Gguf {
 			12 { WeightKind.q4_k }
 			13 { WeightKind.q5_k }
 			14 { WeightKind.q6_k }
+			30 { WeightKind.bf16 }
 			else { return error('unsupported GGML type ${type_id} for tensor ${name}') }
 		}
 		offset := r.uint64()!

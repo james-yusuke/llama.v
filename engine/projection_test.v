@@ -1,6 +1,7 @@
 module engine
 
 import os
+import encoding.binary
 import vtl
 
 fn projection_test_backend() !Projector {
@@ -26,6 +27,20 @@ fn test_projection_matches_known_product() ! {
 	assert first == [f32(50), 122]
 	second := backend.project(weight, [f32(1), 0, -1])!
 	assert second == [f32(-2), -2]
+}
+
+fn test_bf16_matrix_projects_as_f32() ! {
+	mut data := []u8{}
+	for bits in [u16(0x3fc0), 0xc000, 0x3f00, 0x4080] {
+		data << binary.little_endian_get_u16(bits)
+	}
+	weight := matrix_from_weights(data, .bf16, 2, 2)
+	assert weight.row(0) == [f32(1.5), -2]
+	assert weight.row(1) == [f32(0.5), 4]
+	mut backend := projection_test_backend()!
+	defer { backend.close() }
+	actual := backend.project(weight, [f32(2), 3])!
+	assert actual == [f32(-3), 13]
 }
 
 fn test_packed_projections_match_f32() ! {
