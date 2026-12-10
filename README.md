@@ -6,7 +6,7 @@ llama.v is a command-line tool written in V that generates text with small Llama
 
 ## Run on CPU
 
-The project has been tested with V 0.5.2 at revision `ba41fa1`. Run `v install --locked` to install the pinned versions of VTL and its transitive dependencies. The repository includes `stories260K.gguf`, a sample model of about 1.2 MB.
+The project has been tested with V 0.5.3 at revision `ed03b9e`. Run `v install --locked` to install the pinned versions of VTL and its transitive dependencies. The repository includes `stories260K.gguf`, a sample model of about 1.2 MB.
 
 ```sh
 v install --locked
@@ -108,6 +108,6 @@ Pushing a version tag such as `v0.1.0` runs the same checks and publishes the ar
 
 The llama.v source code is MIT-licensed. [llama.v license](LICENSE) · [Model sources and licenses](models/README.md#sources-and-licenses)
 
-VTL and its VSL dependency use the MIT License. MoltenVK, used for the macOS Vulkan build, uses Apache-2.0. [VTL license](https://github.com/vlang/vtl/blob/v0.2.0-beta.3/LICENSE) · [VSL license](https://github.com/vlang/vsl/blob/v0.2.0-beta.3/LICENSE) · [MoltenVK license](https://github.com/KhronosGroup/MoltenVK/blob/v1.4.2/LICENSE)
+VTL and its VSL dependency use the MIT License. MoltenVK, used for the macOS Vulkan build, uses Apache-2.0. [VTL license](https://github.com/vlang-science/vtl/blob/v0.2.0-beta.6/LICENSE) · [VSL license](https://github.com/vlang-science/vsl/blob/v0.2.0-beta.6/LICENSE) · [MoltenVK license](https://github.com/KhronosGroup/MoltenVK/blob/v1.4.2/LICENSE)
 
 See the [GGUF specification](https://github.com/ggml-org/ggml/blob/master/docs/gguf.md) for the model file format.

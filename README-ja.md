@@ -6,7 +6,7 @@
 
 ## CPU で実行
 
-V 0.5.2 のリビジョン `ba41fa1` で動作確認しています。`v install --locked` で VTL とその推移依存を固定バージョンで取得します。約 1.2 MB の `stories260K.gguf` を同梱しています。
+V 0.5.3 のリビジョン `ed03b9e` で動作確認しています。`v install --locked` で VTL とその推移依存を固定バージョンで取得します。約 1.2 MB の `stories260K.gguf` を同梱しています。
 
 ```sh
 v install --locked
@@ -108,6 +108,6 @@ GitHub Actions はプルリクエスト、`main` への push、手動実行で�
 
 llama.v のソースコードは MIT です。[llama.v の LICENSE](LICENSE) · [モデルの出典とライセンス](models/README-ja.md#出典とライセンス)
 
-依存する VTL と VSL は MIT、macOS の Vulkan 実行手順で使う MoltenVK は Apache-2.0 です。[VTL](https://github.com/vlang/vtl/blob/v0.2.0-beta.3/LICENSE)、[VSL](https://github.com/vlang/vsl/blob/v0.2.0-beta.3/LICENSE)、[MoltenVK](https://github.com/KhronosGroup/MoltenVK/blob/v1.4.2/LICENSE)
+依存する VTL と VSL は MIT、macOS の Vulkan 実行手順で使う MoltenVK は Apache-2.0 です。[VTL](https://github.com/vlang-science/vtl/blob/v0.2.0-beta.6/LICENSE)、[VSL](https://github.com/vlang-science/vsl/blob/v0.2.0-beta.6/LICENSE)、[MoltenVK](https://github.com/KhronosGroup/MoltenVK/blob/v1.4.2/LICENSE)
 
 モデルファイルの形式は [GGUF 仕様](https://github.com/ggml-org/ggml/blob/master/docs/gguf.md) を参照してください。

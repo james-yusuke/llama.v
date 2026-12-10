@@ -44,9 +44,9 @@ jobs:
             backend: cuda
     env:
       VTEST_NO_BATCH: '1'
-      # The V 0.5.2 release predates v install --locked. Use the tested V and vc pair.
-      V_REVISION: ba41fa121b738a1a694e0050401a45d2376e09b9
-      VC_REVISION: 06e7354cfcbfe73b75c2e430e98ee3eb8d09462d
+      # Use a tested V 0.5.3 compiler and vc bootstrap pair.
+      V_REVISION: ed03b9e733efb2351b89811145d17f7163052019
+      VC_REVISION: db2b180b8a6a2e10ad69a373d128fe11acf03d7e
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:

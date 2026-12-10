@@ -291,7 +291,7 @@ fn rms_norm(x []f32, weight []f32, epsilon f32) []f32 {
 
 fn rms_norm_heads(mut x []f32, weight []f32, epsilon f32) {
 	for start := 0; start < x.len; start += weight.len {
-		scale := rms_scale(x[start..start + weight.len], epsilon)
+		scale := rms_scale(unsafe { x[start..start + weight.len] }, epsilon)
 		for i, value in weight {
 			x[start + i] = x[start + i] * scale * value
 		}
@@ -366,7 +366,7 @@ fn (layer &AttentionWeights) project(normed []f32, c Config, position int, conte
 				gate[start + j] = q[2 * start + c.head_size + j]
 			}
 		}
-		q = q[..c.q_size]
+		q = unsafe { q[..c.q_size] }
 	}
 	mut k := backend.project(layer.wk, normed)!
 	mut v := backend.project(layer.wv, normed)!
@@ -390,7 +390,8 @@ fn (layer &AttentionWeights) project(normed []f32, c Config, position int, conte
 		cache.values[token_start + j] = v[j]
 	}
 	end := token_start + c.kv_size
-	mut attended := attention(q, cache.keys[layer_start..end], cache.values[layer_start..end], c, position)
+	mut attended := attention(q, unsafe { cache.keys[layer_start..end] }, unsafe { cache.values[layer_start..end] },
+		c, position)
 	for i, value in gate {
 		attended[i] *= sigmoid(value)
 	}
