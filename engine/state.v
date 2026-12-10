@@ -1,0 +1,127 @@
+module engine
+
+import crypto.sha256
+import encoding.binary
+import math
+
+const state_magic = 'LVST'
+const state_version = u32(1)
+const state_header_size = 12 + sha256.size
+const state_hash_chunk = u64(1024 * 1024)
+
+fn (mut model Model) snapshot_digest() ![]u8 {
+	model.lifecycle.lock()
+	defer { model.lifecycle.unlock() }
+	if model.state_digest.len == 0 {
+		mut digest := sha256.new()
+		for mapping in model.mappings {
+			digest.write(binary.little_endian_get_u64(mapping.size))!
+			for start := u64(0); start < mapping.size; start += state_hash_chunk {
+				size := int(math.min(state_hash_chunk, mapping.size - start))
+				digest.write(unsafe { (mapping.data + start).vbytes(size) })!
+			}
+		}
+		model.state_digest = digest.sum([]u8{})
+	}
+	return model.state_digest
+}
+
+fn (context &Context) snapshot_size(position int) !int {
+	attention, recurrent := context.model.config.cache_elements()
+	logits := if position > 0 { context.model.tokenizer.tokens.len } else { 0 }
+	size := state_header_size + (2 * attention * position + recurrent + logits) * i64(sizeof(f32)) + sha256.size
+	if size > max_int {
+		return error('context snapshot exceeds the supported byte range')
+	}
+	return int(size)
+}
+
+// Return views of the populated cache rows, followed by recurrent state.
+fn (context &Context) snapshot_cache(position int) [][]f32 {
+	mut arrays := [][]f32{}
+	c := context.model.config
+	mut cache_index := 0
+	for layer, state in context.cache.recurrent {
+		if c.delta.recurrent(layer) || c.short_conv.recurrent(layer) {
+			arrays << state.history
+			arrays << state.memory
+		} else {
+			start := cache_index * context.capacity * c.kv_size
+			end := start + position * c.kv_size
+			arrays << unsafe { context.cache.keys[start..end] }
+			arrays << unsafe { context.cache.values[start..end] }
+			cache_index++
+		}
+	}
+	return arrays
+}
+
+// Save the position, KV cache, recurrent state and last logits as native V state bytes.
+pub fn (mut context Context) save_state() ![]u8 {
+	if context.closed || context.failed {
+		return error('cannot save a closed or failed context')
+	}
+	size := context.snapshot_size(context.position)!
+	model_digest := context.model.snapshot_digest()!
+	mut data := []u8{len: size}
+	for i, value in state_magic.bytes() {
+		data[i] = value
+	}
+	binary.little_endian_put_u32_at(mut data, state_version, 4)
+	binary.little_endian_put_u32_at(mut data, u32(context.position), 8)
+	for i, value in model_digest {
+		data[12 + i] = value
+	}
+	mut arrays := context.snapshot_cache(context.position)
+	arrays << context.last_logits
+	mut offset := state_header_size
+	for values in arrays {
+		for value in values {
+			binary.little_endian_put_u32_at(mut data, math.f32_bits(value), offset)
+			offset += 4
+		}
+	}
+	for i, value in sha256.sum(data[..offset]) {
+		data[offset + i] = value
+	}
+	return data
+}
+
+// Restore native V state bytes into a context for the same exact GGUF files.
+pub fn (mut context Context) restore_state(data []u8) ! {
+	if context.closed {
+		return error('context is closed')
+	}
+	if data.len < state_header_size + sha256.size || data[..4].bytestr() != state_magic
+		|| binary.little_endian_u32_at(data, 4) != state_version {
+		return error('unsupported context snapshot header')
+	}
+	position := binary.little_endian_u32_at(data, 8)
+	if position > u32(context.capacity) {
+		return error('snapshot exceeds the destination context capacity')
+	}
+	if data.len != context.snapshot_size(int(position))! {
+		return error('invalid context snapshot size')
+	}
+	footer := data.len - sha256.size
+	if sha256.sum(data[..footer]) != data[footer..] {
+		return error('invalid context snapshot checksum')
+	}
+	model_digest := context.model.snapshot_digest()!
+	if data[12..state_header_size] != model_digest {
+		return error('context snapshot belongs to a different GGUF model')
+	}
+	mut arrays := context.snapshot_cache(int(position))
+	logit_count := if position > 0 { context.model.tokenizer.tokens.len } else { 0 }
+	context.last_logits = []f32{len: logit_count}
+	arrays << context.last_logits
+	mut offset := state_header_size
+	for mut values in arrays {
+		for i in 0 .. values.len {
+			values[i] = math.f32_from_bits(binary.little_endian_u32_at(data, offset))
+			offset += 4
+		}
+	}
+	context.position = int(position)
+	context.failed = false
+}

@@ -12,10 +12,36 @@ while the shipped engine uses V, VTL/VSL and the platform GPU drivers.
 | Weights | F32, F16, BF16, Q4_0, Q4_1, Q5_0, Q5_1, Q8_0, Q4_K, Q5_K and Q6_K. F16 and BF16 weights use F32 projection storage. |
 | Tokenization | SentencePiece-style Llama and byte-level BPE, including Llama 3. End-of-generation IDs match the five reference fixtures. |
 | Inference state | The V `engine` module exposes independent single-sequence contexts with a dense F32 KV cache and recurrent state for Qwen3.5 and LFM2. |
-| CPU | Local reference fixtures on Apple Silicon. The bundled F32 case is checked by CPU jobs on Linux and macOS, and by the Windows CUDA build in CPU mode. |
-| Vulkan | Packed projection kernels and local Apple M4 inference. Hosted CI verifies build and package startup. |
-| CUDA | Packed projection kernels and Windows build verification. NVIDIA hardware verification is pending. |
-| Remaining | Additional GGUF, model and tokenizer formats, batched and multi-sequence inference, state serialization, constrained sampling, adapters, embeddings, speculative decoding, multimodal inference, and other upstream backends. |
+
+## Completion checks
+
+The port reaches parity when the features, input formats and backends in the
+pinned inference engine have matching reference tests. Record the model SHA-256,
+backend, inputs and numerical tolerance for each check. [Inference API](https://github.com/ggml-org/llama.cpp/blob/v1.1.1/include/llama.h)
+
+| Feature | Current implementation | Required comparison |
+| --- | --- | --- |
+| Model loading and inference | Supported text models and weights listed above | Exercise the pinned GGUF versions, tensor kinds, tokenizer families and inference architectures. Compare token IDs, end conditions, tensor operations and fixed-sequence logits. |
+| Batches and sequences | One sequence per context, final-position logits, reset | Compare batched and independent evaluation and requested logit positions. Check sequence copy, removal, position shifts and recurrent state where upstream supports them. |
+| State save and restore | V snapshots include the position, final logits, F32 KV cache and recurrent state. Round-trip tests cover the bundled model, Qwen3.5 and LFM2. | Compare partial sequence restore and further state types against upstream as the engine gains multi-sequence and embedding support. |
+| Sampling and constraints | Greedy and temperature sampling | Compare the pinned sampler operations and their order, seeded decisions, grammar acceptance and end-of-generation behavior. |
+| Adapters and embeddings | Pending | Compare LoRA scaling, adapter combinations, token and pooled embeddings, and embedding normalization. |
+| Speculative decoding | Pending | Compare verified continuations, accepted tokens and target state after draft rollback. |
+| Image and audio inference | Pending | Compare preprocessing, projected inputs, text token IDs and logits for the pinned multimodal architectures. [Multimodal support](https://github.com/ggml-org/llama.cpp/blob/v1.1.1/docs/multimodal.md) |
+
+## Backend verification
+
+Build and package checks cover the selected targets in GitHub Actions. Device
+verification requires running inference on the matching backend and comparing
+it with the CPU reference. [Pinned backend list](https://github.com/ggml-org/llama.cpp/blob/v1.1.1/ggml/src/CMakeLists.txt)
+
+| Backend | Build and package | Inference |
+| --- | --- | --- |
+| CPU | Linux and macOS CPU packages, plus CPU tests in the Windows CUDA build | Bundled F32 comparison on CI and extended reference fixtures on Apple Silicon |
+| Vulkan | Linux and macOS Vulkan packages | Packed and dense projections on Apple M4 with MoltenVK |
+| CUDA | Windows CUDA package and embedded PTX | NVIDIA device verification pending |
+| Metal | Pending | Pending |
+| BLAS, CANN, ET, HIP, HRX, MUSA, OpenCL, OpenVINO, RPC, SYCL, VirtGPU, WebGPU, Hexagon, zDNN, ZenDNN | Pending | Pending |
 
 ## Reproduce the reference
 

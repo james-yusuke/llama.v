@@ -90,12 +90,13 @@ pub fn (mut model Model) close() ! {
 pub struct Context {
 	capacity int
 mut:
-	model    &Model
-	cache    KvCache
-	backend  Projector
-	position int
-	failed   bool
-	closed   bool
+	model       &Model
+	cache       KvCache
+	backend     Projector
+	position    int
+	last_logits []f32
+	failed      bool
+	closed      bool
 }
 
 pub fn (mut model Model) new_context(positions int) !&Context {
@@ -138,7 +139,16 @@ pub fn (mut context Context) decode(tokens []int) ![]f32 {
 		}
 		context.position++
 	}
+	context.last_logits = logits.clone()
 	return logits
+}
+
+// Return a copy of the logits from the most recent decode or restored state.
+pub fn (context &Context) logits() ![]f32 {
+	if context.closed || context.failed || context.position == 0 {
+		return error('context has no current logits')
+	}
+	return context.last_logits.clone()
 }
 
 pub fn (mut context Context) reset() ! {
@@ -157,6 +167,7 @@ pub fn (mut context Context) reset() ! {
 	}
 	context.position = 0
 	context.failed = false
+	context.last_logits = []f32{}
 }
 
 pub fn (mut context Context) close() {
@@ -165,6 +176,7 @@ pub fn (mut context Context) close() {
 	}
 	context.backend.close()
 	context.cache = KvCache{}
+	context.last_logits = []f32{}
 	context.closed = true
 	context.model.lifecycle.lock()
 	context.model.live_contexts--

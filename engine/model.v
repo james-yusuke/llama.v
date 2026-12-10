@@ -72,6 +72,7 @@ pub struct Model {
 	options    ModelOptions
 mut:
 	mappings      []ModelMapping
+	state_digest  []u8
 	lifecycle     &sync.Mutex = sync.new_mutex()
 	live_contexts int
 	closed        bool
