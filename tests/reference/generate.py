@@ -60,6 +60,14 @@ def build_probe(checkout, libraries, source, output):
                     f"-Wl,-rpath,{libraries}", "-l", "llama", *extras, "-o", output], check=True)
 
 
+def verify_checkout(checkout, parser):
+    sha = subprocess.check_output(["git", "-C", checkout, "rev-parse", "HEAD"], text=True).strip()
+    if sha != REFERENCE:
+        parser.error(f"expected upstream revision {REFERENCE}, got {sha}")
+    if subprocess.check_output(["git", "-C", checkout, "status", "--porcelain"], text=True):
+        parser.error("the upstream checkout must be clean")
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("checkout", type=Path)
@@ -72,11 +80,7 @@ def main():
                                                                       "infill", "infill-bpe", "infill-coder"],
                         action="append")
     args = parser.parse_args()
-    sha = subprocess.check_output(["git", "-C", args.checkout, "rev-parse", "HEAD"], text=True).strip()
-    if sha != REFERENCE:
-        parser.error(f"expected upstream revision {REFERENCE}, got {sha}")
-    if subprocess.check_output(["git", "-C", args.checkout, "status", "--porcelain"], text=True):
-        parser.error("the upstream checkout must be clean")
+    verify_checkout(args.checkout, parser)
     libraries = (args.build / "bin").resolve()
     with tempfile.TemporaryDirectory() as directory:
         if not args.case or "samplers" in args.case:

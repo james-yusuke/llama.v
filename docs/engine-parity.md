@@ -19,6 +19,11 @@ The port reaches parity when the features, input formats and backends in the
 pinned inference engine have matching reference tests. Record the model SHA-256,
 backend, inputs and numerical tolerance for each check. [Inference API](https://github.com/ggml-org/llama.cpp/blob/v1.1.1/include/llama.h)
 
+The [pinned inference inventory](pinned-inference-inventory.md) lists the
+registered model architectures, tensor types, tokenizer variants, multimodal
+projectors and backends. Run `python3 tests/reference/inventory.py CHECKOUT --check`
+to compare the inventory with a clean checkout of the baseline revision.
+
 | Feature | Current implementation | Required comparison |
 | --- | --- | --- |
 | Model loading and inference | Supported text models and weights listed above | Exercise the pinned GGUF versions, tensor kinds, tokenizer families and inference architectures. Compare token IDs, end conditions, tensor operations and fixed-sequence logits. |

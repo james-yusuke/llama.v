@@ -1,0 +1,179 @@
+# Pinned inference inventory
+
+Source revision `1579b02545274244eb159d204218d8dfab37baf0` (llama.cpp v1.1.1). Coverage indicates a V implementation or a supported layout with the evidence listed. The [feature and backend parity checks](engine-parity.md) define the remaining verification for each area.
+
+## GGUF model architectures
+
+V has inference layouts for 7 of 183 model architectures. Multimodal projector types are listed separately. [Architecture names](https://github.com/ggml-org/llama.cpp/blob/1579b02545274244eb159d204218d8dfab37baf0/src/llama-arch.cpp) · [Model dispatcher](https://github.com/ggml-org/llama.cpp/blob/1579b02545274244eb159d204218d8dfab37baf0/src/llama-model.cpp)
+
+| Architecture | Evidence |
+| --- | --- |
+| `gpt2` | [DistilGPT2 Q4_K_S](../tests/reference/gpt2.json) |
+| `lfm2` | [LFM2-350M Q4_0](../tests/reference/lfm2.json) |
+| `llama` | [stories260K F32](../tests/reference/stories.json), [Llama 3.2 1B Q4_0](../tests/reference/llama32.json) |
+| `qwen2` | [Qwen2.5-Coder Q4_0 completion](../tests/reference/infill-coder.json) |
+| `qwen3` | [Qwen3-0.6B and DeepSeek distill smoke tests](engine-parity.md) |
+| `qwen35` | [Qwen3.5-0.8B Q4_0](../tests/reference/qwen35.json) |
+| `qwen3moe` | [Loggenix MoE Q8_0](../tests/reference/moe.json) |
+
+<details>
+<summary>Remaining architectures (176)</summary>
+
+`afmoe`, `apertus`, `arcee`, `arctic`, `arwkv7`, `baichuan`, `bailingmoe`, `bailingmoe2`
+
+`bailingmoe3`, `beam`, `bert`, `bitnet`, `bloom`, `chameleon`, `chatglm`, `clef`
+
+`clef-omni`, `clover_moe`, `codeshell`, `cogvlm`, `cohere2`, `cohere2moe`, `command-r`, `dbrx`
+
+`deci`, `deepseek`, `deepseek2`, `deepseek2-ocr`, `deepseek32`, `deepseek4`, `deepseek41`, `dflash`
+
+`domynedge`, `dots1`, `dots3note`, `dream`, `eagle3`, `ergo`, `ernie4_5`, `ernie4_5-moe`
+
+`eurobert`, `exaone`, `exaone-moe`, `exaone4`, `falcon`, `falcon-h1`, `flint`, `gemma`
+
+`gemma-embedding`, `gemma-embedding2`, `gemma2`, `gemma3`, `gemma3n`, `gemma4`, `gemma4-assistant`, `glm-dsa`
+
+`glm4`, `glm4moe`, `glm5-next`, `gpt-oss`, `gptneox`, `granite`, `granite_swa`, `granitehybrid`
+
+`granitemoe`, `graniteswitch`, `grok`, `grovemoe`, `hrm_text`, `hunyuan-dense`, `hunyuan-moe`, `hunyuan_vl`
+
+`hy_v3`, `hy_v4`, `hy_v4_flash`, `inkling2`, `inkling2_loop`, `internlm2`, `jais`, `jais2`
+
+`jamba`, `jina-bert-v2`, `jina-bert-v3`, `k2-horizon`, `kimi-k3`, `kimi-k31`, `kimi-linear`, `kokoro`
+
+`kolibri1`, `laguna`, `lfm2moe`, `lfm3`, `limite`, `llada`, `llada-moe`, `llama-embed`
+
+`llama4`, `maincoder`, `maion-coder`, `mamba`, `mamba2`, `maple`, `mellum`, `metis16`
+
+`mimo2`, `minicpm`, `minicpm3`, `minicpm5_moe`, `minimax-01`, `minimax-m2`, `minimax-m3`, `mistral-large4`
+
+`mistral3`, `mistral4`, `modern-bert`, `moshi`, `mpt`, `muse-glimmer`, `muse-spark`, `nanbeige`
+
+`nemotron`, `nemotron_h`, `nemotron_h_moe`, `neo-bert`, `nomic-bert`, `nomic-bert-moe`, `olmo`, `olmo2`
+
+`olmoe`, `openelm`, `orion`, `paddleocr`, `pangu-embedded`, `phi2`, `phi3`, `phimoe`
+
+`plamo`, `plamo2`, `plamo3`, `plm`, `pockettts`, `qwen`, `qwen2moe`, `qwen2vl`
+
+`qwen35moe`, `qwen3next`, `qwen3tts`, `qwen3vl`, `qwen3vlmoe`, `qwen4exp`, `raon1`, `refact`
+
+`ricursive`, `rnd1`, `rwkv6`, `rwkv6qwen2`, `rwkv7`, `seed_oss`, `sensenova_u1`, `smallthinker`
+
+`smollm3`, `spark2_5`, `stablelm`, `starcoder`, `starcoder2`, `step35`, `t5`, `t5encoder`
+
+`talkie`, `tiny-voca`, `vllm-decision2`, `wavtokenizer-dec`, `xing4_0`, `xverse`, `zaya1`, `zonos3`
+
+</details>
+
+## GGML tensor types
+
+V coverage recorded for 11 of 36 entries. [Pinned registry](https://github.com/ggml-org/llama.cpp/blob/1579b02545274244eb159d204218d8dfab37baf0/ggml/include/ggml.h)
+
+`BF16`, `F16`, `F32`, `Q4_0`, `Q4_1`, `Q4_K`, `Q5_0`, `Q5_1`
+
+`Q5_K`, `Q6_K`, `Q8_0`
+
+<details>
+<summary>Remaining entries (25)</summary>
+
+`F64`, `F8_E4M3`, `I16`, `I32`, `I64`, `I8`, `IQ1_M`, `IQ1_S`
+
+`IQ2_S`, `IQ2_XS`, `IQ2_XXS`, `IQ3_S`, `IQ3_XXS`, `IQ4_NL`, `IQ4_XS`, `MXFP4`
+
+`NVFP4`, `Q1_0`, `Q2_0`, `Q2_K`, `Q3_K`, `Q8_1`, `Q8_K`, `TQ1_0`
+
+`TQ2_0`
+
+</details>
+
+This list includes internal tensor types. Inference coverage depends on the tensor's role.
+
+## Tokenizer families
+
+V coverage recorded for 2 of 7 entries. [Pinned registry](https://github.com/ggml-org/llama.cpp/blob/1579b02545274244eb159d204218d8dfab37baf0/include/llama.h)
+
+`BPE`, `SPM`
+
+<details>
+<summary>Remaining entries (5)</summary>
+
+`PLAMO2`, `PLAMO3`, `RWKV`, `UGM`, `WPM`
+
+</details>
+
+## Byte-level BPE pre-tokenizer variants
+
+V coverage recorded for 5 of 69 entries. [Pinned registry](https://github.com/ggml-org/llama.cpp/blob/1579b02545274244eb159d204218d8dfab37baf0/src/llama-vocab.h)
+
+`GPT2`, `LLAMA3`, `QWEN2`, `QWEN35`, `SMOLLM`
+
+<details>
+<summary>Remaining entries (64)</summary>
+
+`AFMOE`, `BAILINGMOE`, `BLOOM`, `CHAMELEON`, `CHATGLM3`, `CHATGLM4`, `CODESHELL`, `COMMAND_R`
+
+`DBRX`, `DEEPSEEK3_LLM`, `DEEPSEEK_CODER`, `DEEPSEEK_LLM`, `DEFAULT`, `DOMYN_SMALL`, `EXAONE`, `EXAONE_MOE`
+
+`FALCON`, `FLINT`, `GEMMA4`, `GPT3_FINNISH`, `GPT4O`, `GRANITE_DOCLING`, `GRANITE_EMB_MULTI`, `GROK_2`
+
+`HUNYUAN`, `HUNYUAN_DENSE`, `HY_V4`, `JAIS`, `JAIS2`, `JOYAI_LLM`, `K2_HORIZON`, `KIMI_K2`
+
+`LAGUNA`, `LLAMA4`, `MELLUM2`, `MINERVA`, `MINICPM5`, `MINIMAX_M2`, `MMBERT`, `MPT`
+
+`NEMOTRON_3_5_EMBD`, `OLMO`, `PIXTRAL`, `PORO`, `RAON`, `REFACT`, `SARVAM_MOE`, `SEED_CODER`
+
+`SMAUG`, `SOLAR_OPEN`, `SOPRANO`, `SPARK2_5`, `STABLELM2`, `STARCODER`, `SUPERBPE`, `TEKKEN`
+
+`TEKKEN_NUM3`, `TINY_AYA`, `TRILLION`, `UFAKZEKA`, `VIKING`, `WHITESPACE`, `YOUTU`, `ZONOS3`
+
+</details>
+
+## Image and audio projectors
+
+V coverage recorded for 0 of 99 entries. [Pinned registry](https://github.com/ggml-org/llama.cpp/blob/1579b02545274244eb159d204218d8dfab37baf0/tools/mtmd/mtmd-impl.h)
+
+<details>
+<summary>Remaining entries (99)</summary>
+
+`adapter`, `chatterbox`, `chatterbox_spkenc`, `cogvlm`, `cohere2v`, `d1omni_a`, `d1omni_v`, `deepseek41v`
+
+`deepseek4v`, `deepseekocr`, `deepseekocr2`, `dots3note_a`, `dots3note_v`, `dots_ocr`, `drama3_gen`, `exaone4_5`
+
+`fish_s2_gen`, `fish_s2_spkenc`, `gemma3`, `gemma3na`, `gemma3nv`, `gemma4a`, `gemma4ua`, `gemma4uv`
+
+`gemma4v`, `glm4v`, `glm5v`, `glma`, `granite4_vision`, `granite_speech`, `higgs_audio`, `hunyuanvl`
+
+`hy_v4_flash`, `idefics3`, `inkling2v`, `internvl`, `janus_pro`, `kimik25`, `kimik31`, `kimivl`
+
+`kokoro`, `ldp`, `ldpv2`, `lfm2`, `lfm2a`, `lfm3a`, `lfm3a_gen`, `lfm3vl`
+
+`lightonocr`, `ling3vl`, `llama4`, `magevl`, `meralion`, `mimo_audio`, `mimovl`, `minicpm_ocr_1_0`
+
+`minicpmv4_6`, `minicpmv4_7`, `minimax_m3`, `minimax_music3_gen`, `mlp`, `moshi`, `moshi_gen`, `muse-glimmer`
+
+`muse-spark-audio`, `musicflamingo`, `nemotron_omni`, `nemotron_transcribe`, `nemotron_v2_vl`, `paddleocr`, `parakeet`, `phi4`
+
+`pixtral`, `pockettts_gen`, `pockettts_spkenc`, `qwen2.5o`, `qwen2.5vl_merger`, `qwen2a`, `qwen2vl_merger`, `qwen3a`
+
+`qwen3tts_gen`, `qwen3tts_spkenc`, `qwen3vl_merger`, `resampler`, `sensenova_u1`, `soprano`, `step3vl`, `tiny_voca`
+
+`ultravox`, `vibevoice_asr`, `voxcpm2_gen`, `voxcpm2_spkenc`, `voxtral`, `voxtral_rt`, `yasa2`, `youtuvl`
+
+`yue2_gen`, `zonos3_gen`, `zonos3_spkenc`
+
+</details>
+
+## Backends
+
+V coverage recorded for 4 of 19 entries. [Pinned registry](https://github.com/ggml-org/llama.cpp/blob/1579b02545274244eb159d204218d8dfab37baf0/ggml/src/CMakeLists.txt)
+
+`CPU`, `CUDA`, `METAL`, `Vulkan`
+
+<details>
+<summary>Remaining entries (15)</summary>
+
+`BLAS`, `CANN`, `ET`, `Hexagon`, `HIP`, `HRX`, `MUSA`, `OpenCL`
+
+`OPENVINO`, `RPC`, `SYCL`, `VirtGPU`, `WebGPU`, `zDNN`, `ZenDNN`
+
+</details>

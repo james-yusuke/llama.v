@@ -1,0 +1,136 @@
+"""Write or check the compatibility inventory against the pinned source tree."""
+
+import argparse
+from pathlib import Path
+import re
+
+from generate import HERE, REFERENCE, verify_checkout
+
+
+INVENTORY = HERE.parent.parent / "docs" / "pinned-inference-inventory.md"
+UPSTREAM = f"https://github.com/ggml-org/llama.cpp/blob/{REFERENCE}"
+MODEL_EVIDENCE = {
+    "gpt2": "[DistilGPT2 Q4_K_S](../tests/reference/gpt2.json)",
+    "lfm2": "[LFM2-350M Q4_0](../tests/reference/lfm2.json)",
+    "llama": "[stories260K F32](../tests/reference/stories.json), "
+             "[Llama 3.2 1B Q4_0](../tests/reference/llama32.json)",
+    "qwen2": "[Qwen2.5-Coder Q4_0 completion](../tests/reference/infill-coder.json)",
+    "qwen3": "[Qwen3-0.6B and DeepSeek distill smoke tests](engine-parity.md)",
+    "qwen3moe": "[Loggenix MoE Q8_0](../tests/reference/moe.json)",
+    "qwen35": "[Qwen3.5-0.8B Q4_0](../tests/reference/qwen35.json)",
+}
+WEIGHTS = {"F32", "F16", "BF16", "Q4_0", "Q4_1", "Q5_0", "Q5_1", "Q8_0", "Q4_K", "Q5_K", "Q6_K"}
+VOCAB = {"SPM", "BPE"}
+PRETOKENIZERS = {"GPT2", "LLAMA3", "QWEN2", "QWEN35", "SMOLLM"}
+BACKENDS = {"CPU", "CUDA", "METAL", "Vulkan"}
+
+
+def source_block(checkout, path, start):
+    source = (checkout / path).read_text(encoding="utf-8")
+    _, found, tail = source.partition(start)
+    if not found:
+        raise ValueError(f"missing declaration {start} in {path}")
+    end = re.search(r"^\s*};", tail, re.MULTILINE)
+    if not end:
+        raise ValueError(f"unterminated declaration {start} in {path}")
+    return tail[:end.start()]
+
+
+def enum_values(checkout, path, enum, prefix):
+    body = source_block(checkout, path, f"enum {enum} {{")
+    return set(re.findall(rf"^\s*{prefix}([A-Z0-9_]+)\s*=", body, re.MULTILINE))
+
+
+def columns(names):
+    items = [f"`{name}`" for name in sorted(names, key=str.casefold)]
+    return "\n\n".join(", ".join(items[i:i + 8]) for i in range(0, len(items), 8))
+
+
+def section(name, current, upstream, source):
+    if not current <= upstream:
+        raise ValueError(f"entries absent from {source}: {sorted(current - upstream)}")
+    pending = upstream - current
+    count = f"{len(current)} of {len(upstream)}"
+    shown = f"\n{columns(current)}\n" if current else ""
+    return f"""## {name}
+
+V coverage recorded for {count} entries. [Pinned registry]({UPSTREAM}/{source})
+{shown}
+<details>
+<summary>Remaining entries ({len(pending)})</summary>
+
+{columns(pending)}
+
+</details>
+"""
+
+
+def render(checkout):
+    arch_source = "src/llama-arch.cpp"
+    arch_map = dict(re.findall(r'\{\s*(LLM_ARCH_\w+)\s*,\s*"([^"]+)"',
+                               source_block(checkout, arch_source, "LLM_ARCH_NAMES = {")))
+    dispatch_source = "src/llama-model.cpp"
+    dispatch = (checkout / dispatch_source).read_text(encoding="utf-8")
+    dispatch = dispatch.split("llama_model * llama_model_create(", 1)[0]
+    architectures = {arch_map[key] for key in re.findall(r"case (LLM_ARCH_\w+):", dispatch)}
+    # This entry describes an auxiliary conversion model. Runtime multimodal models
+    # are counted by their projector registry below.
+    architectures.remove("clip")
+    if not MODEL_EVIDENCE.keys() <= architectures:
+        raise ValueError("a covered architecture is absent from the pinned model dispatcher")
+    names = architectures - MODEL_EVIDENCE.keys()
+    rows = "\n".join(f"| `{name}` | {MODEL_EVIDENCE[name]} |" for name in sorted(MODEL_EVIDENCE))
+    intro = f"""# Pinned inference inventory
+
+Source revision `{REFERENCE}` (llama.cpp v1.1.1). Coverage indicates a V implementation or a supported layout with the evidence listed. The [feature and backend parity checks](engine-parity.md) define the remaining verification for each area.
+
+## GGUF model architectures
+
+V has inference layouts for {len(MODEL_EVIDENCE)} of {len(architectures)} model architectures. Multimodal projector types are listed separately. [Architecture names]({UPSTREAM}/{arch_source}) · [Model dispatcher]({UPSTREAM}/{dispatch_source})
+
+| Architecture | Evidence |
+| --- | --- |
+{rows}
+
+<details>
+<summary>Remaining architectures ({len(names)})</summary>
+
+{columns(names)}
+
+</details>
+"""
+    weights = enum_values(checkout, "ggml/include/ggml.h", "ggml_type", "GGML_TYPE_") - {"COUNT"}
+    vocab = enum_values(checkout, "include/llama.h", "llama_vocab_type", "LLAMA_VOCAB_TYPE_") - {"NONE", "TEST"}
+    pre = enum_values(checkout, "src/llama-vocab.h", "llama_vocab_pre_type", "LLAMA_VOCAB_PRE_TYPE_")
+    projector_source = "tools/mtmd/mtmd-impl.h"
+    projectors = set(re.findall(r'\{\s*PROJECTOR_TYPE_\w+\s*,\s*"([^"]+)"',
+                                source_block(checkout, projector_source, "PROJECTOR_TYPE_NAMES = {")))
+    cmake = "ggml/src/CMakeLists.txt"
+    backends = set(re.findall(r"^ggml_add_backend\((\w+)\)", (checkout / cmake).read_text(), re.MULTILINE))
+    return "\n".join([
+        intro,
+        section("GGML tensor types", WEIGHTS, weights, "ggml/include/ggml.h"),
+        "This list includes internal tensor types. Inference coverage depends on the tensor's role.\n",
+        section("Tokenizer families", VOCAB, vocab, "include/llama.h"),
+        section("Byte-level BPE pre-tokenizer variants", PRETOKENIZERS, pre, "src/llama-vocab.h"),
+        section("Image and audio projectors", set(), projectors, projector_source),
+        section("Backends", BACKENDS, backends, cmake),
+    ])
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("checkout", type=Path)
+    parser.add_argument("--check", action="store_true")
+    args = parser.parse_args()
+    verify_checkout(args.checkout, parser)
+    content = render(args.checkout)
+    if args.check:
+        if not INVENTORY.is_file() or INVENTORY.read_text(encoding="utf-8") != content:
+            parser.error(f"{INVENTORY} differs from the pinned inventory")
+    else:
+        INVENTORY.write_text(content, encoding="utf-8")
+
+
+if __name__ == "__main__":
+    main()
