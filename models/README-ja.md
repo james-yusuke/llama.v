@@ -13,6 +13,7 @@ flowchart LR
     choose -->|"文章の続きを生成"| base["SmolLM2-135M<br/>DistilGPT2"]
     choose -->|"質問への回答を生成"| chat["Gemma 3 270M Instruct<br/>SmolLM2-135M-Instruct<br/>Qwen2.5-0.5B-Instruct<br/>Llama 3.2 1B Instruct"]
     choose -->|"コードの穴を埋める"| coder["Qwen2.5-Coder-0.5B"]
+    choose -->|"画像付き推論を試す"| vision["TinyGemma3 + mmproj"]
     choose -->|"小型の畳み込みモデル"| lfm["LFM2-350M"]
     choose -->|"MoE 推論を試す"| moe["Loggenix MoE（8個中2個）<br/>Tiny-Moe（2個中2個）"]
     choose -->|"新しい Qwen と DeepSeek 蒸留版"| modern["Qwen3.5 0.8B–9B<br/>Qwen3 0.6B<br/>DeepSeek-R1-Distill-Qwen 1.5B"]
@@ -36,6 +37,8 @@ flowchart LR
 | `Llama-3.2-1B-Instruct-Q4_0.gguf` | Q4_0 | 773 MB |
 | `LFM2-350M-Q4_0.gguf` | Q4_0 | 219.3 MB |
 | `gemma-3-270m-it-Q8_0.gguf` | Q8_0 | 291.5 MB |
+| `tinygemma3-Q8_0.gguf` | Q8_0 | 47.2 MB |
+| `mmproj-tinygemma3.gguf` | Q8_0 / F16 / F32 | 1.04 MB |
 | `Tiny-Moe.Q8_0.gguf` | Q8_0 | 157.3 MB |
 | `loggenix-moe-0.12B-A0.08B-v2.Q8_0.gguf` | Q8_0 | 147.8 MB |
 | `Qwen3.5-0.8B-Q4_0.gguf` | Q4_0 | 507.2 MB |
@@ -48,6 +51,31 @@ flowchart LR
 ## 取得と実行
 
 `llama-v` をビルドしてから、プロジェクトのルートで実行します。クイックスタートでは同梱の `stories260K` を使います。[ビルドとクイックスタート](../README-ja.md#cpu-で実行)
+
+<details>
+<summary>TinyGemma3 で画像付き推論</summary>
+
+```bash
+revision=c2b2bd4f9472312bc448f29abeeb3af76ec00df5
+base="https://huggingface.co/ggml-org-dev/tinygemma3-GGUF/resolve/$revision"
+for file in tinygemma3-Q8_0.gguf mmproj-tinygemma3.gguf test/91_cat.png; do
+  curl -fL "$base/$file" -o "models/${file##*/}"
+done
+printf '%s  %s\n' \
+  7566ae7219c93ea2ecc692a931ee122d30c55261d0e2c3347acb8b939d2e9abd models/tinygemma3-Q8_0.gguf \
+  93c2ba8c34574dd8f2dfda64931fc20943de2f941bfe03e6e9eca68951b80604 models/mmproj-tinygemma3.gguf \
+  0114454ebe3620fd130e727997d9ad9b21a441d242b60e0f756f9623cbc54148 models/91_cat.png \
+  | shasum -a 256 -c -
+./llama-v -m models/tinygemma3-Q8_0.gguf --mmproj models/mmproj-tinygemma3.gguf \
+  --image models/91_cat.png -c 400 -n 6 \
+  -p $'<start_of_turn>user\n<__media__>What is in the picture?<end_of_turn>\n<start_of_turn>model\n'
+```
+
+TinyGemma3 は固定版の llama.cpp が使う、CIFAR-10 で学習したテスト用モデルです。
+このチェックポイントでは画像1枚につき256位置を使います。
+[固定リビジョンの配布ファイル](https://huggingface.co/ggml-org-dev/tinygemma3-GGUF/tree/c2b2bd4f9472312bc448f29abeeb3af76ec00df5)
+
+</details>
 
 <details>
 <summary>Gemma 3 270M Instruct</summary>
@@ -299,6 +327,7 @@ curl -fL "https://huggingface.co/bartowski/DeepSeek-R1-Distill-Qwen-1.5B-GGUF/re
 
 - **LFM2-350M** は Liquid AI の LFM 1.0 ライセンスで配布されています。検証した SHA-256 は `8e3ebc1c608dc8683adf8c3b3e6a40e2f4eab22aa33b908bff2ac03a1c16d796` です。 [GGUF](https://huggingface.co/LiquidAI/LFM2-350M-GGUF/blob/8fdc9d526b7ed346b19257551b05816c7912ecc2/LFM2-350M-Q4_0.gguf) · [ライセンス](https://huggingface.co/LiquidAI/LFM2-350M/blob/main/LICENSE)
 - **Gemma 3 270M Instruct** には Gemma の利用規約が適用されます。GGUF は配布元から取得してローカルで使います。 [原本](https://huggingface.co/google/gemma-3-270m-it) · [GGUF の固定リビジョン](https://huggingface.co/ggml-org/gemma-3-270m-it-GGUF/blob/e7647be17ae1108f2f605ed061ca0608b171afff/gemma-3-270m-it-Q8_0.gguf) · [Gemma の利用規約](https://gemma.ai/resources/terms/)
+- **TinyGemma3** のモデルと画像射影 GGUF は WTFPL 表記です。 [モデルカード](https://huggingface.co/ggml-org-dev/tinygemma3-GGUF)
 
 - **Llama 3.2 1B Instruct** は Llama 3.2 Community License で配布されています。Q4_0 GGUF は変換版の配布ページから取得できます。検証した SHA-256 は `fa0390e7c043f89ae1847bd6682d748041a99d4ef3de0e0b27d33b6af97a8be8` です。 [GGUF](https://huggingface.co/bartowski/Llama-3.2-1B-Instruct-GGUF/blob/067b946/Llama-3.2-1B-Instruct-Q4_0.gguf) · [ライセンス](https://huggingface.co/meta-llama/Llama-3.2-1B-Instruct/blob/main/LICENSE.txt)
 

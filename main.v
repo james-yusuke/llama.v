@@ -10,6 +10,8 @@ const usage = 'Usage: llama-v -m MODEL.gguf [options]
 
   -m, --model PATH       Little-endian GGUF v2/v3 model or its first shard
   -p, --prompt TEXT      Text to continue (default: empty)
+      --mmproj PATH      Gemma 3 vision projector GGUF
+      --image PATH       Load an image for a <__media__> prompt marker (repeatable)
   -n, --n-predict N|auto Maximum new tokens (default: 32), or generate to EOS
   -c, --ctx-size N       Context size in tokens (default: model maximum)
       --auto            Same as -n auto, bounded by context and cache size
@@ -71,6 +73,8 @@ struct Options {
 mut:
 	model          string
 	prompt         string
+	mmproj         string
+	images         []string
 	predict        ?int
 	context        int
 	sampling       engine.SamplerOptions
@@ -141,7 +145,8 @@ fn parse_options(args []string) !Options {
 				}
 				i += 2
 			}
-			'-m', '--model', '-p', '--prompt', '-n', '--n-predict', '-c', '--ctx-size', '--temp',
+			'-m', '--model', '-p', '--prompt', '--mmproj', '--image', '-n', '--n-predict', '-c',
+			'--ctx-size', '--temp',
 			'--seed', '--top-k', '--top-p', '--min-p', '--min-keep', '--typical', '--typical-p',
 			'--top-n-sigma', '--top-nsigma', '--xtc-probability', '--xtc-threshold',
 			'--dynatemp-range',
@@ -175,6 +180,8 @@ fn parse_options(args []string) !Options {
 				match arg {
 					'-m', '--model' { opts.model = value }
 					'-p', '--prompt' { opts.prompt = value }
+					'--mmproj' { opts.mmproj = value }
+					'--image' { opts.images << value }
 					'-n', '--n-predict' {
 						opts.predict = if value == 'auto' {
 							automatic_tokens
@@ -317,6 +324,12 @@ fn parse_options(args []string) !Options {
 	if opts.model == '' {
 		return error('specify a model with --model')
 	}
+	if (opts.images.len > 0) != (opts.mmproj != '') {
+		return error('--image and --mmproj must be specified together')
+	}
+	if opts.images.len > 0 && (opts.embedding || opts.draft_model != '') {
+		return error('image prompts cannot use --embedding or a separate draft model')
+	}
 	if 'draft-simple' in opts.spec_types && opts.draft_model == '' {
 		return error('draft-simple requires --model-draft')
 	}
@@ -399,11 +412,26 @@ fn run(opts Options) ! {
 			return error('inference cache has no room for a prompt and generated tokens')
 		}
 	}
-	prompt := model.tokenize(prompt_text, context)!
-	if prompt.len == 0 {
+	image_prompt := if opts.images.len > 0 {
+		?engine.ImagePrompt(prepare_cli_image_prompt(mut model, prompt_text, opts.mmproj, opts.images,
+			context)!)
+	} else {
+		none
+	}
+	prompt := if prepared := image_prompt {
+		prepared.tokens()
+	} else {
+		model.tokenize(prompt_text, context)!
+	}
+	prompt_positions := if prepared := image_prompt { prepared.token_count() } else { prompt.len }
+	if prompt_positions == 0 {
 		return error('provide a prompt that produces at least one token')
 	}
-	steps := if automatic { context - prompt.len } else { math.min(predict, context - prompt.len) }
+	steps := if automatic {
+		context - prompt_positions
+	} else {
+		math.min(predict, context - prompt_positions)
+	}
 	closing := if opts.until_answer { thinking_closure(mut model, steps)! } else { []int{} }
 	if steps == 0 {
 		println(prompt_text)
@@ -436,12 +464,16 @@ fn run(opts Options) ! {
 	for id in prompt {
 		sampler.accept(id)
 	}
-	cache_positions := prompt.len + steps - 1
+	cache_positions := prompt_positions + steps - 1
 	mut session := model.new_context(cache_positions, control_vector: control_vector)!
 	defer {
 		session.close()
 	}
-	mut logits := session.decode_prompt(prompt, loras)!
+	mut logits := if prepared := image_prompt {
+		session.decode_image_prompt(prepared, loras)!
+	} else {
+		session.decode_prompt(prompt, loras)!
+	}
 	mut draft_model := &engine.Model(unsafe { nil })
 	mut draft := &engine.DraftContext(unsafe { nil })
 	defer {

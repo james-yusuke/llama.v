@@ -8,7 +8,7 @@ while the shipped engine uses V, VTL/VSL and the platform GPU drivers.
 | Area | Current coverage |
 | --- | --- |
 | Model loading | Little-endian GGUF v2/v3 with 64-bit tensor offsets and sharded files. Tests check missing shards, metadata mismatches, duplicate names, range errors and offsets above 4 GiB. Mapped files, decoded weights, GPU weights and caches have configurable byte budgets. |
-| Model architectures | Llama, Qwen2, Qwen3, Qwen3 MoE, Qwen3.5 text, Gemma 3 text, GPT-2, and dense causal LFM2. |
+| Model architectures | Llama, Qwen2, Qwen3, Qwen3 MoE, Qwen3.5 text, Gemma 3 text and TinyGemma3 vision, GPT-2, and dense causal LFM2. |
 | Weights | F32, F16, BF16, Q4_0, Q4_1, Q5_0, Q5_1, Q8_0, Q2_K, Q3_K, Q4_K, Q5_K, Q6_K, IQ4_NL and IQ4_XS. F16 and BF16 weights use F32 projection storage. K-quant and IQ4_XS projections round activations to Q8_K. IQ4_NL uses Q8_0 rounding. The CPU uses integer inner products for Q2_K, Q3_K and both IQ4 formats. |
 | Tokenization | SentencePiece-style Llama and byte-level BPE, including Llama 3 and GPT-2. End-of-generation IDs match the recorded model fixtures. |
 | Inference state | V contexts keep a dense F32 KV cache and recurrent state for Qwen3.5 and LFM2. Gemma 3 local layers mask cached tokens outside the sliding window. Batch contexts keep separate caches and positions per sequence. |
@@ -32,7 +32,7 @@ to compare the inventory with a clean checkout of the baseline revision.
 | Sampling and constraints | Greedy and seeded CPU distribution, Mirostat v1/v2, adaptive-p, configurable order, logit bias, repeat/frequency/presence and DRY penalties, top-n-sigma, top-k, typical, top-p, min-p, XTC, infill, and static and dynamic temperature. GBNF constrains generated tokens eagerly or after a token or literal trigger. JSON Schema converts to the same GBNF engine. Pinned comparisons check sampler traces, grammar and schema masks, and EOG. | Port backend sampling and regular-expression grammar triggers. Expand schema comparison to regex edge cases, one-sided integer limits, numeric constant spellings, overlapping `allOf` properties and further vocabularies. |
 | Adapters and embeddings | GGUF LoRA with token embedding, dense and routed expert weights, adapter switching with a populated cache, and aLoRA invocation matching. GGUF control vectors support scales, inclusive layer ranges and switching on an existing cache. Token embeddings support mean, CLS and last-token pooling. | Check adapters across more model architectures and port encoders and reranker pooling. |
 | Speculative decoding | Separate GGUF models propose greedy or probabilistic tokens. Token history proposals support `ngram-simple`, `ngram-map-k`, `ngram-map-k4v`, shared-index `ngram-mod`, and `ngram-cache` with pinned-format file persistence. Tests compare proposals, rejection, EOG, grammar and continuation after cache rollback. | Port model-specific draft architectures and compare their acceptance, rollback, and logits. |
-| Image and audio inference | Pending | Compare preprocessing, projected inputs, text token IDs and logits for the pinned multimodal architectures. [Multimodal support](https://github.com/ggml-org/llama.cpp/blob/v1.1.1/docs/multimodal.md) |
+| Image and audio inference | TinyGemma3 loads the Gemma 3 SigLIP projector and decodes interleaved text and image rows. Reference tests compare every projected value, text token IDs, positions, EOG and fixed-sequence logits for one and two images. | Verify larger Gemma 3 checkpoints, port the remaining image and audio architectures, and verify draft-model decoding and embedding output for multimodal inputs. [Multimodal support](https://github.com/ggml-org/llama.cpp/blob/v1.1.1/docs/multimodal.md) |
 
 ## Backend verification
 
@@ -85,8 +85,9 @@ git -C .build/port-reference/upstream checkout --detach FETCH_HEAD
 cmake -S .build/port-reference/upstream -B .build/port-reference/build \
   -DCMAKE_BUILD_TYPE=Release -DGGML_METAL=OFF -DGGML_ACCELERATE=OFF \
   -DGGML_NATIVE=OFF -DGGML_OPENMP=OFF -DLLAMA_BUILD_TESTS=OFF \
-  -DLLAMA_BUILD_EXAMPLES=OFF -DLLAMA_BUILD_TOOLS=OFF -DLLAMA_BUILD_SERVER=OFF
-cmake --build .build/port-reference/build --target llama --parallel
+  -DLLAMA_BUILD_EXAMPLES=OFF -DLLAMA_BUILD_TOOLS=OFF -DLLAMA_BUILD_SERVER=OFF \
+  -DLLAMA_BUILD_MTMD=ON
+cmake --build .build/port-reference/build --target llama llama-common mtmd --parallel
 python3 tests/reference/generate.py .build/port-reference/upstream .build/port-reference/build
 v -prod engine/reference_test.v
 LLAMA_V_EXTENDED_PARITY=1 v -prod engine/reference_test.v
@@ -249,6 +250,35 @@ Use `--case infill-coder` and `LLAMA_V_CODER_PARITY=1` to regenerate and replay
 the Qwen2.5-Coder-0.5B Q4_0 completion. The test checks prompt tokens, the four
 infill tokens that produce `return a + b`, and the following EOG token.
 [Model download](../models/README.md#download-and-run)
+
+### TinyGemma3 vision comparison
+
+The CPU reference uses pinned `libllama` and `libmtmd` with F32 K/V
+storage. Download the two GGUFs and the `91_cat.png` and `11_truck.png`
+inputs from the fixed TinyGemma3 revision. The generator creates the
+non-square RGB pattern used in the second case. [Pinned downloads](https://huggingface.co/ggml-org-dev/tinygemma3-GGUF/tree/c2b2bd4f9472312bc448f29abeeb3af76ec00df5)
+
+```sh
+python3 tests/reference/generate.py .build/port-reference/upstream .build/port-reference/build \
+  --case vision --vision-models models
+LLAMA_V_VISION_MODELS=models v -prod vision_cli_test.v
+```
+
+Each image is resized with the pinned aspect-preserving bilinear filter,
+normalized, encoded by SigLIP and projected to decoder width. The decoder
+uses bidirectional attention within each image block and retains the
+resulting K/V entries for later text. The reference checks 273 decoder
+positions in the single-image case and 535 in the two-image case. A
+snapshot test checks that inference can resume after an image prompt.
+
+| Apple M4 backend | Maximum projected-value error | Maximum sampled logit error | Greedy IDs matched |
+| --- | ---: | ---: | ---: |
+| CPU | 0.01442 | 0.06413 | 8/8 |
+| VTL Vulkan | 0.01449 | 0.06051 | 8/8 |
+| Metal | 0.01234 | 0.11505 | 8/8 |
+
+With a matching GPU build, set `LLAMA_V_VISION_BACKEND` to `vulkan` or
+`metal` to run the same comparison on the device.
 
 ## Baseline observations
 

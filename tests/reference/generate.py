@@ -5,6 +5,7 @@ import hashlib
 import json
 from pathlib import Path
 import re
+import struct
 import subprocess
 import tempfile
 from control_vector_fixture import write_control_vector_fixtures
@@ -15,6 +16,12 @@ HERE = Path(__file__).resolve().parent
 GEMMA3 = (
     "gemma-3-270m-it-Q8_0.gguf", "0ef57d2c838458a1952664260dcba38e5bdda37494f3af732f06e4add24068e3",
 )
+VISION_FILES = {
+    "tinygemma3-Q8_0.gguf": "7566ae7219c93ea2ecc692a931ee122d30c55261d0e2c3347acb8b939d2e9abd",
+    "mmproj-tinygemma3.gguf": "93c2ba8c34574dd8f2dfda64931fc20943de2f941bfe03e6e9eca68951b80604",
+    "91_cat.png": "0114454ebe3620fd130e727997d9ad9b21a441d242b60e0f756f9623cbc54148",
+    "11_truck.png": "2935c6e3f3d4d78284e8ab4fb89f271c057b77956f6fc3c43daf3d6374296108",
+}
 CASES = [
     ("stories", "stories260K.gguf", "270cba1bd5109f42d03350f60406024560464db173c0e387d91f0426d3bd256d",
      "Once upon a time", 32),
@@ -112,22 +119,65 @@ def verify_checkout(checkout, parser):
         parser.error("the upstream checkout must be clean")
 
 
+def vision_test_image():
+    width, height = 19, 13
+    return f"P6\n{width} {height}\n255\n".encode() + bytes(
+        (x * 23 + y * 41 + channel * 71) % 256
+        for y in range(height) for x in range(width) for channel in range(3)
+    )
+
+
+def write_vision_reference(probe, models, directory, parser):
+    for name, expected in VISION_FILES.items():
+        if digest(models / name) != expected:
+            parser.error(f"unexpected SHA-256 for {models / name}")
+    pattern = Path(directory) / "pattern.ppm"
+    pattern.write_bytes(vision_test_image())
+    cases = []
+    for name, body, images, context in [
+        ("cat", "<__media__>What is in the picture?", [models / "91_cat.png"], 400),
+        ("two-images", "What is this: <__media__>\nAnd this: <__media__>",
+         [models / "11_truck.png", pattern], 640),
+    ]:
+        prompt = f"<start_of_turn>user\n{body}<end_of_turn>\n<start_of_turn>model\n"
+        arguments = [probe, models / "tinygemma3-Q8_0.gguf", models / "mmproj-tinygemma3.gguf",
+                     prompt, str(context), "4", *images]
+        result = json.loads(subprocess.check_output(arguments))
+        for index, chunk in enumerate(result["chunks"]):
+            if "embedding" in chunk:
+                values = chunk.pop("embedding")
+                file = f"vision-{name}-{index}.f32"
+                data = struct.pack(f"<{len(values)}f", *values)
+                (HERE / file).write_bytes(data)
+                chunk["embedding_file"] = file
+                chunk["sha256"] = hashlib.sha256(data).hexdigest()
+        cases.append(dict(name=name, prompt=prompt, context=context, images=[image.name for image in images], **result))
+    payload = dict(reference=REFERENCE, sha256=VISION_FILES, cases=cases)
+    (HERE / "vision.json").write_text(json.dumps(payload, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("checkout", type=Path)
     parser.add_argument("build", type=Path)
     parser.add_argument("--models", type=Path, default=HERE.parent.parent / "models")
+    parser.add_argument("--vision-models", type=Path, help="directory with the two TinyGemma3 GGUFs and test PNGs")
     parser.add_argument("--case", choices=[case[0] for case in CASES] + ["samplers", "grammar", "embeddings",
                                                                       "lora", "lora-moe", "control-vector", "draft-rejection",
                                                                       "ngram-simple", "ngram-map", "ngram-mod",
                                                                       "ngram-cache", "dry", "dry-bpe", "adaptive",
                                                                       "infill", "infill-bpe", "infill-coder", "k-quants",
-                                                                      "iq4", "json-schema"],
+                                                                      "iq4", "json-schema", "vision"],
                         action="append")
     args = parser.parse_args()
     verify_checkout(args.checkout, parser)
     libraries = (args.build / "bin").resolve()
     with tempfile.TemporaryDirectory() as directory:
+        if not args.case or "vision" in args.case:
+            vision_probe = Path(directory) / "vision_probe"
+            build_probe(args.checkout, libraries, "vision_probe.c", vision_probe,
+                        link=("-I", args.checkout / "tools/mtmd", "-l", "mtmd"))
+            write_vision_reference(vision_probe, args.vision_models or args.models, directory, parser)
         quant_cases = [name for name in ["k-quants", "iq4"] if not args.case or name in args.case]
         if quant_cases:
             quant_probe = Path(directory) / "k_quant_probe"

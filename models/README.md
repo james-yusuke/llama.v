@@ -13,6 +13,7 @@ flowchart LR
     choose -->|"Text completion"| base["SmolLM2-135M<br/>DistilGPT2"]
     choose -->|"Answer a prompt"| chat["Gemma 3 270M Instruct<br/>SmolLM2-135M-Instruct<br/>Qwen2.5-0.5B-Instruct<br/>Llama 3.2 1B Instruct"]
     choose -->|"Fill a code gap"| coder["Qwen2.5-Coder-0.5B"]
+    choose -->|"Try an image prompt"| vision["TinyGemma3 + mmproj"]
     choose -->|"Try a small convolutional model"| lfm["LFM2-350M"]
     choose -->|"Try MoE inference"| moe["Loggenix MoE (2 of 8)<br/>Tiny-Moe (2 of 2)"]
     choose -->|"Try Qwen or DeepSeek distill"| modern["Qwen3.5 0.8B–9B<br/>Qwen3 0.6B<br/>DeepSeek-R1-Distill-Qwen 1.5B"]
@@ -36,6 +37,8 @@ flowchart LR
 | `Llama-3.2-1B-Instruct-Q4_0.gguf` | Q4_0 | 773 MB |
 | `LFM2-350M-Q4_0.gguf` | Q4_0 | 219.3 MB |
 | `gemma-3-270m-it-Q8_0.gguf` | Q8_0 | 291.5 MB |
+| `tinygemma3-Q8_0.gguf` | Q8_0 | 47.2 MB |
+| `mmproj-tinygemma3.gguf` | Q8_0 / F16 / F32 | 1.04 MB |
 | `Tiny-Moe.Q8_0.gguf` | Q8_0 | 157.3 MB |
 | `loggenix-moe-0.12B-A0.08B-v2.Q8_0.gguf` | Q8_0 | 147.8 MB |
 | `Qwen3.5-0.8B-Q4_0.gguf` | Q4_0 | 507.2 MB |
@@ -48,6 +51,31 @@ flowchart LR
 ## Download and run
 
 Run these commands from the repository root after building `llama-v`. The quick start uses the bundled `stories260K`. [Build and quick start](../README.md#run-on-cpu)
+
+<details>
+<summary>TinyGemma3 image input</summary>
+
+```bash
+revision=c2b2bd4f9472312bc448f29abeeb3af76ec00df5
+base="https://huggingface.co/ggml-org-dev/tinygemma3-GGUF/resolve/$revision"
+for file in tinygemma3-Q8_0.gguf mmproj-tinygemma3.gguf test/91_cat.png; do
+  curl -fL "$base/$file" -o "models/${file##*/}"
+done
+printf '%s  %s\n' \
+  7566ae7219c93ea2ecc692a931ee122d30c55261d0e2c3347acb8b939d2e9abd models/tinygemma3-Q8_0.gguf \
+  93c2ba8c34574dd8f2dfda64931fc20943de2f941bfe03e6e9eca68951b80604 models/mmproj-tinygemma3.gguf \
+  0114454ebe3620fd130e727997d9ad9b21a441d242b60e0f756f9623cbc54148 models/91_cat.png \
+  | shasum -a 256 -c -
+./llama-v -m models/tinygemma3-Q8_0.gguf --mmproj models/mmproj-tinygemma3.gguf \
+  --image models/91_cat.png -c 400 -n 6 \
+  -p $'<start_of_turn>user\n<__media__>What is in the picture?<end_of_turn>\n<start_of_turn>model\n'
+```
+
+TinyGemma3 is a CIFAR-10 test model used by the pinned llama.cpp project.
+Each image occupies 256 decoder positions in this checkpoint.
+[Pinned files and license](https://huggingface.co/ggml-org-dev/tinygemma3-GGUF/tree/c2b2bd4f9472312bc448f29abeeb3af76ec00df5)
+
+</details>
 
 <details>
 <summary>Gemma 3 270M Instruct</summary>
@@ -300,6 +328,7 @@ curl -fL "https://huggingface.co/bartowski/DeepSeek-R1-Distill-Qwen-1.5B-GGUF/re
 
 - **LFM2-350M** is distributed under Liquid AI's LFM 1.0 license. The verified SHA-256 is `8e3ebc1c608dc8683adf8c3b3e6a40e2f4eab22aa33b908bff2ac03a1c16d796`. [GGUF](https://huggingface.co/LiquidAI/LFM2-350M-GGUF/blob/8fdc9d526b7ed346b19257551b05816c7912ecc2/LFM2-350M-Q4_0.gguf) · [License](https://huggingface.co/LiquidAI/LFM2-350M/blob/main/LICENSE)
 - **Gemma 3 270M Instruct** uses the Gemma Terms of Use. Download the GGUF from the publisher for local use. [Original model](https://huggingface.co/google/gemma-3-270m-it) · [Pinned GGUF](https://huggingface.co/ggml-org/gemma-3-270m-it-GGUF/blob/e7647be17ae1108f2f605ed061ca0608b171afff/gemma-3-270m-it-Q8_0.gguf) · [Gemma Terms of Use](https://gemma.ai/resources/terms/)
+- **TinyGemma3** lists WTFPL for the model and its vision projector. [Model card](https://huggingface.co/ggml-org-dev/tinygemma3-GGUF)
 
 - **Llama 3.2 1B Instruct** uses the Llama 3.2 Community License. The Q4_0 GGUF is available from its converter. The verified SHA-256 is `fa0390e7c043f89ae1847bd6682d748041a99d4ef3de0e0b27d33b6af97a8be8`. [GGUF](https://huggingface.co/bartowski/Llama-3.2-1B-Instruct-GGUF/blob/067b946/Llama-3.2-1B-Instruct-Q4_0.gguf) · [License](https://huggingface.co/meta-llama/Llama-3.2-1B-Instruct/blob/main/LICENSE.txt)
 

@@ -6,6 +6,7 @@ import math
 const model_byte_limit = u64(12) * 1024 * 1024 * 1024
 const f32_weight_byte_limit = 768 * 1024 * 1024
 const gguf_header_limit = 64 * 1024 * 1024
+const tokenizer_metadata_limit = u64(1048576)
 
 type Metadata = []bool
 	| []f32
@@ -93,8 +94,7 @@ fn (mut r Reader) metadata(key string) !Metadata {
 			}
 			match key {
 				'tokenizer.ggml.tokens', 'tokenizer.ggml.merges' {
-					limit := if key == 'tokenizer.ggml.merges' { u64(1048576) } else { u64(262144) }
-					if item_kind != 8 || count > limit {
+					if item_kind != 8 || count > tokenizer_metadata_limit {
 						return error('invalid GGUF array: ${key}')
 					}
 					mut tokens := []string{cap: int(count)}
@@ -104,7 +104,7 @@ fn (mut r Reader) metadata(key string) !Metadata {
 					return tokens
 				}
 				'tokenizer.ggml.scores' {
-					if item_kind != 6 || count > 262144 {
+					if item_kind != 6 || count > tokenizer_metadata_limit {
 						return error('invalid tokenizer scores')
 					}
 					mut scores := []f32{len: int(count)}
@@ -114,7 +114,7 @@ fn (mut r Reader) metadata(key string) !Metadata {
 					return scores
 				}
 				'tokenizer.ggml.token_type' {
-					if item_kind != 5 || count > 262144 {
+					if item_kind != 5 || count > tokenizer_metadata_limit {
 						return error('invalid tokenizer token types')
 					}
 					mut types := []i32{len: int(count)}
@@ -122,6 +122,16 @@ fn (mut r Reader) metadata(key string) !Metadata {
 						types[i] = i32(r.uint32()!)
 					}
 					return types
+				}
+				'clip.vision.image_mean', 'clip.vision.image_std' {
+					if item_kind != 6 || count != 3 {
+						return error('invalid RGB normalization metadata: ${key}')
+					}
+					mut values := []f32{len: 3}
+					for i in 0 .. values.len {
+						values[i] = math.f32_from_bits(r.uint32()!)
+					}
+					return values
 				}
 				'adapter.alora.invocation_tokens' {
 					if item_kind != 4 {
@@ -225,7 +235,7 @@ fn read_gguf_region(data &u8, size u64) !Gguf {
 			return error('duplicate GGUF tensor: ${name}')
 		}
 		dimensions := r.uint32()!
-		if dimensions < 1 || dimensions > 3 {
+		if dimensions < 1 || dimensions > 4 {
 			return error('unsupported shape for tensor ${name}')
 		}
 		mut shape := []int{cap: int(dimensions)}

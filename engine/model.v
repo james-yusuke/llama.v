@@ -522,6 +522,13 @@ fn attention(query []f32, keys []f32, values []f32, c Config, position int) []f3
 }
 
 fn (layer &AttentionWeights) project(normed []f32, c Config, position int, context int, cache_index int, window int, cosine []f32, sine []f32, mut cache KvCache, mut backend Projector) ![]f32 {
+	layer_start := cache_index * context * c.kv_size
+	q, gate := layer.cache_query(normed, c, layer_start + position * c.kv_size, cosine, sine,
+		mut cache, mut backend)!
+	return layer.project_cached(q, gate, c, position, position + 1, layer_start, window, cache, mut backend)
+}
+
+fn (layer &AttentionWeights) cache_query(normed []f32, c Config, token_start int, cosine []f32, sine []f32, mut cache KvCache, mut backend Projector) !([]f32, []f32) {
 	mut q, mut k, v := layer.project_qkv(normed, c, mut backend)!
 	mut gate := []f32{}
 	if c.delta.interval > 0 {
@@ -545,17 +552,19 @@ fn (layer &AttentionWeights) project(normed []f32, c Config, position int, conte
 	if c.gemma3.query_scale > 0 {
 		float32.scal_unitary(c.gemma3.query_scale, mut q)
 	}
-	layer_start := cache_index * context * c.kv_size
-	token_start := layer_start + position * c.kv_size
 	for j in 0 .. c.kv_size {
 		cache.keys[token_start + j] = k[j]
 		cache.values[token_start + j] = v[j]
 	}
-	end := token_start + c.kv_size
+	return q, gate
+}
+
+fn (layer &AttentionWeights) project_cached(query []f32, gate []f32, c Config, position int, end_position int, layer_start int, window int, cache &KvCache, mut backend Projector) ![]f32 {
+	end := layer_start + end_position * c.kv_size
 	first := if window > 0 { math.max(0, position + 1 - window) } else { 0 }
 	start := layer_start + first * c.kv_size
-	mut attended := attention(q, unsafe { cache.keys[start..end] }, unsafe { cache.values[start..end] },
-		c, position - first)
+	mut attended := attention(query, unsafe { cache.keys[start..end] }, unsafe { cache.values[start..end] },
+		c, end_position - first - 1)
 	for i, value in gate {
 		attended[i] *= sigmoid(value)
 	}
@@ -569,6 +578,10 @@ fn (m &Model) forward(id int, position int, context int, need_logits bool, mut c
 	if !need_logits {
 		return []f32{}
 	}
+	return m.project_logits(embedding, mut backend)
+}
+
+fn (m &Model) project_logits(embedding []f32, mut backend ProjectorHandle) ![]f32 {
 	mut logits := backend.project(m.classifier, embedding)!
 	add_bias(mut logits, m.classifier_bias)
 	softcap := m.config.gemma3.logit_softcap
@@ -631,33 +644,37 @@ fn (m &Model) forward_embedding(id int, position int, context int, need_output b
 			attention_index++
 			value
 		}
-		attention_output := if layer.post_attn_norm.len > 0 {
-			rms_norm(projected, layer.post_attn_norm, c.epsilon, norm_options)
-		} else {
-			projected
-		}
-		float32.axpy_unitary(1.0, attention_output, mut x)
-
-		ffn_input := normalize(x, layer.ffn_norm, layer.ffn_norm_bias, c.epsilon, norm_options)
-		ffn := layer.ffn
-		down := match ffn {
-			DenseFfn { ffn.project(ffn_input, mut backend)! }
-			GeluFfn { ffn.project(ffn_input, mut backend)! }
-			MoeFfn { ffn.project(ffn_input, c, mut backend)! }
-		}
-		ffn_output := if layer.post_ffn_norm.len > 0 {
-			rms_norm(down, layer.post_ffn_norm, c.epsilon, norm_options)
-		} else {
-			down
-		}
-		float32.axpy_unitary(1.0, ffn_output, mut x)
-		if !isnil(backend.control_vector) {
-			backend.control_vector.apply(index, mut x)
-		}
+		layer.finish(mut x, projected, c, index, norm_options, mut backend)!
 	}
 
 	if !need_output {
 		return []f32{}
 	}
 	return normalize(x, m.norm, m.norm_bias, c.epsilon, norm_options)
+}
+
+fn (layer &Layer) finish(mut x []f32, projected []f32, c Config, index int, norm_options RmsNormOptions, mut backend ProjectorHandle) ! {
+	attention_output := if layer.post_attn_norm.len > 0 {
+		rms_norm(projected, layer.post_attn_norm, c.epsilon, norm_options)
+	} else {
+		projected
+	}
+	float32.axpy_unitary(1.0, attention_output, mut x)
+
+	ffn_input := normalize(x, layer.ffn_norm, layer.ffn_norm_bias, c.epsilon, norm_options)
+	ffn := layer.ffn
+	down := match ffn {
+		DenseFfn { ffn.project(ffn_input, mut backend)! }
+		GeluFfn { ffn.project(ffn_input, mut backend)! }
+		MoeFfn { ffn.project(ffn_input, c, mut backend)! }
+	}
+	ffn_output := if layer.post_ffn_norm.len > 0 {
+		rms_norm(down, layer.post_ffn_norm, c.epsilon, norm_options)
+	} else {
+		down
+	}
+	float32.axpy_unitary(1.0, ffn_output, mut x)
+	if !isnil(backend.control_vector) {
+		backend.control_vector.apply(index, mut x)
+	}
 }
