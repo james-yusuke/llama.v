@@ -124,7 +124,7 @@ jobs:
           lavapipe=(/usr/share/vulkan/icd.d/lvp_icd*.json)
           test "${#lavapipe[@]}" -eq 1
           VK_DRIVER_FILES="${lavapipe[0]}" LLAMA_V_TEST_VULKAN=1 LLAMA_V_DRAFT_VULKAN=1 \
-            v -prod -d vulkan test engine/projection_test.v engine/reference_test.v
+            v -prod -d vulkan -d vulkan_software_test test engine/projection_test.v engine/reference_test.v
 
       - name: Prepare macOS Vulkan dependencies
         if: matrix.target == 'macos-arm64-vulkan'

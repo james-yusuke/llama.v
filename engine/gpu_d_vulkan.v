@@ -20,11 +20,15 @@ fn new_vulkan_projector() !Projector {
 	}
 	anchor := vtl.zeros[f32]([1]).vulkan()!
 	mut device := anchor.data.data.device
-	if device.device_type() == 'CPU' {
-		name := device.gpu_name()
-		anchor.release()
-		device.release()!
-		return error('Vulkan selected a CPU device (${name}); a GPU is required')
+	// CI builds the tests with a software Vulkan driver. Release builds
+	// keep the requirement to select a physical or virtual GPU.
+	$if !vulkan_software_test ? {
+		if device.device_type() == 'CPU' {
+			name := device.gpu_name()
+			anchor.release()
+			device.release()!
+			return error('Vulkan selected a CPU device (${name}); a GPU is required')
+		}
 	}
 	eprintln('llama-v: VTL Vulkan on ${device.gpu_name()}')
 	return VulkanProjector{ anchor: anchor }
