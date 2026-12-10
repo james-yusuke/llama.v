@@ -29,6 +29,8 @@ Use `--grammar` or `--grammar-file` to constrain the generated continuation with
   --grammar 'root ::= "{\"ok\":true}"'
 ```
 
+Add `--grammar-trigger-word TEXT` or `--grammar-trigger-token ID` to defer the constraint until a literal string or token occurs in the generated continuation. The grammar starts at the trigger itself. The V API accepts the same triggers through `GrammarOptions`.
+
 For Qwen3-family models, `--thinking` formats a plain question as a thinking turn. `--until-answer` enables thinking, reserves room for the answer, and defaults to automatic generation. [Qwen3.5 example](models/README.md#download-and-run)
 
 ## Run on GPU

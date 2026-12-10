@@ -4,17 +4,21 @@ import crypto.sha256
 import json2
 import math
 import os
+import strconv
 
 struct GrammarReferenceFrame {
-	allowed []int
-	next    int
+	allowed       []int
+	next          int
+	unconstrained bool
 }
 
 struct GrammarReferenceCase {
-	name    string
-	grammar string
-	root    string
-	frames  []GrammarReferenceFrame
+	name         string
+	grammar      string
+	root         string
+	frames       []GrammarReferenceFrame
+	trigger_kind string
+	trigger      string
 }
 
 struct GrammarReference {
@@ -42,7 +46,7 @@ fn test_grammar_candidate_masks_match_pinned_reference() ! {
 	fixture := os.join_path(@VMODROOT, 'tests', 'reference', 'grammar.json')
 	spec := json2.decode[GrammarReference](os.read_file(fixture)!)!
 	assert spec.reference == '1579b02545274244eb159d204218d8dfab37baf0'
-	assert spec.cases.len == 4
+	assert spec.cases.len == 6
 	path := os.join_path(@VMODROOT, 'models', spec.file)
 	bytes := os.read_bytes(path)!
 	assert sha256.sum(bytes).hex() == spec.sha256
@@ -50,10 +54,18 @@ fn test_grammar_candidate_masks_match_pinned_reference() ! {
 	defer { model.close() or { panic(err) } }
 	size := model.tokenizer.tokens.len
 	for test in spec.cases {
-		mut grammar := model.new_grammar(test.grammar, test.root)!
+		mut options := GrammarOptions{}
+		match test.trigger_kind {
+			'token' { options.trigger_tokens << int(strconv.parse_uint(test.trigger, 10, 31)!) }
+			'word' { options.trigger_words << test.trigger }
+			else {}
+		}
+		mut grammar := model.new_grammar(test.grammar, test.root, options)!
 		for step, frame in test.frames {
 			allowed := allowed_tokens(mut grammar, size)!
-			if test.name == 'unicode' && step == 3 {
+			if frame.unconstrained {
+				assert allowed.len == size, '${test.name} mask ${step} activated early'
+			} else if test.name == 'unicode' && step == 3 {
 				// Upstream allows F5–FF as the start of a four-byte character.
 				// These byte fallback IDs cannot start a valid UTF-8 scalar.
 				invalid_leads := frame.allowed.filter(it >= 248 && it <= 258)
@@ -68,7 +80,11 @@ fn test_grammar_candidate_masks_match_pinned_reference() ! {
 		}
 		grammar.reset()
 		initial := allowed_tokens(mut grammar, size)!
-		assert initial == test.frames[0].allowed
+		if test.frames[0].unconstrained {
+			assert initial.len == size
+		} else {
+			assert initial == test.frames[0].allowed
+		}
 	}
 }
 
@@ -111,4 +127,28 @@ fn test_gbnf_rejected_token_keeps_utf8_and_parse_state() ! {
 	grammar.accept(3)!
 	allowed = allowed_tokens(mut grammar, pieces.len)!
 	assert allowed == [6]
+}
+
+fn test_lazy_gbnf_rolls_back_a_rejected_replay() ! {
+	program := parse_grammar('root ::= "he!" [0-9]', 'root', none)!
+	pieces := ['preface', ' the', '!x', '!', '5', '']
+	mut vocab := []GrammarToken{}
+	for id, piece in pieces {
+		vocab << GrammarToken{ id: id, piece: piece, end: id == pieces.len - 1 }
+	}
+	mut grammar := new_grammar(program, vocab)
+	grammar.triggers = compile_grammar_triggers(trigger_words: ['he!'], vocab.len)!
+	grammar.reset()
+	grammar.accept(0)!
+	grammar.accept(1)!
+	if _ := grammar.accept(2) {
+		assert false, 'accepted an invalid suffix on the triggering token'
+	}
+	waiting_mask := allowed_tokens(mut grammar, pieces.len)!
+	assert waiting_mask.len == pieces.len
+	grammar.accept(3)!
+	active_mask := allowed_tokens(mut grammar, pieces.len)!
+	assert active_mask == [4]
+	grammar.accept(4)!
+	grammar.accept(5)!
 }

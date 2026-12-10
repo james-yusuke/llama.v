@@ -4,6 +4,7 @@ import argparse
 import hashlib
 import json
 from pathlib import Path
+import re
 import subprocess
 import tempfile
 
@@ -27,6 +28,10 @@ GRAMMARS = [
     ("unicode", r'word ::= [\u3041-\u3096] [^x-z]?', "word", [b"\xe3", b"\x81", b"\x82", "!"]),
     ("mixed", 'root ::= "a" <s> | <[100]> "b"\n', "root", ["a", "b"]),
     ("token-after-character", 'root ::= "a" <s>\n', "root", ["a", "<s>"]),
+]
+LAZY_GRAMMARS = [
+    ("lazy-token", 'root ::= <s> "X"', "root", "token", 1, ["!", "<s>", "X"]),
+    ("lazy-word", 'root ::= "he!" [0-9]', "root", "word", "he!", ["a", " the", "!", "5"]),
 ]
 
 
@@ -72,8 +77,14 @@ def main():
                 parser.error(f"unexpected SHA-256 for {model}")
             grammar_cases = []
             for name, grammar, root, pieces in GRAMMARS:
-                frames = json.loads(subprocess.check_output([grammar_probe, model, grammar, root, *pieces]))
+                frames = json.loads(subprocess.check_output([grammar_probe, model, grammar, root, "eager", "", *pieces]))
                 grammar_cases.append(dict(name=name, grammar=grammar, root=root, frames=frames))
+            for name, grammar, root, kind, trigger, pieces in LAZY_GRAMMARS:
+                pattern = re.escape(trigger) if kind == "word" else str(trigger)
+                command = [grammar_probe, model, grammar, root, kind, pattern, *pieces]
+                frames = json.loads(subprocess.check_output(command))
+                grammar_cases.append(dict(name=name, grammar=grammar, root=root,
+                                          trigger_kind=kind, trigger=str(trigger), frames=frames))
             payload = dict(reference=REFERENCE, file=file, sha256=sha256, cases=grammar_cases)
             (HERE / "grammar.json").write_text(json.dumps(payload, ensure_ascii=False, indent=2) + "\n",
                                                encoding="utf-8")

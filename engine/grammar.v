@@ -29,10 +29,11 @@ mut:
 	frontier GrammarPrefix
 	nodes    []GrammarNode
 	node_ids map[u64]int
+	triggers GrammarTriggers
 }
 
 // new_grammar compiles GBNF against the model's vocabulary.
-pub fn (mut model Model) new_grammar(source string, root string) !&Grammar {
+pub fn (mut model Model) new_grammar(source string, root string, options GrammarOptions) !&Grammar {
 	model.lifecycle.lock()
 	defer { model.lifecycle.unlock() }
 	if model.closed {
@@ -48,7 +49,10 @@ pub fn (mut model Model) new_grammar(source string, root string) !&Grammar {
 		}
 		vocab << GrammarToken{ id: id, piece: piece, end: model.tokenizer.is_end(id) }
 	}
-	return new_grammar(program, vocab)
+	mut grammar := new_grammar(program, vocab)
+	grammar.triggers = compile_grammar_triggers(options, vocab.len)!
+	grammar.triggers.reset()
+	return grammar
 }
 
 fn new_grammar(program GrammarProgram, vocab []GrammarToken) &Grammar {
@@ -66,6 +70,7 @@ fn new_grammar(program GrammarProgram, vocab []GrammarToken) &Grammar {
 
 // reset discards all accepted tokens.
 pub fn (mut grammar Grammar) reset() {
+	grammar.triggers.reset()
 	grammar.nodes = [GrammarNode{}]
 	grammar.node_ids.clear()
 	mut stacks := []int{}
@@ -195,6 +200,9 @@ pub fn (mut grammar Grammar) apply(mut logits []f32) ! {
 	if logits.len != grammar.vocab.len {
 		return error('GBNF requires ${grammar.vocab.len} vocabulary logits, got ${logits.len}')
 	}
+	if grammar.triggers.waiting {
+		return
+	}
 	checkpoint := grammar.nodes.len
 	defer { grammar.rollback(checkpoint) }
 	mask := f32(math.inf(-1))
@@ -251,6 +259,10 @@ pub fn (mut grammar Grammar) accept(id int) ! {
 		return error('GBNF token ${id} is outside the vocabulary')
 	}
 	token := grammar.vocab[id]
+	if grammar.triggers.waiting {
+		grammar.accept_trigger(token)!
+		return
+	}
 	if token.end {
 		if 0 in grammar.frontier.stacks {
 			grammar.frontier = GrammarPrefix{ stacks: [0] }
@@ -258,14 +270,18 @@ pub fn (mut grammar Grammar) accept(id int) ! {
 		}
 		return error('GBNF rejected end token ${id}')
 	}
-	if token.piece == '' || token.piece[0] == 0 {
+	grammar.consume_piece(token.id, token.piece)!
+}
+
+fn (mut grammar Grammar) consume_piece(id int, piece string) ! {
+	if piece == '' || piece[0] == 0 {
 		return error('GBNF rejected empty token ${id}')
 	}
 	checkpoint := grammar.nodes.len
 	mut prefix := GrammarPrefix{}
 	if !grammar_ranges_contain(grammar.program.opaque, u32(id)) {
 		prefix = grammar.frontier
-		for byte in token.piece {
+		for byte in piece {
 			prefix = grammar.step(prefix, byte)
 			if prefix.stacks.len == 0 {
 				break
@@ -279,7 +295,7 @@ pub fn (mut grammar Grammar) accept(id int) ! {
 	mut utf := prefix.utf
 	starts := grammar.token_starts(id)
 	if starts.len > 0 {
-		if decoded := grammar.decode_piece(token.piece) {
+		if decoded := grammar.decode_piece(piece) {
 			utf = decoded
 			mut tails := []int{cap: starts.len}
 			for start in starts {

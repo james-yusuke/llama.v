@@ -29,6 +29,8 @@ Once upon a time, there was a little girl named Lily. She loved to play outside 
   --grammar 'root ::= "{\"ok\":true}"'
 ```
 
+`--grammar-trigger-word TEXT` または `--grammar-trigger-token ID` を加えると、指定した文字列やトークンが生成されるまで文法の適用を待ちます。トリガー自体も文法に含めます。V API では `GrammarOptions` で指定できます。
+
 Qwen3 系で `--thinking` を指定すると、`-p` の質問文から思考用のプロンプトを組み立てます。`--until-answer` は思考を有効にし、回答用の枠を確保します。`--until-answer` のデフォルトの生成モードは `auto` です。 [Qwen3.5 の実行例](models/README-ja.md#取得と実行)
 
 ## GPU で実行

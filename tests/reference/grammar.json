@@ -568,6 +568,93 @@
           "next": -1
         }
       ]
+    },
+    {
+      "name": "lazy-token",
+      "grammar": "root ::= <s> \"X\"",
+      "root": "root",
+      "trigger_kind": "token",
+      "trigger": "1",
+      "frames": [
+        {
+          "allowed": [],
+          "next": 36,
+          "unconstrained": true
+        },
+        {
+          "allowed": [],
+          "next": 1,
+          "unconstrained": true
+        },
+        {
+          "allowed": [
+            91,
+            478
+          ],
+          "next": 91
+        },
+        {
+          "allowed": [
+            2
+          ],
+          "next": -1
+        }
+      ]
+    },
+    {
+      "name": "lazy-word",
+      "grammar": "root ::= \"he!\" [0-9]",
+      "root": "root",
+      "trigger_kind": "word",
+      "trigger": "he!",
+      "frames": [
+        {
+          "allowed": [],
+          "next": 100,
+          "unconstrained": true
+        },
+        {
+          "allowed": [],
+          "next": 265,
+          "unconstrained": true
+        },
+        {
+          "allowed": [],
+          "next": 36,
+          "unconstrained": true
+        },
+        {
+          "allowed": [
+            51,
+            52,
+            53,
+            54,
+            55,
+            56,
+            57,
+            58,
+            59,
+            60,
+            472,
+            475,
+            477,
+            479,
+            480,
+            483,
+            484,
+            487,
+            490,
+            491
+          ],
+          "next": 56
+        },
+        {
+          "allowed": [
+            2
+          ],
+          "next": -1
+        }
+      ]
     }
   ]
 }

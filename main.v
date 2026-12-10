@@ -20,6 +20,8 @@ const usage = 'Usage: llama-v -m MODEL.gguf [options]
       --grammar GBNF    Constrain generated tokens with a GBNF grammar
       --grammar-file PATH Read the grammar from a file
       --grammar-root RULE Start rule (default: root)
+      --grammar-trigger-token ID   Apply the grammar from this token
+      --grammar-trigger-word TEXT  Apply the grammar from this literal text
       --backend NAME    Use cpu (default), vulkan, or cuda for matrix-vector products
       --gpu             Use the built-in GPU backend (Vulkan takes priority)
       --model-budget-mib N       Total mapped GGUF size (default: 12288)
@@ -44,6 +46,7 @@ mut:
 	grammar      ?string
 	grammar_file ?string
 	grammar_root string = 'root'
+	triggers     engine.GrammarOptions
 }
 
 fn budget_bytes(flag string, value string) !u64 {
@@ -73,7 +76,8 @@ fn parse_options(args []string) !Options {
 			'--dynatemp-range',
 			'--dynatemp-exp', '--repeat-last-n', '--repeat-penalty', '--frequency-penalty',
 			'--presence-penalty', '--samplers', '--logit-bias',
-			'--grammar', '--grammar-file', '--grammar-root',
+			'--grammar', '--grammar-file', '--grammar-root', '--grammar-trigger-token',
+			'--grammar-trigger-word',
 			'--backend', '--model-budget-mib', '--host-weight-budget-mib',
 			'--gpu-budget-mib', '--cache-budget-mib' {
 				i++
@@ -101,6 +105,10 @@ fn parse_options(args []string) !Options {
 					'--grammar' { opts.grammar = value }
 					'--grammar-file' { opts.grammar_file = value }
 					'--grammar-root' { opts.grammar_root = value }
+					'--grammar-trigger-token' {
+						opts.triggers.trigger_tokens << int(strconv.parse_uint(value, 10, 31)!)
+					}
+					'--grammar-trigger-word' { opts.triggers.trigger_words << value }
 					'--model-budget-mib' { opts.engine.max_model_bytes = budget_bytes(arg, value)! }
 					'--host-weight-budget-mib' {
 						opts.engine.max_decoded_weight_bytes = budget_bytes(arg, value)!
@@ -121,6 +129,10 @@ fn parse_options(args []string) !Options {
 	if opts.grammar != none && opts.grammar_file != none {
 		return error('use only one of --grammar and --grammar-file')
 	}
+	if opts.grammar == none && opts.grammar_file == none
+		&& (opts.triggers.trigger_tokens.len > 0 || opts.triggers.trigger_words.len > 0) {
+		return error('grammar triggers require --grammar or --grammar-file')
+	}
 	return opts
 }
 
@@ -130,9 +142,9 @@ fn run(opts Options) ! {
 		model.close() or { eprintln('llama-v: ${err}') }
 	}
 	mut grammar := if source := opts.grammar {
-		model.new_grammar(source, opts.grammar_root)!
+		model.new_grammar(source, opts.grammar_root, opts.triggers)!
 	} else if path := opts.grammar_file {
-		model.new_grammar(os.read_file(path)!, opts.grammar_root)!
+		model.new_grammar(os.read_file(path)!, opts.grammar_root, opts.triggers)!
 	} else {
 		&engine.Grammar(unsafe { nil })
 	}
