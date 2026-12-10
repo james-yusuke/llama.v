@@ -114,8 +114,28 @@ pub fn (mut model Model) new_context(positions int) !&Context {
 	return &Context{ capacity: positions, model: model, cache: cache, backend: backend }
 }
 
+pub struct BatchLogits {
+pub:
+	position int
+	logits   []f32
+}
+
 // Append tokens and return the logits at the final position in the chunk.
 pub fn (mut context Context) decode(tokens []int) ![]f32 {
+	outputs := context.decode_tokens(tokens, [])!
+	return outputs[0].logits
+}
+
+// Append a single-sequence batch. Each true mask entry returns the logits at
+// that input token's absolute position. The final logits are kept in the state.
+pub fn (mut context Context) decode_batch(tokens []int, output_mask []bool) ![]BatchLogits {
+	if output_mask.len != tokens.len {
+		return error('batch output mask must contain one entry per token')
+	}
+	return context.decode_tokens(tokens, output_mask)
+}
+
+fn (mut context Context) decode_tokens(tokens []int, output_mask []bool) ![]BatchLogits {
 	if context.closed {
 		return error('context is closed')
 	}
@@ -130,17 +150,24 @@ pub fn (mut context Context) decode(tokens []int) ![]f32 {
 			return error('token ID ${id} is outside the model vocabulary')
 		}
 	}
-	mut logits := []f32{}
+	mut outputs := []BatchLogits{}
 	for i, id in tokens {
-		logits = context.model.forward(id, context.position, context.capacity, i + 1 == tokens.len,
+		final_token := i + 1 == tokens.len
+		requested := if output_mask.len == 0 { final_token } else { output_mask[i] }
+		logits := context.model.forward(id, context.position, context.capacity, requested || final_token,
 			mut context.cache, mut context.backend) or {
 			context.failed = true
 			return err
 		}
+		if requested {
+			outputs << BatchLogits{ position: context.position, logits: logits }
+		}
+		if final_token {
+			context.last_logits = logits.clone()
+		}
 		context.position++
 	}
-	context.last_logits = logits.clone()
-	return logits
+	return outputs
 }
 
 // Return a copy of the logits from the most recent decode or restored state.

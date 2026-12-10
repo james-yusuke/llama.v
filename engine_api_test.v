@@ -52,6 +52,43 @@ fn test_public_contexts_can_decode_independently() ! {
 	assert closed
 }
 
+fn test_batch_logits_match_the_requested_token_positions() ! {
+	mut model := engine.open_model(os.join_path(@VMODROOT, 'models', 'stories260K.gguf'))!
+	defer { model.close() or { panic(err) } }
+	tokens := model.tokenize('Once upon a time', 16)!
+	mut separate := model.new_context(16)!
+	defer { separate.close() }
+	mut batch := model.new_context(16)!
+	defer { batch.close() }
+	batch.decode(tokens[..1])!
+	mut rejected := false
+	batch.decode_batch(tokens[1..], [true]) or {
+		assert err.msg().contains('one entry per token')
+		rejected = true
+		[]engine.BatchLogits{}
+	}
+	assert rejected
+	mut mask := []bool{len: tokens.len - 1}
+	mask[0] = true
+	mask[mask.len - 2] = true
+	outputs := batch.decode_batch(tokens[1..], mask)!
+	assert outputs.len == 2
+	mut step := 0
+	for i, token in tokens {
+		logits := separate.decode([token])!
+		if i > 0 && mask[i - 1] {
+			assert outputs[step].position == i
+			assert outputs[step].logits == logits
+			step++
+		}
+	}
+	assert batch.logits()! == separate.logits()!
+	batch.reset()!
+	without_outputs := batch.decode_batch(tokens, []bool{len: tokens.len})!
+	assert without_outputs.len == 0
+	assert batch.logits()! == separate.logits()!
+}
+
 fn check_state_round_trip(file string, prompt string) ! {
 	path := os.join_path(@VMODROOT, 'models', file)
 	mut model := engine.open_model(path)!

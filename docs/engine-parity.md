@@ -22,7 +22,7 @@ backend, inputs and numerical tolerance for each check. [Inference API](https://
 | Feature | Current implementation | Required comparison |
 | --- | --- | --- |
 | Model loading and inference | Supported text models and weights listed above | Exercise the pinned GGUF versions, tensor kinds, tokenizer families and inference architectures. Compare token IDs, end conditions, tensor operations and fixed-sequence logits. |
-| Batches and sequences | One sequence per context, final-position logits, reset | Compare batched and independent evaluation and requested logit positions. Check sequence copy, removal, position shifts and recurrent state where upstream supports them. |
+| Batches and sequences | One sequence per context. `decode_batch` returns logits at selected positions and is checked against token-by-token decoding. | Compare multiple sequences in the same batch. Check sequence copy, removal, position shifts and recurrent state where upstream supports them. |
 | State save and restore | V snapshots include the position, final logits, F32 KV cache and recurrent state. Round-trip tests cover the bundled model, Qwen3.5 and LFM2. | Compare partial sequence restore and further state types against upstream as the engine gains multi-sequence and embedding support. |
 | Sampling and constraints | Greedy and temperature sampling | Compare the pinned sampler operations and their order, seeded decisions, grammar acceptance and end-of-generation behavior. |
 | Adapters and embeddings | Pending | Compare LoRA scaling, adapter combinations, token and pooled embeddings, and embedding normalization. |
