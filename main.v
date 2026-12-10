@@ -8,7 +8,7 @@ import strconv
 
 const usage = 'Usage: llama-v -m MODEL.gguf [options]
 
-  -m, --model PATH       Little-endian GGUF v3 model
+  -m, --model PATH       Little-endian GGUF v2/v3 model or its first shard
   -p, --prompt TEXT      Text to continue (default: empty)
   -n, --n-predict N|auto Maximum new tokens (default: 32), or generate to EOS
   -c, --ctx-size N       Context size in tokens (default: model maximum)
@@ -19,6 +19,10 @@ const usage = 'Usage: llama-v -m MODEL.gguf [options]
       --seed N          Sampling seed (default: random)
       --backend NAME    Use cpu (default), vulkan, or cuda for matrix-vector products
       --gpu             Use the built-in GPU backend (Vulkan takes priority)
+      --model-budget-mib N       Total mapped GGUF size (default: 12288)
+      --host-weight-budget-mib N Decoded host weights (default: 768)
+      --gpu-budget-mib N         GPU weights (default: 12288)
+      --cache-budget-mib N       Attention and recurrent cache per context (default: 128)
   -h, --help            Show usage'
 
 const automatic_tokens = -1
@@ -31,10 +35,18 @@ mut:
 	context      int
 	temperature  f64
 	seed         ?u32
-	backend      engine.Backend
+	engine       engine.ModelOptions
 	help         bool
 	thinking     bool
 	until_answer bool
+}
+
+fn budget_bytes(flag string, value string) !u64 {
+	mib := strconv.parse_uint(value, 10, 44)!
+	if mib == 0 {
+		return error('${flag} must be positive')
+	}
+	return mib * (1024 * 1024)
 }
 
 fn parse_options(args []string) !Options {
@@ -46,12 +58,13 @@ fn parse_options(args []string) !Options {
 				opts.help = true
 				return opts
 			}
-			'--gpu' { opts.backend = .gpu }
+			'--gpu' { opts.engine.backend = .gpu }
 			'--auto' { opts.predict = automatic_tokens }
 			'--thinking' { opts.thinking = true }
 			'--until-answer' { opts.until_answer = true }
 			'-m', '--model', '-p', '--prompt', '-n', '--n-predict', '-c', '--ctx-size', '--temp',
-			'--seed', '--backend' {
+			'--seed', '--backend', '--model-budget-mib', '--host-weight-budget-mib',
+			'--gpu-budget-mib', '--cache-budget-mib' {
 				i++
 				if i >= args.len {
 					return error('${arg} requires a value')
@@ -81,7 +94,15 @@ fn parse_options(args []string) !Options {
 						}
 					}
 					'--seed' { opts.seed = u32(strconv.parse_uint(value, 10, 32)!) }
-					'--backend' { opts.backend = engine.parse_backend(value)! }
+					'--backend' { opts.engine.backend = engine.parse_backend(value)! }
+					'--model-budget-mib' { opts.engine.max_model_bytes = budget_bytes(arg, value)! }
+					'--host-weight-budget-mib' {
+						opts.engine.max_decoded_weight_bytes = budget_bytes(arg, value)!
+					}
+					'--gpu-budget-mib' {
+						opts.engine.max_gpu_weight_bytes = budget_bytes(arg, value)!
+					}
+					'--cache-budget-mib' { opts.engine.max_cache_bytes = budget_bytes(arg, value)! }
 					else {}
 				}
 			}
@@ -95,7 +116,7 @@ fn parse_options(args []string) !Options {
 }
 
 fn run(opts Options) ! {
-	mut model := engine.open_model(opts.model, backend: opts.backend)!
+	mut model := engine.open_model(opts.model, opts.engine)!
 	defer {
 		model.close() or { eprintln('llama-v: ${err}') }
 	}

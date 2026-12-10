@@ -7,7 +7,7 @@ while the shipped engine uses V, VTL/VSL and the platform GPU drivers.
 
 | Area | Current coverage |
 | --- | --- |
-| Model loading | Little-endian GGUF v3, one file. The reader currently limits each GGUF to 12 GiB. |
+| Model loading | Little-endian GGUF v2/v3 with 64-bit tensor offsets and sharded files. Tests check missing shards, metadata mismatches, duplicate names, range errors and offsets above 4 GiB. Mapped files, decoded weights, GPU weights and caches have configurable byte budgets. |
 | Model architectures | Llama, Qwen2, Qwen3, Qwen3 MoE, and Qwen3.5 text. |
 | Weights | F32, F16, Q4_0, Q4_1, Q8_0, Q4_K, Q5_K and Q6_K. |
 | Tokenization | SentencePiece-style Llama and byte-level BPE for the supported checkpoints. Additional end-of-generation tokens remain to be matched. |

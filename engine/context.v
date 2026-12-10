@@ -1,11 +1,13 @@
 module engine
 
-import os
-
 @[params]
 pub struct ModelOptions {
-pub:
-	backend Backend
+pub mut:
+	backend                  Backend
+	max_model_bytes          u64 = model_byte_limit
+	max_decoded_weight_bytes u64 = f32_weight_byte_limit
+	max_gpu_weight_bytes     u64 = model_byte_limit
+	max_cache_bytes          u64 = cache_byte_limit
 }
 
 @[params]
@@ -14,22 +16,14 @@ pub:
 	add_bos bool = true
 }
 
-// A Model owns its read-only GGUF mapping. It must outlive its contexts.
+// A Model owns its read-only GGUF mappings. It must outlive its contexts.
 pub fn open_model(path string, options ModelOptions) !&Model {
-	if !os.is_file(path) {
-		return error('model file not found: ${path}')
-	}
-	mut mapping := map_model(path)!
-	g := read_gguf_region(mapping.data, mapping.size) or {
-		mapping.close()
+	g, mut mappings := read_model_files(path, options.max_model_bytes)!
+	mut model := load_model(&g, options) or {
+		close_mappings(mut mappings)
 		return err
 	}
-	mut model := load_model(&g, options.backend != .cpu) or {
-		mapping.close()
-		return err
-	}
-	model.mapping = mapping
-	model.backend = options.backend
+	model.mappings = mappings
 	return &model
 }
 
@@ -42,7 +36,7 @@ pub fn (model &Model) context_limit() int {
 }
 
 pub fn (model &Model) max_cache_positions() i64 {
-	return model.config.max_cache_positions()
+	return model.config.max_cache_positions(model.options.max_cache_bytes)
 }
 
 pub fn (mut model Model) tokenize(text string, limit int, options TokenizeOptions) ![]int {
@@ -86,7 +80,7 @@ pub fn (mut model Model) close() ! {
 		return error('close the model contexts before closing the model')
 	}
 	if !model.closed {
-		model.mapping.close()
+		close_mappings(mut model.mappings)
 		model.closed = true
 	}
 }
@@ -113,8 +107,8 @@ pub fn (mut model Model) new_context(positions int) !&Context {
 	if positions < 1 || positions > model.config.context {
 		return error('context positions must be between 1 and ${model.config.context}')
 	}
-	cache := new_cache(model.config, positions)!
-	backend := new_projector(model.backend)!
+	cache := new_cache(model.config, positions, model.options.max_cache_bytes)!
+	backend := new_projector(model.options.backend)!
 	model.live_contexts++
 	return &Context{ capacity: positions, model: model, cache: cache, backend: backend }
 }

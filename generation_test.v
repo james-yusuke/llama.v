@@ -21,10 +21,21 @@ fn test_select_automatic_or_fixed_generation() ! {
 }
 
 fn test_select_projection_backend() ! {
-	assert parse_options(['-m', 'model.gguf'])!.backend == .cpu
-	assert parse_options(['-m', 'model.gguf', '--gpu'])!.backend == .gpu
-	assert parse_options(['-m', 'model.gguf', '--backend', 'vulkan'])!.backend == .vulkan
-	assert parse_options(['-m', 'model.gguf', '--gpu', '--backend', 'cuda'])!.backend == .cuda
+	assert parse_options(['-m', 'model.gguf'])!.engine.backend == .cpu
+	assert parse_options(['-m', 'model.gguf', '--gpu'])!.engine.backend == .gpu
+	assert parse_options(['-m', 'model.gguf', '--backend', 'vulkan'])!.engine.backend == .vulkan
+	assert parse_options(['-m', 'model.gguf', '--gpu', '--backend', 'cuda'])!.engine.backend == .cuda
+}
+
+fn test_model_budgets_in_mib() ! {
+	defaults := parse_options(['-m', 'model.gguf'])!
+	assert defaults.engine.max_model_bytes == u64(12) * 1024 * 1024 * 1024
+	opts := parse_options(['-m', 'model.gguf', '--model-budget-mib', '16384', '--host-weight-budget-mib',
+		'512', '--gpu-budget-mib', '8192', '--cache-budget-mib', '32'])!
+	assert opts.engine.max_model_bytes == u64(16384) * 1024 * 1024
+	assert opts.engine.max_decoded_weight_bytes == u64(512) * 1024 * 1024
+	assert opts.engine.max_gpu_weight_bytes == u64(8192) * 1024 * 1024
+	assert opts.engine.max_cache_bytes == u64(32) * 1024 * 1024
 }
 
 fn test_answer_output_stops_a_repeated_phrase() {

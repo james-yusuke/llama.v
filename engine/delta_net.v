@@ -58,7 +58,7 @@ fn load_delta_layer(g &Gguf, prefix string, dim int, c DeltaConfig) !&DeltaLayer
 	channels := c.channels()
 	info := g.tensor_info(prefix + 'ssm_conv1d.weight', [c.kernel, channels])!
 	mut conv := []f32{len: c.kernel * channels}
-	decode_weights(g.tensor_bytes(info), info.kind, mut conv)
+	decode_weights(info.bytes(0, info.size)!, info.kind, mut conv)
 	return &DeltaLayer{
 		qkv:   g.matrix(prefix + 'attn_qkv.weight', channels, dim)!
 		gate:  g.matrix(prefix + 'attn_gate.weight', inner, dim)!

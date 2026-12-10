@@ -59,9 +59,9 @@ pub struct Model {
 	classifier &WeightMatrix = unsafe { nil }
 	layers     []Layer
 	rope_freq  []f64
+	options    ModelOptions
 mut:
-	mapping       ModelMapping
-	backend       Backend
+	mappings      []ModelMapping
 	lifecycle     &sync.Mutex = sync.new_mutex()
 	live_contexts int
 	closed        bool
@@ -147,12 +147,12 @@ fn read_config(g &Gguf, architecture string) !Config {
 	}
 }
 
-fn load_model(g &Gguf, gpu bool) !Model {
+fn load_model(g &Gguf, options ModelOptions) !Model {
 	architecture := g.value[string]('general.architecture')!
 	if architecture !in ['llama', 'qwen2', 'qwen3', 'qwen3moe', 'qwen35'] {
 		return error('unsupported model architecture: ${architecture}')
 	}
-	g.check_weight_budget(gpu)!
+	g.check_weight_budget(options)!
 	c := read_config(g, architecture)!
 	tokenizer := new_tokenizer(g)!
 	vocab_size := tokenizer.tokens.len
@@ -208,6 +208,7 @@ fn load_model(g &Gguf, gpu bool) !Model {
 		classifier: classifier
 		layers:     layers
 		rope_freq:  rope_freq
+		options:    options
 	}
 }
 
@@ -241,7 +242,7 @@ mut:
 	recurrent []DeltaState
 }
 
-const cache_element_limit = i64(128 * 1024 * 1024 / sizeof(f32))
+const cache_byte_limit = u64(128) * 1024 * 1024
 
 fn (c Config) cache_elements() (i64, i64) {
 	attention_layers := if c.delta.interval > 0 { c.layers / c.delta.interval } else { c.layers }
@@ -249,21 +250,23 @@ fn (c Config) cache_elements() (i64, i64) {
 	return i64(attention_layers) * c.kv_size, recurrent_elements
 }
 
-fn (c Config) max_cache_positions() i64 {
+fn (c Config) max_cache_positions(max_bytes u64) i64 {
 	per_position, recurrent := c.cache_elements()
-	if recurrent > cache_element_limit {
+	element_limit := i64(max_bytes / sizeof(f32))
+	if recurrent > element_limit {
 		return 0
 	}
 	return if per_position == 0 {
 		i64(c.context)
 	} else {
-		(cache_element_limit - recurrent) / (2 * per_position)
+		math.min(i64(c.context), math.min(i64(max_int) / per_position,
+			(element_limit - recurrent) / (2 * per_position)))
 	}
 }
 
-fn new_cache(c Config, positions int) !KvCache {
-	if i64(positions) > c.max_cache_positions() {
-		return error('inference cache exceeds 128 MiB; choose a smaller --ctx-size')
+fn new_cache(c Config, positions int, max_bytes u64) !KvCache {
+	if i64(positions) > c.max_cache_positions(max_bytes) {
+		return error('inference cache exceeds the model cache capacity with a ${max_bytes}-byte budget; choose a smaller --ctx-size')
 	}
 	per_position, _ := c.cache_elements()
 	elements := per_position * positions

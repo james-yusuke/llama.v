@@ -61,16 +61,16 @@ fn test_delta_state_tracks_previous_tokens() {
 }
 
 fn test_bundled_model_matches_llama_cpp_greedy_generation() ! {
-	mut mapping := map_model(os.join_path(@VMODROOT, 'models', 'stories260K.gguf'))!
+	mut mapping := map_model(os.join_path(@VMODROOT, 'models', 'stories260K.gguf'), model_byte_limit)!
 	defer {
 		mapping.close()
 	}
 	g := read_gguf_region(mapping.data, mapping.size)!
-	model := load_model(&g, false)!
+	model := load_model(&g, ModelOptions{})!
 	prompt := model.tokenizer.encode('Once upon a time', 16)!
 	steps := 8
 	context := prompt.len + steps - 1
-	mut cache := new_cache(model.config, context)!
+	mut cache := new_cache(model.config, context, cache_byte_limit)!
 	mut backend := Projector(CpuProjector{})
 	mut logits := []f32{}
 	for position, id in prompt {
@@ -93,9 +93,9 @@ fn test_weight_budget_keeps_quantized_matrices_packed_on_vulkan() ! {
 	count := f32_weight_byte_limit / 8 + 2 * quant_block_size
 	matrix := TensorInfo{
 		shape: [quant_block_size, count / (2 * quant_block_size), 2]
-		count: count
+		count: u64(count)
 		kind:  .q8_0
-		size:  count / quant_block_size * q8_block_bytes
+		size:  u64(count / quant_block_size * q8_block_bytes)
 	}
 	g := Gguf{
 		tensors: {
@@ -103,15 +103,15 @@ fn test_weight_budget_keeps_quantized_matrices_packed_on_vulkan() ! {
 			'second': matrix
 		}
 	}
-	g.check_weight_budget(false)!
-	g.check_weight_budget(true)!
+	g.check_weight_budget(ModelOptions{})!
+	g.check_weight_budget(backend: .vulkan)!
 }
 
 fn test_vulkan_weight_budget_counts_packed_bytes_and_f16_expansion() ! {
 	count := f32_weight_byte_limit / 4
-	dense := TensorInfo{ shape: [32, count / 32], count: count, kind: .fp16, size: count * 2 }
+	dense := TensorInfo{ shape: [32, count / 32], count: u64(count), kind: .fp16, size: u64(count * 2) }
 	rows := f32_weight_byte_limit / (2 * q8_block_bytes)
-	packed := TensorInfo{ shape: [32, rows, 2], count: 64 * rows, kind: .q8_0, size: 2 * q8_block_bytes * rows }
+	packed := TensorInfo{ shape: [32, rows, 2], count: u64(64 * rows), kind: .q8_0, size: u64(2 * q8_block_bytes * rows) }
 	mut tensors := {
 		'dense': dense
 	}
@@ -119,9 +119,9 @@ fn test_vulkan_weight_budget_counts_packed_bytes_and_f16_expansion() ! {
 		tensors['packed.${i}'] = packed
 	}
 	g := Gguf{ tensors: tensors }
-	g.check_weight_budget(false)!
+	g.check_weight_budget(ModelOptions{})!
 	mut rejected := false
-	g.check_weight_budget(true) or {
+	g.check_weight_budget(backend: .vulkan) or {
 		assert err.msg().contains('GPU weight data exceeds')
 		rejected = true
 	}

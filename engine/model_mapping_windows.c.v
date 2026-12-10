@@ -1,25 +1,30 @@
 module engine
 
-import os
-
 #include <windows.h>
+
+fn C.GetFileSizeEx(file voidptr, size voidptr) int
 
 struct ModelMapping {
 	data &u8 = unsafe { nil }
 	size u64
 }
 
-fn map_model(path string) !ModelMapping {
-	size := os.file_size(path)
-	if size == 0 || size > model_byte_limit || u64(uint(size)) != size {
-		return error('GGUF file size is outside the supported 12 GiB range')
-	}
+fn map_model(path string, remaining u64) !ModelMapping {
 	file := C.CreateFileW(path.to_wide(), C.GENERIC_READ, C.FILE_SHARE_READ, unsafe { nil },
 		C.OPEN_EXISTING, C.FILE_ATTRIBUTE_NORMAL, unsafe { nil })
 	if file == voidptr(-1) {
 		return error('could not open GGUF file ${path}')
 	}
 	defer { C.CloseHandle(file) }
+	mut file_size := i64(0)
+	if C.GetFileSizeEx(file, voidptr(&file_size)) == 0 || file_size <= 0
+		|| u64(uint(file_size)) != u64(file_size) {
+		return error('invalid GGUF file size: ${path}')
+	}
+	size := u64(file_size)
+	if size > remaining {
+		return error('GGUF file exceeds the remaining model budget of ${remaining} bytes: ${path}')
+	}
 	mapping := C.CreateFileMappingW(file, unsafe { nil }, C.PAGE_READONLY, 0, 0, unsafe { nil })
 	if isnil(mapping) {
 		return error('could not create mapping for GGUF file ${path}')
