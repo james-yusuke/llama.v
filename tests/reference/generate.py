@@ -23,6 +23,8 @@ CASES = [
      "Write 123456 in English. 日本語は？\n", 64),
     ("lfm2", "LFM2-350M-Q4_0.gguf", "8e3ebc1c608dc8683adf8c3b3e6a40e2f4eab22aa33b908bff2ac03a1c16d796",
      "<|im_start|>user\nWhat is 2+2?<|im_end|>\n<|im_start|>assistant\n", 128),
+    ("gpt2", "distilgpt2.Q4_K_S.gguf", "ee814e32dc211e5327e7294980a9f42893b03e06c50ee3e3d7c1f70590b183cb",
+     "In 2024, we're writing 123456 in English.\nThe number is", 64),
 ]
 INFILL_CODER = (
     "Qwen2.5-Coder-0.5B-Q4_0.gguf", "04ec983399a8d71f858d0fbe1f125aabacfe0b240dadd80bef5c11c5f3d79a42",

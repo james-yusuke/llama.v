@@ -40,38 +40,46 @@ fn (c Config) rope_frequencies() []f64 {
 }
 
 struct AttentionWeights {
-	wq     &WeightMatrix = unsafe { nil }
-	wk     &WeightMatrix = unsafe { nil }
-	wv     &WeightMatrix = unsafe { nil }
-	q_bias []f32
-	k_bias []f32
-	v_bias []f32
-	q_norm []f32
-	k_norm []f32
-	wo     &WeightMatrix = unsafe { nil }
+	wq       &WeightMatrix = unsafe { nil }
+	wk       &WeightMatrix = unsafe { nil }
+	wv       &WeightMatrix = unsafe { nil }
+	wqkv     &WeightMatrix = unsafe { nil }
+	qkv_bias []f32
+	q_bias   []f32
+	k_bias   []f32
+	v_bias   []f32
+	q_norm   []f32
+	k_norm   []f32
+	wo       &WeightMatrix = unsafe { nil }
+	o_bias   []f32
 }
 
 struct Layer {
-	attn_norm  []f32
-	attention  AttentionWeights
-	delta      &DeltaLayer     = unsafe { nil }
-	short_conv &ShortConvLayer = unsafe { nil }
-	ffn_norm   []f32
-	ffn        FeedForward
+	attn_norm      []f32
+	attn_norm_bias []f32
+	attention      AttentionWeights
+	delta          &DeltaLayer     = unsafe { nil }
+	short_conv     &ShortConvLayer = unsafe { nil }
+	ffn_norm       []f32
+	ffn_norm_bias  []f32
+	ffn            FeedForward
 }
 
 @[heap; noinit]
 pub struct Model {
-	arch       string
-	config     Config
-	tokenizer  Tokenizer
-	embedding  &WeightMatrix = unsafe { nil }
-	norm       []f32
-	classifier &WeightMatrix = unsafe { nil }
-	layers     []Layer
-	rope_freq  []f64
-	options    ModelOptions
-	shapes     map[string][]int
+	arch               string
+	config             Config
+	tokenizer          Tokenizer
+	embedding          &WeightMatrix = unsafe { nil }
+	position_embedding &WeightMatrix = unsafe { nil }
+	norm               []f32
+	norm_bias          []f32
+	classifier         &WeightMatrix = unsafe { nil }
+	classifier_bias    []f32
+	layers             []Layer
+	rope_freq          []f64
+	options            ModelOptions
+	shapes             map[string][]int
 mut:
 	mappings      []ModelMapping
 	lora_budget   ModelOptions
@@ -93,7 +101,9 @@ fn read_config(g &Gguf, architecture string) !Config {
 		ShortConvConfig{}, g.optional[u32]('${architecture}.attention.head_count_kv', heads)!
 	}
 	context := g.value[u32]('${architecture}.context_length')!
-	epsilon := g.value[f32]('${architecture}.attention.layer_norm_rms_epsilon')!
+	is_gpt2 := architecture == 'gpt2'
+	epsilon_suffix := if is_gpt2 { 'layer_norm_epsilon' } else { 'layer_norm_rms_epsilon' }
+	epsilon := g.value[f32]('${architecture}.attention.${epsilon_suffix}')!
 	rope_base := g.optional[f32]('${architecture}.rope.freq_base', 10000)!
 	if dim == 0 || dim > 8192 || heads == 0 || kv_heads == 0 || heads % kv_heads != 0
 		|| layers == 0 || layers > 128 || context == 0
@@ -107,7 +117,7 @@ fn read_config(g &Gguf, architecture string) !Config {
 	rope_width := g.optional[u32]('${architecture}.rope.dimension_count', head_size)!
 	q_size := u64(head_size) * heads
 	if head_size == 0 || head_size % 2 != 0 || q_size > u64(f32_weight_byte_limit / 4) / dim
-		|| (architecture in ['llama', 'qwen2', 'lfm2'] && q_size != dim)
+		|| (architecture in ['llama', 'qwen2', 'lfm2', 'gpt2'] && q_size != dim)
 		|| rope_width == 0 || rope_width > head_size || rope_width % 2 != 0
 		|| (!is_qwen35 && rope_width != head_size)
 		|| g.optional[u32]('${architecture}.attention.value_length', dim / heads)! != head_size
@@ -158,7 +168,7 @@ fn read_config(g &Gguf, architecture string) !Config {
 		pooling:      g.optional[u32]('${architecture}.pooling_type', 0)!
 		epsilon:      epsilon
 		rope_base:    rope_base
-		rope_width:   int(rope_width)
+		rope_width:   if is_gpt2 { 0 } else { int(rope_width) }
 		rope_layout:  if architecture == 'llama' { .interleaved } else { .split_half }
 		expert_count: int(expert_count)
 		experts_used: int(experts_used)
@@ -170,7 +180,7 @@ fn read_config(g &Gguf, architecture string) !Config {
 
 fn load_model(g &Gguf, options ModelOptions) !Model {
 	architecture := g.value[string]('general.architecture')!
-	if architecture !in ['llama', 'qwen2', 'qwen3', 'qwen3moe', 'qwen35', 'lfm2'] {
+	if architecture !in ['llama', 'qwen2', 'qwen3', 'qwen3moe', 'qwen35', 'lfm2', 'gpt2'] {
 		return error('unsupported model architecture: ${architecture}')
 	}
 	lora_budget := g.check_weight_budget(options)!
@@ -178,13 +188,22 @@ fn load_model(g &Gguf, options ModelOptions) !Model {
 	tokenizer := new_tokenizer(g)!
 	vocab_size := tokenizer.tokens.len
 	embedding := g.matrix('token_embd.weight', vocab_size, c.dim)!
+	is_gpt2 := architecture == 'gpt2'
+	position_embedding := if is_gpt2 {
+		g.matrix('position_embd.weight', c.context, c.dim)!
+	} else {
+		&WeightMatrix(unsafe { nil })
+	}
 	norm_name := if architecture == 'lfm2' {
 		'token_embd_norm.weight'
 	} else {
 		'output_norm.weight'
 	}
 	norm := g.vector(norm_name, c.dim)!
+	norm_bias := if is_gpt2 { g.vector('output_norm.bias', c.dim)! } else { []f32{} }
 	has_output := 'output.weight' in g.tensors
+	has_output_bias := is_gpt2 && 'output.bias' in g.tensors
+	classifier_bias := if has_output_bias { g.vector('output.bias', vocab_size)! } else { []f32{} }
 	classifier := if has_output {
 		g.matrix('output.weight', vocab_size, c.dim)!
 	} else {
@@ -195,7 +214,7 @@ fn load_model(g &Gguf, options ModelOptions) !Model {
 	has_attention_bias := architecture == 'qwen2'
 	has_qk_norm := architecture in ['qwen3', 'qwen3moe', 'qwen35', 'lfm2']
 	dense_attention_count := 4 + 3 * int(has_attention_bias) + 2 * int(has_qk_norm)
-	mut expected_count := 2 + int(has_output)
+	mut expected_count := 2 + int(has_output) + 2 * int(is_gpt2) + int(has_output_bias)
 	mut rope_freq := c.rope_frequencies()
 	if architecture == 'llama' && 'rope_freqs.weight' in g.tensors {
 		factors := g.vector('rope_freqs.weight', rope_freq.len)!
@@ -219,26 +238,42 @@ fn load_model(g &Gguf, options ModelOptions) !Model {
 		} else {
 			dense_attention_count
 		}
-		expected_count += attention_count + 5 + int(c.expert_count > 0)
+		expected_count += if is_gpt2 { 12 } else { attention_count + 5 + int(c.expert_count > 0) }
 		layers << Layer{
-			attn_norm:  g.vector(prefix + 'attn_norm.weight', c.dim)!
-			attention:  if recurrent || convolution {
+			attn_norm:      g.vector(prefix + 'attn_norm.weight', c.dim)!
+			attn_norm_bias: if is_gpt2 {
+				g.vector(prefix + 'attn_norm.bias', c.dim)!
+			} else {
+				[]f32{}
+			}
+			attention:      if recurrent || convolution {
 				AttentionWeights{}
+			} else if is_gpt2 {
+				load_gpt2_attention(g, prefix, c)!
 			} else {
 				load_attention(g, prefix, c, has_attention_bias, has_qk_norm)!
 			}
-			delta:      if recurrent {
+			delta:          if recurrent {
 				load_delta_layer(g, prefix, c.dim, c.delta)!
 			} else {
 				unsafe { nil }
 			}
-			short_conv: if convolution {
+			short_conv:     if convolution {
 				load_short_conv(g, prefix, c.dim, c.short_conv.kernel)!
 			} else {
 				unsafe { nil }
 			}
-			ffn_norm:   g.vector(prefix + ffn_norm_name, c.dim)!
-			ffn:        load_feed_forward(g, prefix, c)!
+			ffn_norm:       g.vector(prefix + ffn_norm_name, c.dim)!
+			ffn_norm_bias:  if is_gpt2 {
+				g.vector(prefix + 'ffn_norm.bias', c.dim)!
+			} else {
+				[]f32{}
+			}
+			ffn:            if is_gpt2 {
+				load_gpt2_feed_forward(g, prefix, c)!
+			} else {
+				load_feed_forward(g, prefix, c)!
+			}
 		}
 	}
 	if g.tensors.len != expected_count {
@@ -249,17 +284,20 @@ fn load_model(g &Gguf, options ModelOptions) !Model {
 		shapes[name] = tensor.shape
 	}
 	return Model{
-		arch:        architecture
-		config:      c
-		tokenizer:   tokenizer
-		embedding:   embedding
-		norm:        norm
-		classifier:  classifier
-		layers:      layers
-		rope_freq:   rope_freq
-		options:     options
-		shapes:      shapes
-		lora_budget: lora_budget
+		arch:               architecture
+		config:             c
+		tokenizer:          tokenizer
+		embedding:          embedding
+		position_embedding: position_embedding
+		norm:               norm
+		norm_bias:          norm_bias
+		classifier:         classifier
+		classifier_bias:    classifier_bias
+		layers:             layers
+		rope_freq:          rope_freq
+		options:            options
+		shapes:             shapes
+		lora_budget:        lora_budget
 	}
 }
 
@@ -431,7 +469,7 @@ fn attention(query []f32, keys []f32, values []f32, c Config, position int) []f3
 }
 
 fn (layer &AttentionWeights) project(normed []f32, c Config, position int, context int, cache_index int, cosine []f32, sine []f32, mut cache KvCache, mut backend Projector) ![]f32 {
-	mut q := backend.project(layer.wq, normed)!
+	mut q, mut k, v := layer.project_qkv(normed, c, mut backend)!
 	mut gate := []f32{}
 	if c.delta.interval > 0 {
 		// Qwen3.5 stores query and output gate consecutively within each head.
@@ -444,15 +482,6 @@ fn (layer &AttentionWeights) project(normed []f32, c Config, position int, conte
 			}
 		}
 		q = unsafe { q[..c.q_size] }
-	}
-	mut k := backend.project(layer.wk, normed)!
-	mut v := backend.project(layer.wv, normed)!
-	for j, bias in layer.q_bias {
-		q[j] += bias
-	}
-	for j, bias in layer.k_bias {
-		k[j] += bias
-		v[j] += layer.v_bias[j]
 	}
 	if layer.q_norm.len > 0 {
 		rms_norm_heads(mut q, layer.q_norm, c.epsilon)
@@ -472,7 +501,9 @@ fn (layer &AttentionWeights) project(normed []f32, c Config, position int, conte
 	for i, value in gate {
 		attended[i] *= sigmoid(value)
 	}
-	return backend.project(layer.wo, attended)
+	mut output := backend.project(layer.wo, attended)!
+	add_bias(mut output, layer.o_bias)
+	return output
 }
 
 fn (m &Model) forward(id int, position int, context int, need_logits bool, mut cache KvCache, mut backend ProjectorHandle) ![]f32 {
@@ -480,12 +511,17 @@ fn (m &Model) forward(id int, position int, context int, need_logits bool, mut c
 	if !need_logits {
 		return []f32{}
 	}
-	return backend.project(m.classifier, embedding)
+	mut logits := backend.project(m.classifier, embedding)!
+	add_bias(mut logits, m.classifier_bias)
+	return logits
 }
 
 fn (m &Model) forward_embedding(id int, position int, context int, need_output bool, mut cache KvCache, mut backend ProjectorHandle) ![]f32 {
 	c := m.config
 	mut x := backend.embedding(m.embedding, id)!
+	if !isnil(m.position_embedding) {
+		float32.axpy_unitary(1, m.position_embedding.row(position), mut x)
+	}
 	mut cosine := []f32{len: m.rope_freq.len}
 	mut sine := []f32{len: m.rope_freq.len}
 	for i, freq in m.rope_freq {
@@ -496,7 +532,7 @@ fn (m &Model) forward_embedding(id int, position int, context int, need_output b
 
 	mut attention_index := 0
 	for index, layer in m.layers {
-		normed := rms_norm(x, layer.attn_norm, c.epsilon)
+		normed := normalize(x, layer.attn_norm, layer.attn_norm_bias, c.epsilon)
 		projected := if c.delta.recurrent(index) {
 			layer.delta.project(normed, c.delta, c.epsilon, mut cache.recurrent[index], mut backend)!
 		} else if c.short_conv.recurrent(index) {
@@ -509,10 +545,11 @@ fn (m &Model) forward_embedding(id int, position int, context int, need_output b
 		}
 		float32.axpy_unitary(1.0, projected, mut x)
 
-		ffn_input := rms_norm(x, layer.ffn_norm, c.epsilon)
+		ffn_input := normalize(x, layer.ffn_norm, layer.ffn_norm_bias, c.epsilon)
 		ffn := layer.ffn
 		down := match ffn {
 			DenseFfn { ffn.project(ffn_input, mut backend)! }
+			GeluFfn { ffn.project(ffn_input, mut backend)! }
 			MoeFfn { ffn.project(ffn_input, c, mut backend)! }
 		}
 		float32.axpy_unitary(1.0, down, mut x)
@@ -524,5 +561,5 @@ fn (m &Model) forward_embedding(id int, position int, context int, need_output b
 	if !need_output {
 		return []f32{}
 	}
-	return rms_norm(x, m.norm, c.epsilon)
+	return normalize(x, m.norm, m.norm_bias, c.epsilon)
 }

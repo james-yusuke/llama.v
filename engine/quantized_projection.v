@@ -280,3 +280,38 @@ fn project_quantized_with_workers(data []u8, kind WeightKind, input []f32, mut o
 		}
 	})!
 }
+
+// The pinned CPU K-quantized matvec rounds activations to Q8_K. Expand the
+// rounded values for the shared F32-input CPU and GPU kernels.
+fn projection_activations(kind WeightKind, input []f32) []f32 {
+	if kind !in [.q4_k, .q5_k, .q6_k] || input.len % kind.block_elements() != 0 {
+		return input
+	}
+	width := kind.block_elements()
+	mut rounded := []f32{len: input.len}
+	for start := 0; start < input.len; start += width {
+		mut peak := f32(0)
+		for i in start .. start + width {
+			value := input[i]
+			if math.is_nan(value) || math.is_inf(value, 0) {
+				return input
+			}
+			if math.abs(value) > math.abs(peak) {
+				peak = value
+			}
+		}
+		if peak == 0 {
+			continue
+		}
+		inverse := f32(-127) / peak
+		if math.is_inf(inverse, 0) {
+			return input
+		}
+		scale := 1 / inverse
+		for i in start .. start + width {
+			quant := math.round_to_even(f32(inverse * input[i]))
+			rounded[i] = f32(math.min(127, quant)) * scale
+		}
+	}
+	return rounded
+}

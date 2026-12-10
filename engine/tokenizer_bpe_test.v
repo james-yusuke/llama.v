@@ -27,11 +27,22 @@ fn test_smollm_pretokenization_boundaries() {
 	text := "It's  42\t日本 😀\r\n"
 	mut chunks := []string{}
 	for start := 0; start < text.len; {
-		end := smollm_chunk_end(text, start)
+		end := gpt2_chunk_end(text, start, true)
 		chunks << text[start..end]
 		start = end
 	}
 	assert chunks == ['It', "'s", '  ', '4', '2', '\t', '日本', ' 😀', '\r\n']
+}
+
+fn test_gpt2_pretokenization_keeps_numeric_runs() {
+	text := "It's  42\t日本 😀\r\n"
+	mut chunks := []string{}
+	for start := 0; start < text.len; {
+		end := gpt2_chunk_end(text, start, false)
+		chunks << text[start..end]
+		start = end
+	}
+	assert chunks == ['It', "'s", ' ', ' 42', '\t', '日本', ' 😀', '\r\n']
 }
 
 fn test_qwen2_pretokenization_boundaries() {

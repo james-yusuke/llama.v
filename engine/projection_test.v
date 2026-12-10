@@ -174,3 +174,16 @@ fn test_parallel_quantized_projections_match_serial_bit_for_bit() ! {
 		assert actual == serial
 	}
 }
+
+fn test_k_quantized_projections_round_q8_k_activations() {
+	mut input := []f32{len: 3 * 256}
+	input[0], input[1], input[2], input[3] = -127, 0.5, 1.5, -2.5
+	input[256], input[257], input[258], input[259] = 254, 1, 3, -5
+	for kind in [WeightKind.q4_k, .q5_k, .q6_k] {
+		values := projection_activations(kind, input)
+		assert values[..4] == [f32(-127), 0, 2, -2]
+		assert values[256..260] == [f32(254), 0, 4, -4]
+		assert values[512..].all(it == 0)
+	}
+	assert projection_activations(.q4_0, input) == input
+}

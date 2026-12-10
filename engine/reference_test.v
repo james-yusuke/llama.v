@@ -99,7 +99,13 @@ fn compare_reference(name string, models string, logit_budget ?f32) ! {
 	assert spec.tokens.len > 0 && spec.frames.len > 0
 	path := os.join_path(models, spec.file)
 	assert reference_digest(path)! == spec.sha256
-	backend := if os.getenv('LLAMA_V_TEST_METAL') == '1' { Backend.metal } else { Backend.cpu }
+	backend := if os.getenv('LLAMA_V_TEST_METAL') == '1' {
+		Backend.metal
+	} else if os.getenv('LLAMA_V_TEST_VULKAN') == '1' {
+		Backend.vulkan
+	} else {
+		Backend.cpu
+	}
 	mut model := open_model(path, backend: backend)!
 	defer { model.close() or { panic(err) } }
 	prompt := model.tokenize(spec.prompt, spec.context)!
@@ -118,8 +124,10 @@ fn compare_reference(name string, models string, logit_budget ?f32) ! {
 	mut mismatches := 0
 	for i, frame in spec.frames {
 		assert frame.scores.len > 0
-		if sample(mut logits, 0)! != frame.next {
+		actual := sample(mut logits, 0)!
+		if actual != frame.next {
 			mismatches++
+			eprintln('${name} frame ${i}: expected ${frame.next}, got ${actual}; V logits ${logits[frame.next]} and ${logits[actual]}')
 		}
 		for score in frame.scores {
 			delta := f32(math.abs(logits[score.id] - score.logit))
@@ -132,11 +140,11 @@ fn compare_reference(name string, models string, logit_budget ?f32) ! {
 			logits = context.decode([frame.next])!
 		}
 	}
-	assert mismatches == 0
 	if limit := logit_budget {
 		assert max_error <= limit, '${name}: max logit error ${max_error} exceeds ${limit}'
-		eprintln('${name}: max logit error ${max_error}, ${spec.frames.len} greedy IDs matched')
+		eprintln('${name}: max logit error ${max_error}, ${spec.frames.len - mismatches}/${spec.frames.len} greedy IDs matched')
 	}
+	assert mismatches == 0
 }
 
 fn test_stories_matches_pinned_llama_cpp() ! {
@@ -160,5 +168,11 @@ fn test_llama32_reference() ! {
 fn test_lfm2_reference() ! {
 	if os.getenv('LLAMA_V_LFM2_PARITY') == '1' {
 		compare_reference('lfm2', os.join_path(@VMODROOT, 'models'), f32(0.35))!
+	}
+}
+
+fn test_gpt2_reference() ! {
+	if os.getenv('LLAMA_V_GPT2_PARITY') == '1' {
+		compare_reference('gpt2', os.join_path(@VMODROOT, 'models'), f32(1.0))!
 	}
 }

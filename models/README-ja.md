@@ -10,7 +10,7 @@ flowchart LR
     choose{"何を試す？"}
     choose -->|"すぐ試す"| tiny["stories260K（同梱）"]
     choose -->|"物語の続きを生成"| stories["stories15M または stories42M"]
-    choose -->|"文章の続きを生成"| base["SmolLM2-135M"]
+    choose -->|"文章の続きを生成"| base["SmolLM2-135M<br/>DistilGPT2"]
     choose -->|"質問への回答を生成"| chat["SmolLM2-135M-Instruct<br/>Qwen2.5-0.5B-Instruct<br/>Llama 3.2 1B Instruct"]
     choose -->|"コードの穴を埋める"| coder["Qwen2.5-Coder-0.5B"]
     choose -->|"小型の畳み込みモデル"| lfm["LFM2-350M"]
@@ -26,6 +26,7 @@ flowchart LR
 | `stories15M.gguf` | F32 | 98.4 MB |
 | `llama2.c-stories42M.Q8_0.gguf` | Q8_0 | 62.5 MB |
 | `SmolLM2-135M.Q8_0.gguf` | Q8_0 | 144.8 MB |
+| `distilgpt2.Q4_K_S.gguf` | Q4_K_S | 82.4 MB |
 | `SmolLM2-135M-Instruct-Q8_0.gguf` | Q8_0 | 144.8 MB |
 | `qwen2.5-0.5b-instruct-q4_0.gguf` | Q4_0 | 428.7 MB |
 | `Qwen2.5-Coder-0.5B-Q4_0.gguf` | Q4_0 | 353.0 MB |
@@ -43,6 +44,21 @@ flowchart LR
 ## 取得と実行
 
 `llama-v` をビルドしてから、プロジェクトのルートで実行します。クイックスタートでは同梱の `stories260K` を使います。[ビルドとクイックスタート](../README-ja.md#cpu-で実行)
+
+<details>
+<summary>DistilGPT2 で文章の続きを生成</summary>
+
+```sh
+revision=b41ee4e4e4949dba1b3bed4f89a87198b82f851b
+file=distilgpt2.Q4_K_S.gguf
+curl -fL "https://huggingface.co/QuantFactory/distilgpt2-GGUF/resolve/$revision/$file" \
+  -o "models/$file"
+printf '%s  %s\n' ee814e32dc211e5327e7294980a9f42893b03e06c50ee3e3d7c1f70590b183cb "models/$file" \
+  | shasum -a 256 -c -
+./llama-v -m "models/$file" -c 64 -n 16 -p 'The history of computing began'
+```
+
+</details>
 
 <details>
 <summary>Qwen2.5-Coder-0.5B でコードの穴を埋める</summary>
@@ -249,6 +265,8 @@ curl -fL "https://huggingface.co/bartowski/DeepSeek-R1-Distill-Qwen-1.5B-GGUF/re
 </details>
 
 ## 出典とライセンス
+
+- **DistilGPT2** の元モデルと QuantFactory の GGUF は Apache-2.0 です。 [元モデル](https://huggingface.co/distilbert/distilgpt2) · [固定版 GGUF](https://huggingface.co/QuantFactory/distilgpt2-GGUF/blob/b41ee4e4e4949dba1b3bed4f89a87198b82f851b/distilgpt2.Q4_K_S.gguf)
 
 - **LFM2-350M** は Liquid AI の LFM 1.0 ライセンスで配布されています。検証した SHA-256 は `8e3ebc1c608dc8683adf8c3b3e6a40e2f4eab22aa33b908bff2ac03a1c16d796` です。 [GGUF](https://huggingface.co/LiquidAI/LFM2-350M-GGUF/blob/8fdc9d526b7ed346b19257551b05816c7912ecc2/LFM2-350M-Q4_0.gguf) · [ライセンス](https://huggingface.co/LiquidAI/LFM2-350M/blob/main/LICENSE)
 

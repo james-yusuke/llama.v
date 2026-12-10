@@ -5,6 +5,7 @@ import strings
 
 enum BpePreTokenizer {
 	smollm
+	gpt2
 	qwen2
 	qwen35
 	llama3
@@ -22,6 +23,7 @@ fn new_bpe_tokenizer(g &Gguf, tokens []string, types []i32) !Tokenizer {
 	pre_name := g.value[string]('tokenizer.ggml.pre')!
 	pre := match pre_name {
 		'smollm' { BpePreTokenizer.smollm }
+		'gpt-2' { BpePreTokenizer.gpt2 }
 		'qwen2', 'deepseek-r1-qwen' { BpePreTokenizer.qwen2 }
 		'qwen35' { BpePreTokenizer.qwen35 }
 		'llama3', 'llama-v3', 'llama-bpe', 'lfm2' { BpePreTokenizer.llama3 }
@@ -135,7 +137,7 @@ fn (t &Tokenizer) append_bpe(prompt string, bpe &BpeVocabulary, context int, par
 fn (t &Tokenizer) append_bpe_text(text string, bpe &BpeVocabulary, context int, mut ids []int) ! {
 	for start := 0; start < text.len; {
 		end := match bpe.pre {
-			.smollm { smollm_chunk_end(text, start) }
+			.smollm, .gpt2 { gpt2_chunk_end(text, start, bpe.pre == .smollm) }
 			.qwen2 { qwen2_chunk_end(text, start) }
 			.qwen35 { bpe_chunk_end(text, start, true, 1) }
 			.llama3 { bpe_chunk_end(text, start, false, 3) }
@@ -192,13 +194,13 @@ fn contraction_end(text string, start int, case_insensitive bool) int {
 	return start
 }
 
-// SmolLM splits individual numbers first, then applies GPT-2-style splits.
-// A single ASCII space can join a following word or punctuation run.
-fn smollm_chunk_end(text string, start int) int {
+// A single ASCII space can join a following word, number or punctuation run.
+// SmolLM splits individual numbers before applying these GPT-2-style rules.
+fn gpt2_chunk_end(text string, start int, split_numbers bool) int {
 	first, width := utf8.decode_rune_at(text, start)
 	mut end := start + width
 	mut class := character_class(first)
-	if class == .number {
+	if split_numbers && class == .number {
 		return end
 	}
 	if first == `'` {
@@ -218,7 +220,7 @@ fn smollm_chunk_end(text string, start int) int {
 			last_space = end
 			end += size
 		}
-		if end == text.len || class == .number {
+		if end == text.len || (split_numbers && class == .number) {
 			return end
 		}
 		// The whitespace pattern leaves the final space before non-whitespace.

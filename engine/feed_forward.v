@@ -3,7 +3,7 @@ module engine
 import math
 import vsl.float.float32
 
-type FeedForward = DenseFfn | MoeFfn
+type FeedForward = DenseFfn | GeluFfn | MoeFfn
 
 struct DenseFfn {
 	gate &WeightMatrix = unsafe { nil }

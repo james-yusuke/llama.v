@@ -10,7 +10,7 @@ flowchart LR
     choose{"What do you want to try?"}
     choose -->|"Quick start"| tiny["stories260K (bundled)"]
     choose -->|"Story completion"| stories["stories15M or stories42M"]
-    choose -->|"Text completion"| base["SmolLM2-135M"]
+    choose -->|"Text completion"| base["SmolLM2-135M<br/>DistilGPT2"]
     choose -->|"Answer a prompt"| chat["SmolLM2-135M-Instruct<br/>Qwen2.5-0.5B-Instruct<br/>Llama 3.2 1B Instruct"]
     choose -->|"Fill a code gap"| coder["Qwen2.5-Coder-0.5B"]
     choose -->|"Try a small convolutional model"| lfm["LFM2-350M"]
@@ -26,6 +26,7 @@ flowchart LR
 | `stories15M.gguf` | F32 | 98.4 MB |
 | `llama2.c-stories42M.Q8_0.gguf` | Q8_0 | 62.5 MB |
 | `SmolLM2-135M.Q8_0.gguf` | Q8_0 | 144.8 MB |
+| `distilgpt2.Q4_K_S.gguf` | Q4_K_S | 82.4 MB |
 | `SmolLM2-135M-Instruct-Q8_0.gguf` | Q8_0 | 144.8 MB |
 | `qwen2.5-0.5b-instruct-q4_0.gguf` | Q4_0 | 428.7 MB |
 | `Qwen2.5-Coder-0.5B-Q4_0.gguf` | Q4_0 | 353.0 MB |
@@ -43,6 +44,21 @@ flowchart LR
 ## Download and run
 
 Run these commands from the repository root after building `llama-v`. The quick start uses the bundled `stories260K`. [Build and quick start](../README.md#run-on-cpu)
+
+<details>
+<summary>DistilGPT2 text completion</summary>
+
+```sh
+revision=b41ee4e4e4949dba1b3bed4f89a87198b82f851b
+file=distilgpt2.Q4_K_S.gguf
+curl -fL "https://huggingface.co/QuantFactory/distilgpt2-GGUF/resolve/$revision/$file" \
+  -o "models/$file"
+printf '%s  %s\n' ee814e32dc211e5327e7294980a9f42893b03e06c50ee3e3d7c1f70590b183cb "models/$file" \
+  | shasum -a 256 -c -
+./llama-v -m "models/$file" -c 64 -n 16 -p 'The history of computing began'
+```
+
+</details>
 
 <details>
 <summary>Qwen2.5-Coder-0.5B code infill</summary>
@@ -249,6 +265,8 @@ curl -fL "https://huggingface.co/bartowski/DeepSeek-R1-Distill-Qwen-1.5B-GGUF/re
 </details>
 
 ## Sources and licenses
+
+- **DistilGPT2** and QuantFactory's GGUF conversion list Apache-2.0. [Original model](https://huggingface.co/distilbert/distilgpt2) · [Pinned GGUF](https://huggingface.co/QuantFactory/distilgpt2-GGUF/blob/b41ee4e4e4949dba1b3bed4f89a87198b82f851b/distilgpt2.Q4_K_S.gguf)
 
 - **LFM2-350M** is distributed under Liquid AI's LFM 1.0 license. The verified SHA-256 is `8e3ebc1c608dc8683adf8c3b3e6a40e2f4eab22aa33b908bff2ac03a1c16d796`. [GGUF](https://huggingface.co/LiquidAI/LFM2-350M-GGUF/blob/8fdc9d526b7ed346b19257551b05816c7912ecc2/LFM2-350M-Q4_0.gguf) · [License](https://huggingface.co/LiquidAI/LFM2-350M/blob/main/LICENSE)
 

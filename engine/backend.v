@@ -28,27 +28,31 @@ fn (model &Model) new_projector_handle(options ContextOptions) !&ProjectorHandle
 }
 
 fn (mut handle ProjectorHandle) project(weight &WeightMatrix, input []f32) ![]f32 {
-	mut output := handle.projector.project(weight, input)!
+	mut output := handle.project_weight(weight, input)!
 	for selection in handle.loras {
 		pair := selection.adapter.weights[weight.name] or { continue }
 		delta := if weight.name == 'token_embd.weight' {
 			// The tied classifier uses the transpose of the embedding update.
 			latent := transpose_projection(pair.b[0], input)
-			handle.projector.project(pair.a[0], latent)!
+			handle.project_weight(pair.a[0], latent)!
 		} else {
-			latent := handle.projector.project(pair.a[weight.expert], input)!
-			handle.projector.project(pair.b[weight.expert], latent)!
+			latent := handle.project_weight(pair.a[weight.expert], input)!
+			handle.project_weight(pair.b[weight.expert], latent)!
 		}
 		float32.axpy_unitary(selection.weight_scale(pair.rank), delta, mut output)
 	}
 	return output
 }
 
+fn (mut handle ProjectorHandle) project_weight(weight &WeightMatrix, input []f32) ![]f32 {
+	return handle.projector.project(weight, projection_activations(weight.kind, input))
+}
+
 fn (mut handle ProjectorHandle) embedding(weight &WeightMatrix, token int) ![]f32 {
 	mut output := weight.row(token)
 	for selection in handle.loras {
 		pair := selection.adapter.weights[weight.name] or { continue }
-		delta := handle.projector.project(pair.b[0], pair.a[0].row(token))!
+		delta := handle.project_weight(pair.b[0], pair.a[0].row(token))!
 		float32.axpy_unitary(selection.weight_scale(pair.rank), delta, mut output)
 	}
 	return output

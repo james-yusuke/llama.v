@@ -8,9 +8,9 @@ while the shipped engine uses V, VTL/VSL and the platform GPU drivers.
 | Area | Current coverage |
 | --- | --- |
 | Model loading | Little-endian GGUF v2/v3 with 64-bit tensor offsets and sharded files. Tests check missing shards, metadata mismatches, duplicate names, range errors and offsets above 4 GiB. Mapped files, decoded weights, GPU weights and caches have configurable byte budgets. |
-| Model architectures | Llama, Qwen2, Qwen3, Qwen3 MoE, Qwen3.5 text, and dense causal LFM2. |
-| Weights | F32, F16, BF16, Q4_0, Q4_1, Q5_0, Q5_1, Q8_0, Q4_K, Q5_K and Q6_K. F16 and BF16 weights use F32 projection storage. |
-| Tokenization | SentencePiece-style Llama and byte-level BPE, including Llama 3. End-of-generation IDs match the five reference fixtures. |
+| Model architectures | Llama, Qwen2, Qwen3, Qwen3 MoE, Qwen3.5 text, GPT-2, and dense causal LFM2. |
+| Weights | F32, F16, BF16, Q4_0, Q4_1, Q5_0, Q5_1, Q8_0, Q4_K, Q5_K and Q6_K. F16 and BF16 weights use F32 projection storage. Q4_K, Q5_K and Q6_K projections apply Q8_K activation rounding before dispatch. |
+| Tokenization | SentencePiece-style Llama and byte-level BPE, including Llama 3 and GPT-2. End-of-generation IDs match the six reference fixtures. |
 | Inference state | V contexts keep a dense F32 KV cache and recurrent state for Qwen3.5 and LFM2. Batch contexts keep separate caches and positions per sequence. |
 
 ## Completion checks
@@ -243,6 +243,7 @@ infill tokens that produce `return a + b`, and the following EOG token.
 | Loggenix MoE Q8_0 | Exact | 4/4 | EOG exact. Maximum observed logit error 0.0983. |
 | Llama 3.2 1B Instruct Q4_0 | Exact | 6/6 | EOG exact. Maximum observed logit error 0.2014. |
 | LFM2-350M Q4_0 | Exact | 4/4 | EOG exact. Maximum observed logit error 0.2366. |
+| DistilGPT2 Q4_K_S | Exact | 4/4 | EOG exact. Maximum observed logit error 0.8920. |
 
 `stories260K` converted to BF16 with the pinned `llama-quantize` matched all
 eight reference greedy IDs on Apple M4 CPU. The maximum observed logit error
@@ -253,8 +254,15 @@ logit errors of 0.1303 and 0.1019, and generated the same text with Vulkan.
 Using the same dequantized F32 Qwen3.5 weights in both engines reduced the
 maximum observed error from 2.797 to 0.0000343 after the partial RoPE correction.
 
+Use `--case gpt2` and `LLAMA_V_GPT2_PARITY=1` to regenerate and replay the
+DistilGPT2 fixture. It exercises learned position embeddings, LayerNorm,
+fused QKV and approximate GELU. On Apple M4, the maximum sampled logit error
+was 0.8671 with Vulkan and 0.8746 with Metal. Both backends matched all four
+greedy IDs. Before Q8_K activation rounding, the CPU matched two out of
+four IDs on the same input. [Pinned GPT-2 graph](https://github.com/ggml-org/llama.cpp/blob/1579b02545274244eb159d204218d8dfab37baf0/src/models/gpt2.cpp)
+
 The bundled case gates CI. The extended cases require exact prompt, EOG and
 greedy IDs for the recorded sequences. Their maximum logit error limits are
 1.25 for Qwen3.5 Q4_0, 0.15 for Loggenix Q8_0, 0.30 for Llama 3.2 Q4_0, and
-0.35 for LFM2 Q4_0.
+0.35 for LFM2 Q4_0, and 1.0 for DistilGPT2 Q4_K_S.
 [Upstream license](../licenses/llama.cpp.txt)
