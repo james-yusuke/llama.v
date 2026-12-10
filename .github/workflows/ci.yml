@@ -175,6 +175,8 @@ jobs:
           tar -czf "dist/$name.tar.gz" -C "$BUILD_TEMP" "$name"
 
           adapter="$PWD/tests/reference/adapters/stories-lora-a.gguf"
+          control_a="$PWD/tests/reference/adapters/stories-control-a.gguf"
+          control_b="$PWD/tests/reference/adapters/stories-control-b.gguf"
           mkdir -p "$BUILD_TEMP/smoke"
           tar -xzf "dist/$name.tar.gz" -C "$BUILD_TEMP/smoke"
           cd "$BUILD_TEMP/smoke/$name"
@@ -235,6 +237,10 @@ jobs:
           jq -e 'length == 1 and (.[0] | length) == 64' <<< "$base_vector"
           jq -e 'length == 1 and (.[0] | length) == 64' <<< "$adapted_vector"
           test "$adapted_vector" != "$base_vector"
+          steered_vector=$(./"$executable" "${embed_args[@]}" --control-vector "$control_a" \
+            --control-vector-scaled "$control_b:-0.5" --control-vector-layer-range 1 2)
+          jq -e 'length == 1 and (.[0] | length) == 64' <<< "$steered_vector"
+          test "$steered_vector" != "$base_vector"
           if [[ "$BACKEND" == cuda ]]; then
             # Validate selection even on runners without an NVIDIA driver or device.
             if actual=$(./"$executable" --backend cuda "${args[@]}" 2> cuda.log | tr -d '\r'); then

@@ -7,6 +7,7 @@ from pathlib import Path
 import re
 import subprocess
 import tempfile
+from control_vector_fixture import write_control_vector_fixtures
 from lora_fixture import write_lora_fixtures
 
 REFERENCE = "1579b02545274244eb159d204218d8dfab37baf0"
@@ -63,7 +64,7 @@ def main():
     parser.add_argument("build", type=Path)
     parser.add_argument("--models", type=Path, default=HERE.parent.parent / "models")
     parser.add_argument("--case", choices=[case[0] for case in CASES] + ["samplers", "grammar", "embeddings",
-                                                                      "lora", "lora-moe", "draft-rejection",
+                                                                      "lora", "lora-moe", "control-vector", "draft-rejection",
                                                                       "ngram-simple", "ngram-map", "ngram-mod",
                                                                       "ngram-cache", "dry", "dry-bpe", "adaptive",
                                                                       "infill", "infill-bpe", "infill-coder"],
@@ -132,6 +133,22 @@ def main():
                                **result)
                 (HERE / f"{name}.json").write_text(json.dumps(payload, ensure_ascii=False, separators=(",", ":")) + "\n",
                                                    encoding="utf-8")
+        if not args.case or "control-vector" in args.case:
+            control_probe = Path(directory) / "control_vector_probe"
+            build_probe(args.checkout, libraries, "control_vector_probe.cpp", control_probe)
+            base_case, file, sha256, prompt, context = CASES[0]
+            model = args.models / file
+            if digest(model) != sha256:
+                parser.error(f"unexpected SHA-256 for {model}")
+            vectors = write_control_vector_fixtures(HERE / "adapters")
+            baseline = json.loads((HERE / f"{base_case}.json").read_text(encoding="utf-8"))
+            replay = [frame["next"] for frame in baseline["frames"][:2]]
+            result = json.loads(subprocess.check_output([control_probe, model, prompt, str(context), *vectors,
+                                                         *map(str, replay)]))
+            payload = dict(reference=REFERENCE, file=file, sha256=sha256, prompt=prompt, replay=replay,
+                           vectors=[dict(file=p.name, sha256=digest(p)) for p in vectors], **result)
+            (HERE / "control-vector.json").write_text(json.dumps(payload, separators=(",", ":")) + "\n",
+                                                      encoding="utf-8")
         if not args.case or "draft-rejection" in args.case:
             rejection_probe = Path(directory) / "draft_rejection_probe"
             build_probe(args.checkout, libraries, "draft_rejection_probe.cpp", rejection_probe)

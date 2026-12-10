@@ -25,7 +25,7 @@ backend, inputs and numerical tolerance for each check. [Inference API](https://
 | Batches and sequences | Selected logit positions, interleaved sequences with independent caches, and whole-prefix copy between sequence slots. Tests compare with standalone contexts. | Verify range removal, position shifts and cache sharing for common prefixes where upstream supports them. |
 | State save and restore | V snapshots include the position, final logits, F32 KV cache and recurrent state. A batch context can save and restore one sequence independently. | Compare additional state types and upstream sequence operations as they are ported. |
 | Sampling and constraints | Greedy and seeded CPU distribution, Mirostat v1/v2, adaptive-p, configurable order, logit bias, repeat/frequency/presence and DRY penalties, top-n-sigma, top-k, typical, top-p, min-p, XTC, infill, and static and dynamic temperature. GBNF constrains generated tokens eagerly or after a token or literal trigger. Pinned comparisons check seeded selections, adaptive-p feedback, DRY logits, infill candidates, grammar masks and EOG. | Port backend sampling, regular-expression grammar triggers and JSON Schema conversion. Expand grammar parity to further vocabularies and grammars. |
-| Adapters and embeddings | GGUF LoRA with token embedding, dense and routed expert weights, adapter switching with a populated cache, and aLoRA invocation matching. Reference tests cover scales, combinations, switching, activation and a model that uses two of its eight experts. Token embeddings support mean, CLS and last-token pooling. | Check aLoRA across more model vocabularies and port control vectors, encoder architectures and reranker pooling. |
+| Adapters and embeddings | GGUF LoRA with token embedding, dense and routed expert weights, adapter switching with a populated cache, and aLoRA invocation matching. GGUF control vectors support scales, inclusive layer ranges and switching on an existing cache. Token embeddings support mean, CLS and last-token pooling. | Check adapters across more model architectures and port encoders and reranker pooling. |
 | Speculative decoding | Separate GGUF models propose greedy or probabilistic tokens. Token history proposals support `ngram-simple`, `ngram-map-k`, `ngram-map-k4v`, shared-index `ngram-mod`, and `ngram-cache` with pinned-format file persistence. Tests compare proposals, rejection, EOG, grammar and continuation after cache rollback. | Port model-specific draft architectures and compare their acceptance, rollback, and logits. |
 | Image and audio inference | Pending | Compare preprocessing, projected inputs, text token IDs and logits for the pinned multimodal architectures. [Multimodal support](https://github.com/ggml-org/llama.cpp/blob/v1.1.1/docs/multimodal.md) |
 
@@ -148,6 +148,16 @@ the pinned graph aborted when applying the token embedding adapter directly.
 Using the same update merged into the F32 weight as the reference gave a
 maximum absolute logit difference of `0.00000334` on the V CPU path.
 [Pinned LoRA loader](https://github.com/ggml-org/llama.cpp/blob/1579b02545274244eb159d204218d8dfab37baf0/src/llama-adapter.cpp)
+
+Use `--case control-vector` to regenerate two synthetic GGUF control vectors
+and the pinned output. The reference combines positive and negative scales,
+restricts them to one block, and enables and disables them with a populated
+cache. The loader accepts file indices 1 through the model layer count. The
+inference graph applies directions at block indices 1 through the layer count
+minus 1, including the last block. Tests compare 256 logits per frame on
+`stories260K` with a maximum absolute error of `0.003`. Native snapshots
+validate the merged control directions on restore.
+[Pinned control-vector loader](https://github.com/ggml-org/llama.cpp/blob/1579b02545274244eb159d204218d8dfab37baf0/common/common.cpp#L2005)
 
 The `Context.verify_draft` API verifies caller-supplied token IDs after prompt
 prefill. `DraftContext.step` proposes with a second model and synchronizes

@@ -13,9 +13,10 @@ pub enum EmbeddingPooling {
 @[params]
 pub struct EmbeddingOptions {
 pub mut:
-	pooling       EmbeddingPooling
-	normalization int = -1
-	loras         []LoraSelection
+	pooling        EmbeddingPooling
+	normalization  int = -1
+	loras          []LoraSelection
+	control_vector &ControlVector = unsafe { nil }
 }
 
 pub fn parse_embedding_pooling(name string) !EmbeddingPooling {
@@ -64,7 +65,10 @@ pub fn (mut model Model) embed(tokens []int, options EmbeddingOptions) ![][]f32 
 	if tokens.len > model.config.context {
 		return error('embedding tokens exceed the model context')
 	}
-	mut context := model.new_context(positions, loras: options.loras)!
+	mut context := model.new_context(positions,
+		loras:          options.loras
+		control_vector: options.control_vector
+	)!
 	defer { context.close() }
 	activations := lora_activations(context.backend.loras, tokens)
 	mut rows := [][]f32{}

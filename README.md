@@ -81,6 +81,12 @@ V callers can load adapters with `model.load_lora` and pass `LoraSelection` valu
 
 For activated LoRA (aLoRA), the CLI applies the adapter from the first token of its last matching invocation in the prompt. V callers can use `decode_prompt` for the same behavior or call `set_loras` to switch adapters between decode calls while keeping the previously computed cache.
 
+## Control vectors
+
+Use `--control-vector vector.gguf` at scale 1 or `--control-vector-scaled vector.gguf:0.75` to set a scale. The CLI adds the scaled directions from all supplied files at each active block. `--control-vector-layer-range 2 4` selects blocks 2 through 4 inclusive. Each GGUF `direction.N` tensor is an F32 vector with the model's embedding width. Block 0 has no direction.
+
+V callers can load and combine files with `model.load_control_vectors`. Pass the result as `control_vector` when creating a context or when calling `model.embed`. `set_control_vector` updates future decode calls and keeps the populated cache. Restoring a snapshot requires the same control directions.
+
 ## Run on GPU
 
 Select a GPU explicitly with `--backend vulkan`, `--backend cuda`, or `--backend metal`. The `--gpu` shortcut selects the first compiled GPU backend in the order Vulkan, CUDA, Metal.

@@ -516,6 +516,9 @@ fn (m &Model) forward_embedding(id int, position int, context int, need_output b
 			MoeFfn { ffn.project(ffn_input, c, mut backend)! }
 		}
 		float32.axpy_unitary(1.0, down, mut x)
+		if !isnil(backend.control_vector) {
+			backend.control_vector.apply(index, mut x)
+		}
 	}
 
 	if !need_output {

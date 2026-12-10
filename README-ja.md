@@ -81,6 +81,12 @@ V API では `model.load_lora` で読み込み、コンテキストや `model.em
 
 aLoRA は、プロンプト内で最後に一致した起動トークン列の先頭から適用します。V API では `decode_prompt` で同じ処理を使えます。`set_loras` を使うと、すでに計算したキャッシュを保持したまま、次のデコードに適用するアダプターを切り替えられます。
 
+## 制御ベクトル
+
+`--control-vector vector.gguf` は倍率 1 で適用します。`--control-vector-scaled vector.gguf:0.75` で倍率を指定できます。複数ファイルを指定すると、対象ブロックごとに倍率を掛けたベクトルを加算します。`--control-vector-layer-range 2 4` はブロック 2 から 4 までを指定します。GGUF の `direction.N` にはモデルの埋め込み幅と同じ F32 ベクトルを格納します。ブロック 0 には適用しません。
+
+V API では `model.load_control_vectors` で読み込みと合成を行い、コンテキスト作成時や `model.embed` に `control_vector` として渡します。`set_control_vector` は計算済みのキャッシュを保持したまま、次のデコードから適用するベクトルを切り替えます。状態の復元には同じ制御ベクトルが必要です。
+
 ## GPU で実行
 
 GPU バックエンドは `--backend vulkan`、`--backend cuda`、`--backend metal` で指定できます。`--gpu` は Vulkan、CUDA、Metal の順で、ビルドに含まれる最初の GPU バックエンドを選びます。

@@ -19,7 +19,8 @@ pub:
 @[params]
 pub struct ContextOptions {
 pub:
-	loras []LoraSelection
+	loras          []LoraSelection
+	control_vector &ControlVector = unsafe { nil }
 }
 
 // A Model owns its read-only GGUF mappings. It must outlive its contexts.

@@ -49,6 +49,9 @@ const usage = 'Usage: llama-v -m MODEL.gguf [options]
       --lookup-cache-dynamic PATH Read and update a generation cache for ngram-cache
       --lora PATH       Apply a LoRA adapter at scale 1
       --lora-scaled PATH:SCALE Apply an adapter at the given scale
+      --control-vector PATH Apply a GGUF control vector at scale 1
+      --control-vector-scaled PATH:SCALE Apply a control vector at the given scale
+      --control-vector-layer-range START END Set the inclusive block range
       --model-budget-mib N       Total mapped GGUF size (default: 12288)
       --host-weight-budget-mib N Decoded host weights (default: 768)
       --gpu-budget-mib N         GPU weights (default: 12288)
@@ -57,7 +60,7 @@ const usage = 'Usage: llama-v -m MODEL.gguf [options]
 
 const automatic_tokens = -1
 
-struct LoraFile {
+struct AdapterFile {
 	path  string
 	scale f32 = 1
 }
@@ -79,7 +82,9 @@ mut:
 	triggers       engine.GrammarOptions
 	embedding      bool
 	embed_options  engine.EmbeddingOptions = engine.EmbeddingOptions{ normalization: 2 }
-	lora_files     []LoraFile
+	lora_files     []AdapterFile
+	control_files  []engine.ControlVectorSource
+	control_range  engine.ControlVectorOptions
 	draft_model    string
 	draft_options  engine.DraftModelOptions
 	spec_types     []string
@@ -120,6 +125,18 @@ fn parse_options(args []string) !Options {
 			'--thinking' { opts.thinking = true }
 			'--until-answer' { opts.until_answer = true }
 			'--embedding', '--embeddings' { opts.embedding = true }
+			'--control-vector-layer-range' {
+				if i + 2 >= args.len {
+					return error('${arg} requires START and END')
+				}
+				start := int(strconv.parse_int(args[i + 1], 10, 32)!)
+				end := int(strconv.parse_int(args[i + 2], 10, 32)!)
+				opts.control_range = engine.ControlVectorOptions{
+					start_layer: if start > 0 { start } else { 1 }
+					end_layer:   if end > 0 { end } else { 0 }
+				}
+				i += 2
+			}
 			'-m', '--model', '-p', '--prompt', '-n', '--n-predict', '-c', '--ctx-size', '--temp',
 			'--seed', '--top-k', '--top-p', '--min-p', '--min-keep', '--typical', '--typical-p',
 			'--top-n-sigma', '--top-nsigma', '--xtc-probability', '--xtc-threshold',
@@ -132,7 +149,8 @@ fn parse_options(args []string) !Options {
 			'--adaptive-target', '--adaptive-decay',
 			'--grammar', '--grammar-file', '--grammar-root', '--grammar-trigger-token',
 			'--grammar-trigger-word',
-			'--pooling', '--embd-normalize', '--lora', '--lora-scaled',
+			'--pooling', '--embd-normalize', '--lora', '--lora-scaled', '--control-vector',
+			'--control-vector-scaled',
 			'--backend', '--model-draft', '-md', '--spec-draft-model', '--spec-draft-n-max',
 			'--spec-draft-n-min', '--spec-draft-p-min', '--draft-p-min', '--spec-type',
 			'--spec-draft-sampling', '--spec-ngram-simple-size-n', '--spec-ngram-simple-size-m',
@@ -249,7 +267,13 @@ fn parse_options(args []string) !Options {
 					'--lookup-cache-dynamic', '-lcd' { opts.lookup_dynamic = value }
 					'--lora', '--lora-scaled' {
 						for item in value.split(',') {
-							opts.lora_files << parse_lora_file(item, arg == '--lora-scaled')!
+							opts.lora_files << parse_adapter_file(arg, item)!
+						}
+					}
+					'--control-vector', '--control-vector-scaled' {
+						for item in value.split(',') {
+							file := parse_adapter_file(arg, item)!
+							opts.control_files << engine.ControlVectorSource{ path: file.path, scale: file.scale }
 						}
 					}
 					'--grammar' { opts.grammar = value }
@@ -302,22 +326,22 @@ fn parse_options(args []string) !Options {
 	return opts
 }
 
-fn parse_lora_file(value string, scaled bool) !LoraFile {
+fn parse_adapter_file(flag string, value string) !AdapterFile {
 	if value == '' {
-		return error('LoRA path must not be empty')
+		return error('${flag} path must not be empty')
 	}
-	if !scaled {
-		return LoraFile{ path: value }
+	if !flag.ends_with('-scaled') {
+		return AdapterFile{ path: value }
 	}
-	split := value.last_index(':') or { return error('--lora-scaled expects PATH:SCALE') }
+	split := value.last_index(':') or { return error('${flag} expects PATH:SCALE') }
 	if split == 0 || split == value.len - 1 {
-		return error('--lora-scaled expects PATH:SCALE')
+		return error('${flag} expects PATH:SCALE')
 	}
 	scale := f32(strconv.atof64(value[split + 1..])!)
 	if math.is_nan(scale) || math.is_inf(scale, 0) {
-		return error('LoRA scale must be finite')
+		return error('${flag} scale must be finite')
 	}
-	return LoraFile{ path: value[..split], scale: scale }
+	return AdapterFile{ path: value[..split], scale: scale }
 }
 
 fn run(opts Options) ! {
@@ -334,9 +358,14 @@ fn run(opts Options) ! {
 		adapter := model.load_lora(entry.path)!
 		loras << engine.LoraSelection{ adapter: adapter, scale: entry.scale }
 	}
+	control_vector := if opts.control_files.len > 0 {
+		model.load_control_vectors(opts.control_files, opts.control_range)!
+	} else {
+		&engine.ControlVector(unsafe { nil })
+	}
 	if opts.embedding {
 		tokens := model.tokenize(opts.prompt, context)!
-		rows := model.embed(tokens, engine.EmbeddingOptions{ ...opts.embed_options, loras: loras })!
+		rows := model.embed(tokens, engine.EmbeddingOptions{ ...opts.embed_options, loras: loras, control_vector: control_vector })!
 		println(json2.encode(rows))
 		return
 	}
@@ -395,7 +424,7 @@ fn run(opts Options) ! {
 		sampler.accept(id)
 	}
 	cache_positions := prompt.len + steps - 1
-	mut session := model.new_context(cache_positions)!
+	mut session := model.new_context(cache_positions, control_vector: control_vector)!
 	defer {
 		session.close()
 	}

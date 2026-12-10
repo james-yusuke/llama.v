@@ -12,13 +12,19 @@ mut:
 @[heap]
 struct ProjectorHandle {
 mut:
-	loras     []LoraSelection
-	projector Projector
+	loras          []LoraSelection
+	control_vector &ControlVector = unsafe { nil }
+	projector      Projector
 }
 
 fn (model &Model) new_projector_handle(options ContextOptions) !&ProjectorHandle {
 	loras := model.resolve_loras(options.loras)!
-	return &ProjectorHandle{ projector: new_projector(model.options.backend)!, loras: loras }
+	model.validate_control_vector(options.control_vector)!
+	return &ProjectorHandle{
+		projector:      new_projector(model.options.backend)!
+		loras:          loras
+		control_vector: options.control_vector
+	}
 }
 
 fn (mut handle ProjectorHandle) project(weight &WeightMatrix, input []f32) ![]f32 {
@@ -50,6 +56,7 @@ fn (mut handle ProjectorHandle) embedding(weight &WeightMatrix, token int) ![]f3
 
 fn (mut handle ProjectorHandle) close() {
 	handle.projector.close()
+	handle.control_vector = unsafe { nil }
 }
 
 fn transpose_projection(weight &WeightMatrix, input []f32) []f32 {

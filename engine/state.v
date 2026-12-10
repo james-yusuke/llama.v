@@ -30,18 +30,29 @@ fn digest_mappings(mappings []ModelMapping) ![]u8 {
 	return digest.sum([]u8{})
 }
 
-fn (mut context Context) snapshot_digest() ![]u8 {
-	base := context.model.snapshot_digest()!
-	if context.backend.loras.len == 0 {
-		return base
-	}
+fn lora_snapshot_digest(base []u8, loras []LoraSelection) ![]u8 {
 	mut digest := sha256.new()
 	digest.write('LVST LoRA'.bytes())!
 	digest.write(base)!
-	for selection in context.backend.loras {
+	for selection in loras {
 		digest.write(selection.adapter.digest)!
 		digest.write(binary.little_endian_get_u32(math.f32_bits(selection.scale)))!
 	}
+	return digest.sum([]u8{})
+}
+
+fn (mut context Context) snapshot_digest() ![]u8 {
+	mut base := context.model.snapshot_digest()!
+	if context.backend.loras.len > 0 {
+		base = lora_snapshot_digest(base, context.backend.loras)!
+	}
+	if isnil(context.backend.control_vector) {
+		return base
+	}
+	mut digest := sha256.new()
+	digest.write('LVST control vector'.bytes())!
+	digest.write(base)!
+	digest.write(context.backend.control_vector.digest)!
 	return digest.sum([]u8{})
 }
 
@@ -106,7 +117,7 @@ pub fn (mut context Context) save_state() ![]u8 {
 	return data
 }
 
-// Restore native V state bytes into a context for the same exact GGUF files.
+// Restore native V state bytes with matching model and adapter settings.
 pub fn (mut context Context) restore_state(data []u8) ! {
 	if context.closed {
 		return error('context is closed')
@@ -128,7 +139,7 @@ pub fn (mut context Context) restore_state(data []u8) ! {
 	}
 	model_digest := context.snapshot_digest()!
 	if data[12..state_header_size] != model_digest {
-		return error('context snapshot belongs to a different GGUF model or LoRA selection')
+		return error('context snapshot belongs to a different GGUF model or LoRA selection or control vector')
 	}
 	mut arrays := context.snapshot_cache(int(position))
 	logit_count := if position > 0 { context.model.tokenizer.tokens.len } else { 0 }
