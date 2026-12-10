@@ -11,7 +11,7 @@ def gguf_string(text):
     return pack("<Q", len(data)) + data
 
 
-def write_adapter(path, architecture, alpha, pairs):
+def write_adapter(path, architecture, alpha, pairs, invocation=()):
     metadata = [
         ("general.type", 8, gguf_string("adapter")),
         ("general.architecture", 8, gguf_string(architecture)),
@@ -19,6 +19,9 @@ def write_adapter(path, architecture, alpha, pairs):
     ]
     if alpha is not None:
         metadata.append(("adapter.lora.alpha", 6, pack("<f", alpha)))
+    if invocation:
+        metadata.append(("adapter.alora.invocation_tokens", 9,
+                         pack("<IQ", 4, len(invocation)) + pack(f"<{len(invocation)}I", *invocation)))
     tensors = []
     for target, shape_a, shape_b, kind_a, kind_b, salt in pairs:
         tensors.extend([
@@ -58,5 +61,5 @@ def write_lora_fixtures(directory, moe):
     write_adapter(second, "llama", None, [
         ("blk.0.attn_q.weight", (64, 2), (2, 64), 1, 1, 7),
         ("blk.1.ffn_down.weight", (172, 3), (3, 64), 1, 0, 9),
-    ])
+    ], invocation=(407, 261))
     return [first, second]

@@ -7,7 +7,17 @@ const model_byte_limit = u64(12) * 1024 * 1024 * 1024
 const f32_weight_byte_limit = 768 * 1024 * 1024
 const gguf_header_limit = 64 * 1024 * 1024
 
-type Metadata = []f32 | []i32 | []string | SkippedMetadata | bool | f32 | i32 | string | u16 | u32
+type Metadata = []f32
+	| []i32
+	| []string
+	| []u32
+	| SkippedMetadata
+	| bool
+	| f32
+	| i32
+	| string
+	| u16
+	| u32
 
 struct SkippedMetadata {}
 
@@ -111,6 +121,16 @@ fn (mut r Reader) metadata(key string) !Metadata {
 						types[i] = i32(r.uint32()!)
 					}
 					return types
+				}
+				'adapter.alora.invocation_tokens' {
+					if item_kind != 4 {
+						return error('invalid GGUF LoRA invocation tokens')
+					}
+					mut tokens := []u32{len: int(count)}
+					for i in 0 .. tokens.len {
+						tokens[i] = r.uint32()!
+					}
+					return tokens
 				}
 				'lfm2.attention.head_count_kv' {
 					if item_kind !in [u32(4), 5] || count > 128 {

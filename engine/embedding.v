@@ -43,6 +43,7 @@ fn (model &Model) embedding_pooling(requested EmbeddingPooling) !EmbeddingPoolin
 
 // embed evaluates one independent sequence with the selected backend. It
 // returns one row per token for none or one row for a sequence pooling mode.
+// Activated adapters follow their invocation sequences in the input.
 // Normalization -1 preserves raw values, 0 scales by max absolute value to
 // the int16 range, and positive values select the p-norm.
 pub fn (mut model Model) embed(tokens []int, options EmbeddingOptions) ![][]f32 {
@@ -65,9 +66,11 @@ pub fn (mut model Model) embed(tokens []int, options EmbeddingOptions) ![][]f32 
 	}
 	mut context := model.new_context(positions, loras: options.loras)!
 	defer { context.close() }
+	activations := lora_activations(context.backend.loras, tokens)
 	mut rows := [][]f32{}
 	mut sum := []f64{len: if pooling == .mean { model.config.dim } else { 0 }}
 	for position in 0 .. positions {
+		context.backend.activate_loras(activations, position)
 		output := pooling != .last || position == positions - 1
 		mut row := model.forward_embedding(tokens[position], position, positions, output,
 			mut context.cache, mut context.backend)!

@@ -53,6 +53,8 @@ Qwen3 系で `--thinking` を指定すると、`-p` の質問文から思考用�
 
 V API では `model.load_lora` で読み込み、コンテキストや `model.embed` に `LoraSelection` を渡します。アダプターは読み込んだモデルに属します。コンテキストの状態を復元するときは同じアダプターと倍率を指定します。
 
+aLoRA は、プロンプト内で最後に一致した起動トークン列の先頭から適用します。V API では `decode_prompt` で同じ処理を使えます。`set_loras` を使うと、すでに計算したキャッシュを保持したまま、次のデコードに適用するアダプターを切り替えられます。
+
 ## GPU で実行
 
 Vulkan は `--backend vulkan`、CUDA は `--backend cuda` で選べます。`--gpu` は組み込みの GPU バックエンドを選び、両方を組み込んだ場合は Vulkan を優先します。

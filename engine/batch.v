@@ -19,6 +19,7 @@ pub:
 pub struct BatchContext {
 mut:
 	backend   &ProjectorHandle
+	model     &Model
 	sequences map[int]&Context
 	closed    bool
 }
@@ -59,7 +60,15 @@ pub fn (mut model Model) new_batch_context(sequence_positions map[int]int, optio
 		}
 	}
 	model.live_contexts += sequences.len
-	return &BatchContext{ backend: backend, sequences: sequences }
+	return &BatchContext{ backend: backend, model: model, sequences: sequences }
+}
+
+// set_loras switches the adapters for future tokens in every batch sequence.
+pub fn (mut batch BatchContext) set_loras(selection []LoraSelection) ! {
+	if batch.closed {
+		return error('batch context is closed')
+	}
+	batch.backend.loras = batch.model.resolve_loras(selection)!
 }
 
 fn (batch &BatchContext) sequence(id int) !&Context {

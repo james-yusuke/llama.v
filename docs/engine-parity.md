@@ -25,7 +25,7 @@ backend, inputs and numerical tolerance for each check. [Inference API](https://
 | Batches and sequences | Selected logit positions, interleaved sequences with independent caches, and whole-prefix copy between sequence slots. Tests compare with standalone contexts. | Verify range removal, position shifts and cache sharing for common prefixes where upstream supports them. |
 | State save and restore | V snapshots include the position, final logits, F32 KV cache and recurrent state. A batch context can save and restore one sequence independently. | Compare additional state types and upstream sequence operations as they are ported. |
 | Sampling and constraints | Greedy and seeded CPU distribution, Mirostat v1/v2, configurable order, logit bias, repeat/frequency/presence penalties, top-n-sigma, top-k, typical, top-p, min-p, XTC, and static and dynamic temperature. GBNF constrains generated tokens eagerly or after a token or literal trigger. Pinned comparisons check seeded selections, grammar masks and EOG. | Port the remaining sampler stages, backend sampling, regular-expression grammar triggers and JSON Schema conversion. Expand grammar parity to further vocabularies and grammars. |
-| Adapters and embeddings | GGUF LoRA combinations on a context, including token embedding, dense and routed expert weights. Reference tests cover positive and negative scales, zero or nonzero alpha, and a model that uses two of its eight experts. Token embeddings support mean, CLS and last-token pooling. | Compare adapter switching across populated caches, activated LoRA, control vectors, encoder architectures, reranker pooling and more decoder embeddings. |
+| Adapters and embeddings | GGUF LoRA with token embedding, dense and routed expert weights, adapter switching with a populated cache, and aLoRA invocation matching. Reference tests cover scales, combinations, switching, activation and a model that uses two of its eight experts. Token embeddings support mean, CLS and last-token pooling. | Check aLoRA across more model vocabularies and port control vectors, encoder architectures and reranker pooling. |
 | Speculative decoding | Pending | Compare verified continuations, accepted tokens and target state after draft rollback. |
 | Image and audio inference | Pending | Compare preprocessing, projected inputs, text token IDs and logits for the pinned multimodal architectures. [Multimodal support](https://github.com/ggml-org/llama.cpp/blob/v1.1.1/docs/multimodal.md) |
 
@@ -116,6 +116,11 @@ MoE case samples every 149th logit with a maximum absolute error of `0.20`.
 Both cases can run on Apple Silicon Vulkan using `LLAMA_V_LORA_VULKAN=1`
 and a Vulkan build. The tests also check that snapshots require the original
 adapter selection and scales.
+The bundled fixture also switches adapters between decode calls and compares
+aLoRA prompt processing to partitioned reference decode calls. The CLI scans
+the prompt for the last complete invocation sequence and applies the adapter
+from its first token. Adapters with no matching invocation are inactive
+throughout that request.
 For a `stories260K` variant with tied token embeddings and output weights,
 the pinned graph aborted when applying the token embedding adapter directly.
 Using the same update merged into the F32 weight as the reference gave a

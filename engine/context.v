@@ -129,6 +129,15 @@ pub fn (mut model Model) new_context(positions int, options ContextOptions) !&Co
 	return &Context{ capacity: positions, model: model, cache: cache, backend: backend, owns_backend: true }
 }
 
+// set_loras applies a new selection to subsequent tokens. Previously
+// computed logits and cached states stay available for the sequence.
+pub fn (mut context Context) set_loras(selection []LoraSelection) ! {
+	if context.closed {
+		return error('context is closed')
+	}
+	context.backend.loras = context.model.resolve_loras(selection)!
+}
+
 pub struct BatchLogits {
 pub:
 	position int
@@ -137,7 +146,19 @@ pub:
 
 // Append tokens and return the logits at the final position in the chunk.
 pub fn (mut context Context) decode(tokens []int) ![]f32 {
-	outputs := context.decode_tokens(tokens, [])!
+	outputs := context.decode_tokens(tokens, [], none)!
+	return outputs[0].logits
+}
+
+// decode_prompt starts a fresh sequence. Activated adapters take effect from
+// the first token of their last matching invocation in the prompt.
+pub fn (mut context Context) decode_prompt(tokens []int, selection []LoraSelection) ![]f32 {
+	if context.closed || context.position != 0 {
+		return error('prompt decoding needs an open context at position zero')
+	}
+	loras := context.model.resolve_loras(selection)!
+	activations := lora_activations(loras, tokens)
+	outputs := context.decode_tokens(tokens, [], activations)!
 	return outputs[0].logits
 }
 
@@ -147,10 +168,10 @@ pub fn (mut context Context) decode_batch(tokens []int, output_mask []bool) ![]B
 	if output_mask.len != tokens.len {
 		return error('batch output mask must contain one entry per token')
 	}
-	return context.decode_tokens(tokens, output_mask)
+	return context.decode_tokens(tokens, output_mask, none)
 }
 
-fn (mut context Context) decode_tokens(tokens []int, output_mask []bool) ![]BatchLogits {
+fn (mut context Context) decode_tokens(tokens []int, output_mask []bool, activations ?[]LoraActivation) ![]BatchLogits {
 	if context.closed {
 		return error('context is closed')
 	}
@@ -170,6 +191,9 @@ fn (mut context Context) decode_tokens(tokens []int, output_mask []bool) ![]Batc
 		final_token := i + 1 == tokens.len
 		requested := if output_mask.len == 0 { final_token } else { output_mask[i] }
 		position := context.position
+		if schedule := activations {
+			context.backend.activate_loras(schedule, position)
+		}
 		logits := context.decode_token(id, requested, final_token)!
 		if requested {
 			outputs << BatchLogits{ position: position, logits: logits }

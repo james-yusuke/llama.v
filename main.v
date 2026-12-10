@@ -245,11 +245,11 @@ fn run(opts Options) ! {
 		sampler.accept(id)
 	}
 	cache_positions := prompt.len + steps - 1
-	mut session := model.new_context(cache_positions, loras: loras)!
+	mut session := model.new_context(cache_positions)!
 	defer {
 		session.close()
 	}
-	mut logits := session.decode(prompt)!
+	mut logits := session.decode_prompt(prompt, loras)!
 	print(prompt_text)
 	flush_stdout()
 	// Leave room for the closing marker and a share of the budget for the answer.

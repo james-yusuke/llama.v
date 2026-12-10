@@ -11,8 +11,8 @@ mut:
 
 @[heap]
 struct ProjectorHandle {
-	loras []LoraSelection
 mut:
+	loras     []LoraSelection
 	projector Projector
 }
 

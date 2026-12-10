@@ -4,6 +4,32 @@
 #include <stdlib.h>
 #include <string.h>
 
+static int set_selection(struct llama_context *ctx, struct llama_adapter_lora *a,
+                         struct llama_adapter_lora *b, int mask) {
+    size_t n = 0;
+    struct llama_adapter_lora *adapters[2];
+    float scales[2];
+    if (mask & 1) {
+        adapters[n] = a;
+        scales[n++] = 0.6f;
+    }
+    if (mask & 2) {
+        adapters[n] = b;
+        scales[n++] = -0.35f;
+    }
+    return llama_set_adapters_lora(ctx, adapters, n, scales);
+}
+
+static int invocation_start(struct llama_adapter_lora *adapter, const llama_token *tokens, int count) {
+    const int n = (int)llama_adapter_get_alora_n_invocation_tokens(adapter);
+    const llama_token *invocation = llama_adapter_get_alora_invocation_tokens(adapter);
+    if (n <= 0) return -1;
+    for (int i = count - n; i >= 0; --i) {
+        if (memcmp(tokens + i, invocation, (size_t)n * sizeof(*invocation)) == 0) return i;
+    }
+    return -1;
+}
+
 int main(int argc, char **argv) {
     if (argc < 6) return 2;
     const int capacity = atoi(argv[3]);
@@ -26,8 +52,8 @@ int main(int argc, char **argv) {
     printf("{\"tokens\":[");
     for (int i = 0; i < count; ++i) printf("%s%d", i ? "," : "", tokens[i]);
     printf("],\"stride\":%d,\"cases\":[", stride);
-    const char *names[] = {"base", "positive", "negative", "combined"};
-    for (int mask = 0; mask < (b ? 4 : 2); ++mask) {
+    const char *names[] = {"base", "positive", "negative", "combined", "switch", "invocation"};
+    for (int mode = 0; mode < (b ? 6 : 2); ++mode) {
         struct llama_context_params cp = llama_context_default_params();
         cp.n_ctx = cp.n_batch = cp.n_ubatch = capacity;
         cp.n_threads = cp.n_threads_batch = 1;
@@ -36,23 +62,20 @@ int main(int argc, char **argv) {
         cp.flash_attn_type = LLAMA_FLASH_ATTN_TYPE_DISABLED;
         struct llama_context *ctx = llama_init_from_model(model, cp);
         if (!ctx) return 1;
-        size_t n = 0;
-        struct llama_adapter_lora *adapters[2];
-        float scales[2];
-        if (mask & 1) {
-            adapters[n] = a;
-            scales[n++] = 0.6f;
+        if (set_selection(ctx, a, b, mode < 4 ? mode : 0) != 0) return 1;
+        int prefix = 0;
+        if (mode == 5) {
+            prefix = invocation_start(b, tokens, count);
+            if (prefix < 0) return 1;
+            if (prefix > 0 && llama_decode(ctx, llama_batch_get_one(tokens, prefix)) != 0) return 1;
+            if (set_selection(ctx, a, b, 2) != 0) return 1;
         }
-        if (mask & 2) {
-            adapters[n] = b;
-            scales[n++] = -0.35f;
-        }
-        if (llama_set_adapters_lora(ctx, adapters, n, scales) != 0) return 1;
-        printf("%s{\"name\":\"%s\",\"frames\":[", mask ? "," : "", names[mask]);
+        printf("%s{\"name\":\"%s\",\"frames\":[", mode ? "," : "", names[mode]);
         for (int frame = 6; frame <= argc; ++frame) {
+            if (mode == 4 && frame > 6 && set_selection(ctx, a, b, frame == 7 ? 1 : 2) != 0) return 1;
             llama_token token = frame == 6 ? 0 : atoi(argv[frame - 1]);
             struct llama_batch batch = frame == 6
-                ? llama_batch_get_one(tokens, count)
+                ? llama_batch_get_one(tokens + prefix, count - prefix)
                 : llama_batch_get_one(&token, 1);
             if (llama_decode(ctx, batch) != 0) return 1;
             const float *logits = llama_get_logits_ith(ctx, -1);

@@ -44,6 +44,7 @@ fn lora_fixture_backend() Backend {
 
 fn check_lora_logits(fixture_name string, tolerance f32) ! {
 	fixture := lora_fixture(fixture_name)!
+	assert fixture.cases.len == if fixture_name == 'lora' { 6 } else { 2 }
 	path := os.join_path(@VMODROOT, 'models', fixture.file)
 	assert sha256.sum(os.read_bytes(path)!).hex() == fixture.sha256
 	mut model := open_model(path, backend: lora_fixture_backend())!
@@ -59,15 +60,19 @@ fn check_lora_logits(fixture_name string, tolerance f32) ! {
 	assert tokens == fixture.tokens
 	for case in fixture.cases {
 		selection := match case.name {
-			'base' { []LoraSelection{} }
+			'base', 'switch' { []LoraSelection{} }
 			'positive' { all[..1] }
-			'negative' { all[1..] }
+			'negative', 'invocation' { all[1..] }
 			'combined' { all }
 			else { return error('unknown fixture case ${case.name}') }
 		}
 		mut context := model.new_context(tokens.len + fixture.replay.len, loras: selection)!
 		defer { context.close() }
-		mut actual := context.decode(tokens)!
+		mut actual := if case.name == 'invocation' {
+			context.decode_prompt(tokens, selection)!
+		} else {
+			context.decode(tokens)!
+		}
 		for frame, expected in case.frames {
 			assert expected.len == (actual.len + fixture.stride - 1) / fixture.stride
 			mut max_error := f32(0)
@@ -76,6 +81,9 @@ fn check_lora_logits(fixture_name string, tolerance f32) ! {
 			}
 			assert max_error <= tolerance, '${fixture_name}/${case.name} frame ${frame} maximum logit error ${max_error}'
 			if frame < fixture.replay.len {
+				if case.name == 'switch' {
+					context.set_loras([all[frame]])!
+				}
 				actual = context.decode([fixture.replay[frame]])!
 			}
 		}
@@ -135,6 +143,38 @@ fn test_lora_context_state_and_batch_use_matching_selections() ! {
 	])!
 	assert outputs.len == 1
 	assert outputs[0].logits == first
+	batch.set_loras([])!
+	batch_after_switch := batch.decode([BatchToken{ sequence_id: 0, token_id: 407, output: true }])!
+	mut direct := model.new_context(8, options)!
+	defer { direct.close() }
+	direct.decode(input)!
+	direct.set_loras([])!
+	manual := direct.decode([407])!
+	assert batch_after_switch[0].logits == manual
+}
+
+fn test_activated_lora_uses_only_the_last_matching_invocation() ! {
+	path := os.join_path(@VMODROOT, 'models', 'stories260K.gguf')
+	mut model := open_model(path)!
+	defer { model.close() or { panic(err) } }
+	adapter := model.load_lora(lora_file('stories-lora-b.gguf'))!
+	assert adapter.invocation_tokens() == [407, 261]
+	selection := [LoraSelection{ adapter: adapter }]
+	input := [1, 407, 261, 378, 407, 261, 378]
+	mut automatic := model.new_context(8)!
+	defer { automatic.close() }
+	mut manual := model.new_context(8)!
+	defer { manual.close() }
+	expected_missing := manual.decode([1, 403])!
+	missing := automatic.decode_prompt([1, 403], selection)!
+	assert missing == expected_missing
+	automatic.reset()!
+	manual.reset()!
+	manual.decode(input[..4])!
+	manual.set_loras(selection)!
+	expected := manual.decode(input[4..])!
+	actual := automatic.decode_prompt(input, selection)!
+	assert actual == expected
 }
 
 fn test_rejected_lora_does_not_consume_model_budget() ! {
