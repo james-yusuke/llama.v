@@ -12,6 +12,7 @@ flowchart LR
     choose -->|"物語の続きを生成"| stories["stories15M または stories42M"]
     choose -->|"文章の続きを生成"| base["SmolLM2-135M"]
     choose -->|"質問への回答を生成"| chat["SmolLM2-135M-Instruct<br/>Qwen2.5-0.5B-Instruct<br/>Llama 3.2 1B Instruct"]
+    choose -->|"小型の畳み込みモデル"| lfm["LFM2-350M"]
     choose -->|"MoE 推論を試す"| moe["Loggenix MoE（8個中2個）<br/>Tiny-Moe（2個中2個）"]
     choose -->|"新しい Qwen と DeepSeek 蒸留版"| modern["Qwen3.5 0.8B–9B<br/>Qwen3 0.6B<br/>DeepSeek-R1-Distill-Qwen 1.5B"]
 ```
@@ -27,6 +28,7 @@ flowchart LR
 | `SmolLM2-135M-Instruct-Q8_0.gguf` | Q8_0 | 144.8 MB |
 | `qwen2.5-0.5b-instruct-q4_0.gguf` | Q4_0 | 428.7 MB |
 | `Llama-3.2-1B-Instruct-Q4_0.gguf` | Q4_0 | 773 MB |
+| `LFM2-350M-Q4_0.gguf` | Q4_0 | 219.3 MB |
 | `Tiny-Moe.Q8_0.gguf` | Q8_0 | 157.3 MB |
 | `loggenix-moe-0.12B-A0.08B-v2.Q8_0.gguf` | Q8_0 | 147.8 MB |
 | `Qwen3.5-0.8B-Q4_0.gguf` | Q4_0 | 507.2 MB |
@@ -39,6 +41,19 @@ flowchart LR
 ## 取得と実行
 
 `llama-v` をビルドしてから、プロジェクトのルートで実行します。クイックスタートでは同梱の `stories260K` を使います。[ビルドとクイックスタート](../README-ja.md#cpu-で実行)
+
+<details>
+<summary>LFM2-350M</summary>
+
+```bash
+file=LFM2-350M-Q4_0.gguf
+curl -fL "https://huggingface.co/LiquidAI/LFM2-350M-GGUF/resolve/8fdc9d526b7ed346b19257551b05816c7912ecc2/$file" \
+  -o "models/$file"
+./llama-v -m "models/$file" -c 128 -n 10 \
+  -p $'<|im_start|>user\nWhat is 2+2?<|im_end|>\n<|im_start|>assistant\n'
+```
+
+</details>
 
 <details>
 <summary>Llama 3.2 1B Instruct</summary>
@@ -214,6 +229,8 @@ curl -fL "https://huggingface.co/bartowski/DeepSeek-R1-Distill-Qwen-1.5B-GGUF/re
 </details>
 
 ## 出典とライセンス
+
+- **LFM2-350M** は Liquid AI の LFM 1.0 ライセンスで配布されています。検証した SHA-256 は `8e3ebc1c608dc8683adf8c3b3e6a40e2f4eab22aa33b908bff2ac03a1c16d796` です。 [GGUF](https://huggingface.co/LiquidAI/LFM2-350M-GGUF/blob/8fdc9d526b7ed346b19257551b05816c7912ecc2/LFM2-350M-Q4_0.gguf) · [ライセンス](https://huggingface.co/LiquidAI/LFM2-350M/blob/main/LICENSE)
 
 - **Llama 3.2 1B Instruct** は Llama 3.2 Community License で配布されています。Q4_0 GGUF は変換版の配布ページから取得できます。検証した SHA-256 は `fa0390e7c043f89ae1847bd6682d748041a99d4ef3de0e0b27d33b6af97a8be8` です。 [GGUF](https://huggingface.co/bartowski/Llama-3.2-1B-Instruct-GGUF/blob/067b946/Llama-3.2-1B-Instruct-Q4_0.gguf) · [ライセンス](https://huggingface.co/meta-llama/Llama-3.2-1B-Instruct/blob/main/LICENSE.txt)
 

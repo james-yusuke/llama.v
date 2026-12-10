@@ -108,3 +108,9 @@ fn test_llama32_reference() ! {
 		compare_reference('llama32', os.join_path(@VMODROOT, 'models'), f32(0.3))!
 	}
 }
+
+fn test_lfm2_reference() ! {
+	if os.getenv('LLAMA_V_LFM2_PARITY') == '1' {
+		compare_reference('lfm2', os.join_path(@VMODROOT, 'models'), f32(0.35))!
+	}
+}

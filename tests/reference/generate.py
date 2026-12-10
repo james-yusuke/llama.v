@@ -18,6 +18,8 @@ CASES = [
      "<|im_start|>user\nWhat is 2 + 2?<|im_end|>\n<|im_start|>assistant\n<think>\n\n</think>\n\n", 256),
     ("llama32", "Llama-3.2-1B-Instruct-Q4_0.gguf", "fa0390e7c043f89ae1847bd6682d748041a99d4ef3de0e0b27d33b6af97a8be8",
      "Write 123456 in English. 日本語は？\n", 64),
+    ("lfm2", "LFM2-350M-Q4_0.gguf", "8e3ebc1c608dc8683adf8c3b3e6a40e2f4eab22aa33b908bff2ac03a1c16d796",
+     "<|im_start|>user\nWhat is 2+2?<|im_end|>\n<|im_start|>assistant\n", 128),
 ]
 
 

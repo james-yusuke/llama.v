@@ -27,6 +27,7 @@ struct Config {
 	experts_used int
 	expert_scale f32
 	delta        DeltaConfig
+	short_conv   ShortConvConfig
 }
 
 fn (c Config) rope_frequencies() []f64 {
@@ -50,11 +51,12 @@ struct AttentionWeights {
 }
 
 struct Layer {
-	attn_norm []f32
-	attention AttentionWeights
-	delta     &DeltaLayer = unsafe { nil }
-	ffn_norm  []f32
-	ffn       FeedForward
+	attn_norm  []f32
+	attention  AttentionWeights
+	delta      &DeltaLayer     = unsafe { nil }
+	short_conv &ShortConvLayer = unsafe { nil }
+	ffn_norm   []f32
+	ffn        FeedForward
 }
 
 @[heap; noinit]
@@ -79,8 +81,12 @@ fn read_config(g &Gguf, architecture string) !Config {
 	dim := g.value[u32]('${architecture}.embedding_length')!
 	ffn_length := g.value[u32]('${architecture}.feed_forward_length')!
 	heads := g.value[u32]('${architecture}.attention.head_count')!
-	kv_heads := g.optional[u32]('${architecture}.attention.head_count_kv', heads)!
 	layers := g.value[u32]('${architecture}.block_count')!
+	short_conv, kv_heads := if architecture == 'lfm2' {
+		read_short_conv_config(g, layers)!
+	} else {
+		ShortConvConfig{}, g.optional[u32]('${architecture}.attention.head_count_kv', heads)!
+	}
 	context := g.value[u32]('${architecture}.context_length')!
 	epsilon := g.value[f32]('${architecture}.attention.layer_norm_rms_epsilon')!
 	rope_base := g.optional[f32]('${architecture}.rope.freq_base', 10000)!
@@ -96,7 +102,7 @@ fn read_config(g &Gguf, architecture string) !Config {
 	rope_width := g.optional[u32]('${architecture}.rope.dimension_count', head_size)!
 	q_size := u64(head_size) * heads
 	if head_size == 0 || head_size % 2 != 0 || q_size > u64(f32_weight_byte_limit / 4) / dim
-		|| (architecture in ['llama', 'qwen2'] && q_size != dim)
+		|| (architecture in ['llama', 'qwen2', 'lfm2'] && q_size != dim)
 		|| rope_width == 0 || rope_width > head_size || rope_width % 2 != 0
 		|| (!is_qwen35 && rope_width != head_size)
 		|| g.optional[u32]('${architecture}.attention.value_length', dim / heads)! != head_size
@@ -152,12 +158,13 @@ fn read_config(g &Gguf, architecture string) !Config {
 		experts_used: int(experts_used)
 		expert_scale: expert_scale
 		delta:        if is_qwen35 { read_delta_config(g)! } else { DeltaConfig{} }
+		short_conv:   short_conv
 	}
 }
 
 fn load_model(g &Gguf, options ModelOptions) !Model {
 	architecture := g.value[string]('general.architecture')!
-	if architecture !in ['llama', 'qwen2', 'qwen3', 'qwen3moe', 'qwen35'] {
+	if architecture !in ['llama', 'qwen2', 'qwen3', 'qwen3moe', 'qwen35', 'lfm2'] {
 		return error('unsupported model architecture: ${architecture}')
 	}
 	g.check_weight_budget(options)!
@@ -165,7 +172,12 @@ fn load_model(g &Gguf, options ModelOptions) !Model {
 	tokenizer := new_tokenizer(g)!
 	vocab_size := tokenizer.tokens.len
 	embedding := g.matrix('token_embd.weight', vocab_size, c.dim)!
-	norm := g.vector('output_norm.weight', c.dim)!
+	norm_name := if architecture == 'lfm2' {
+		'token_embd_norm.weight'
+	} else {
+		'output_norm.weight'
+	}
+	norm := g.vector(norm_name, c.dim)!
 	has_output := 'output.weight' in g.tensors
 	classifier := if has_output {
 		g.matrix('output.weight', vocab_size, c.dim)!
@@ -175,7 +187,7 @@ fn load_model(g &Gguf, options ModelOptions) !Model {
 	is_qwen35 := architecture == 'qwen35'
 	ffn_norm_name := if is_qwen35 { 'post_attention_norm.weight' } else { 'ffn_norm.weight' }
 	has_attention_bias := architecture == 'qwen2'
-	has_qk_norm := architecture in ['qwen3', 'qwen3moe', 'qwen35']
+	has_qk_norm := architecture in ['qwen3', 'qwen3moe', 'qwen35', 'lfm2']
 	dense_attention_count := 4 + 3 * int(has_attention_bias) + 2 * int(has_qk_norm)
 	mut expected_count := 2 + int(has_output)
 	mut rope_freq := c.rope_frequencies()
@@ -193,22 +205,34 @@ fn load_model(g &Gguf, options ModelOptions) !Model {
 	for i in 0 .. c.layers {
 		prefix := 'blk.${i}.'
 		recurrent := c.delta.recurrent(i)
-		attention_count := if recurrent { 9 } else { dense_attention_count }
+		convolution := c.short_conv.recurrent(i)
+		attention_count := if recurrent {
+			9
+		} else if convolution {
+			3
+		} else {
+			dense_attention_count
+		}
 		expected_count += attention_count + 5 + int(c.expert_count > 0)
 		layers << Layer{
-			attn_norm: g.vector(prefix + 'attn_norm.weight', c.dim)!
-			attention: if recurrent {
+			attn_norm:  g.vector(prefix + 'attn_norm.weight', c.dim)!
+			attention:  if recurrent || convolution {
 				AttentionWeights{}
 			} else {
 				load_attention(g, prefix, c, has_attention_bias, has_qk_norm)!
 			}
-			delta:     if recurrent {
+			delta:      if recurrent {
 				load_delta_layer(g, prefix, c.dim, c.delta)!
 			} else {
 				unsafe { nil }
 			}
-			ffn_norm:  g.vector(prefix + ffn_norm_name, c.dim)!
-			ffn:       load_feed_forward(g, prefix, c)!
+			short_conv: if convolution {
+				load_short_conv(g, prefix, c.dim, c.short_conv.kernel)!
+			} else {
+				unsafe { nil }
+			}
+			ffn_norm:   g.vector(prefix + ffn_norm_name, c.dim)!
+			ffn:        load_feed_forward(g, prefix, c)!
 		}
 	}
 	if g.tensors.len != expected_count {
@@ -250,19 +274,28 @@ fn load_attention(g &Gguf, prefix string, c Config, has_bias bool, has_qk_norm b
 	}
 }
 
+struct LayerState {
+mut:
+	history []f32
+	memory  []f32
+}
+
 struct KvCache {
 mut:
 	keys      []f32
 	values    []f32
-	recurrent []DeltaState
+	recurrent []LayerState
 }
 
 const cache_byte_limit = u64(128) * 1024 * 1024
 
 fn (c Config) cache_elements() (i64, i64) {
-	attention_layers := if c.delta.interval > 0 { c.layers / c.delta.interval } else { c.layers }
-	recurrent_elements := i64(c.layers - attention_layers) * (c.delta.history_size() + c.delta.memory_size())
-	return i64(attention_layers) * c.kv_size, recurrent_elements
+	if c.delta.interval > 0 {
+		attention_layers := c.layers / c.delta.interval
+		recurrent_elements := i64(c.layers - attention_layers) * (c.delta.history_size() + c.delta.memory_size())
+		return i64(attention_layers) * c.kv_size, recurrent_elements
+	}
+	return i64(c.layers - c.short_conv.count) * c.kv_size, i64(c.short_conv.count) * c.dim * (c.short_conv.kernel - 1)
 }
 
 fn (c Config) max_cache_positions(max_bytes u64) i64 {
@@ -285,12 +318,16 @@ fn new_cache(c Config, positions int, max_bytes u64) !KvCache {
 	}
 	per_position, _ := c.cache_elements()
 	elements := per_position * positions
-	mut recurrent := []DeltaState{len: c.layers}
+	mut recurrent := []LayerState{len: c.layers}
 	for index in 0 .. c.layers {
 		if c.delta.recurrent(index) {
-			recurrent[index] = DeltaState{
+			recurrent[index] = LayerState{
 				history: []f32{len: c.delta.history_size()}
 				memory:  []f32{len: c.delta.memory_size()}
+			}
+		} else if c.short_conv.recurrent(index) {
+			recurrent[index] = LayerState{
+				history: []f32{len: c.dim * (c.short_conv.kernel - 1)}
 			}
 		}
 	}
@@ -442,6 +479,8 @@ fn (m &Model) forward(id int, position int, context int, need_logits bool, mut c
 		normed := rms_norm(x, layer.attn_norm, c.epsilon)
 		projected := if c.delta.recurrent(index) {
 			layer.delta.project(normed, c.delta, c.epsilon, mut cache.recurrent[index], mut backend)!
+		} else if c.short_conv.recurrent(index) {
+			layer.short_conv.project(normed, c.short_conv.kernel, mut cache.recurrent[index], mut backend)!
 		} else {
 			value := layer.attention.project(normed, c, position, context, attention_index, cosine,
 				sine, mut cache, mut backend)!

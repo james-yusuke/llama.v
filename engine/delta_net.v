@@ -72,12 +72,6 @@ fn load_delta_layer(g &Gguf, prefix string, dim int, c DeltaConfig) !&DeltaLayer
 	}
 }
 
-struct DeltaState {
-mut:
-	history []f32
-	memory  []f32
-}
-
 fn sigmoid(value f32) f32 {
 	return 1 / f32(1 + math.exp(-f64(value)))
 }
@@ -92,7 +86,7 @@ fn l2_norm_heads(mut values []f32, width int, epsilon f32, scale f32) {
 }
 
 @[direct_array_access]
-fn delta_convolve(mut values []f32, weights []f32, kernel int, mut history []f32) {
+fn depthwise_convolve(mut values []f32, weights []f32, kernel int, mut history []f32) {
 	for channel, value in values {
 		conv := channel * kernel
 		past := channel * (kernel - 1)
@@ -105,7 +99,7 @@ fn delta_convolve(mut values []f32, weights []f32, kernel int, mut history []f32
 		}
 		history[past + kernel - 2] = value
 		sum += weights[conv + kernel - 1] * value
-		values[channel] = sum * sigmoid(sum)
+		values[channel] = sum
 	}
 }
 
@@ -134,12 +128,15 @@ fn delta_step(query []f32, key []f32, value []f32, decay f32, beta f32, mut stat
 	}
 }
 
-fn (layer &DeltaLayer) project(input []f32, c DeltaConfig, epsilon f32, mut state DeltaState, mut backend Projector) ![]f32 {
+fn (layer &DeltaLayer) project(input []f32, c DeltaConfig, epsilon f32, mut state LayerState, mut backend Projector) ![]f32 {
 	mut mixed := backend.project(layer.qkv, input)!
 	gate := backend.project(layer.gate, input)!
 	alpha := backend.project(layer.alpha, input)!
 	beta := backend.project(layer.beta, input)!
-	delta_convolve(mut mixed, layer.conv, c.kernel, mut state.history)
+	depthwise_convolve(mut mixed, layer.conv, c.kernel, mut state.history)
+	for i, value in mixed {
+		mixed[i] = value * sigmoid(value)
+	}
 	width := c.head_size
 	keys_end := width * c.key_heads
 	mut query := unsafe { mixed[..keys_end] }

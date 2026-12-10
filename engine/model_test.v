@@ -69,6 +69,20 @@ fn test_delta_state_tracks_previous_tokens() {
 	assert out == [f32(1), 2.5]
 }
 
+fn test_depthwise_convolution_keeps_separate_channel_history() {
+	weights := [f32(1), 2, 3, 4, 5, 6]
+	mut history := []f32{len: 4}
+	mut first := [f32(1), 2]
+	depthwise_convolve(mut first, weights, 3, mut history)
+	assert first == [f32(3), 12]
+	mut second := [f32(3), 4]
+	depthwise_convolve(mut second, weights, 3, mut history)
+	assert second == [f32(11), 34]
+	mut third := [f32(5), 6]
+	depthwise_convolve(mut third, weights, 3, mut history)
+	assert third == [f32(22), 64]
+}
+
 fn test_bundled_model_matches_llama_cpp_greedy_generation() ! {
 	mut mapping := map_model(os.join_path(@VMODROOT, 'models', 'stories260K.gguf'), model_byte_limit)!
 	defer {

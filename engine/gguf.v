@@ -112,6 +112,16 @@ fn (mut r Reader) metadata(key string) !Metadata {
 					}
 					return types
 				}
+				'lfm2.attention.head_count_kv' {
+					if item_kind !in [u32(4), 5] || count > 128 {
+						return error('invalid LFM2 KV head counts')
+					}
+					mut heads := []i32{len: int(count)}
+					for i in 0 .. heads.len {
+						heads[i] = i32(r.uint32()!)
+					}
+					return heads
+				}
 				else {
 					if item_kind == 8 {
 						for _ in 0 .. int(count) {

@@ -24,7 +24,7 @@ fn new_bpe_tokenizer(g &Gguf, tokens []string, types []i32) !Tokenizer {
 		'smollm' { BpePreTokenizer.smollm }
 		'qwen2', 'deepseek-r1-qwen' { BpePreTokenizer.qwen2 }
 		'qwen35' { BpePreTokenizer.qwen35 }
-		'llama3', 'llama-v3', 'llama-bpe' { BpePreTokenizer.llama3 }
+		'llama3', 'llama-v3', 'llama-bpe', 'lfm2' { BpePreTokenizer.llama3 }
 		else { return error('unsupported GPT-2 BPE pre-tokenizer: ${pre_name}') }
 	}
 	if g.optional[bool]('tokenizer.ggml.add_space_prefix', false)! {
@@ -47,14 +47,11 @@ fn new_bpe_tokenizer(g &Gguf, tokens []string, types []i32) !Tokenizer {
 		if token == '' {
 			continue
 		}
-		match types[id] {
-			1 {
-				vocab[token] = id
-			}
-			2, 3, 4 {
-				special[token[0]] << id
-			}
-			else {}
+		if types[id] in [i32(1), 4] {
+			vocab[token] = id
+		}
+		if types[id] in [i32(2), 3, 4] {
+			special[token[0]] << id
 		}
 	}
 
