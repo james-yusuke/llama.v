@@ -45,9 +45,12 @@ def digest(path):
 
 
 def build_probe(checkout, libraries, source, output):
-    subprocess.run(["cc", "-O2", "-Wno-deprecated-declarations", "-I", checkout / "include",
+    common = source.endswith(".cpp")
+    compiler = ["c++", "-std=c++17"] if common else ["cc"]
+    extras = ["-I", checkout / "common", "-l", "llama-common"] if common else []
+    subprocess.run([*compiler, "-O2", "-Wno-deprecated-declarations", "-I", checkout / "include",
                     "-I", checkout / "ggml/include", HERE / source, "-L", libraries,
-                    f"-Wl,-rpath,{libraries}", "-l", "llama", "-o", output], check=True)
+                    f"-Wl,-rpath,{libraries}", "-l", "llama", *extras, "-o", output], check=True)
 
 
 def main():
@@ -56,7 +59,7 @@ def main():
     parser.add_argument("build", type=Path)
     parser.add_argument("--models", type=Path, default=HERE.parent.parent / "models")
     parser.add_argument("--case", choices=[case[0] for case in CASES] + ["samplers", "grammar", "embeddings",
-                                                                      "lora", "lora-moe"],
+                                                                      "lora", "lora-moe", "draft-rejection"],
                         action="append")
     args = parser.parse_args()
     sha = subprocess.check_output(["git", "-C", args.checkout, "rev-parse", "HEAD"], text=True).strip()
@@ -122,6 +125,17 @@ def main():
                                **result)
                 (HERE / f"{name}.json").write_text(json.dumps(payload, ensure_ascii=False, separators=(",", ":")) + "\n",
                                                    encoding="utf-8")
+        if not args.case or "draft-rejection" in args.case:
+            rejection_probe = Path(directory) / "draft_rejection_probe"
+            build_probe(args.checkout, libraries, "draft_rejection_probe.cpp", rejection_probe)
+            _, file, sha256, prompt, _ = CASES[0]
+            model = args.models / file
+            if digest(model) != sha256:
+                parser.error(f"unexpected SHA-256 for {model}")
+            result = json.loads(subprocess.check_output([rejection_probe, model, prompt]))
+            payload = dict(reference=REFERENCE, file=file, sha256=sha256, prompt=prompt, **result)
+            (HERE / "draft-rejection.json").write_text(json.dumps(payload, indent=2) + "\n",
+                                                       encoding="utf-8")
         model_cases = [case for case in CASES if not args.case or case[0] in args.case]
         if not model_cases:
             return

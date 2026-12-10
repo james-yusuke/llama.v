@@ -65,6 +65,7 @@ mut:
 	counts      map[int]int
 	draw        SamplerRng
 	xtc_draw    SamplerRng
+	reject_draw SamplerRng
 	mirostat_mu f32
 }
 
@@ -142,6 +143,7 @@ pub fn (mut sampler Sampler) reset() {
 	sampler.mirostat_mu = 2 * sampler.options.mirostat_tau
 	sampler.draw.seed(sampler.seed)
 	sampler.xtc_draw.seed(sampler.seed)
+	sampler.reject_draw.seed(sampler.seed ^ u32(0x9e3779b9))
 }
 
 fn (sampler &Sampler) penalties_enabled() bool {

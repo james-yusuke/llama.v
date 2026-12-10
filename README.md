@@ -53,6 +53,8 @@ For Qwen3-family models, `--thinking` formats a plain question as a thinking tur
 
 The draft and target GGUF files must share compatible token IDs. The target sampler and grammar decide the output. With `--until-answer`, drafting starts after the thinking phase so the reserved answer budget still controls the transition.
 
+Add `--spec-draft-sampling probabilistic` to sample proposals and verify them by probability ratio, with a draw from the target's remaining probability mass after a rejection. A fixed `--seed` makes this mode reproducible.
+
 ## LoRA adapters
 
 Use `--lora adapter.gguf` at scale 1 or `--lora-scaled adapter.gguf:0.6` for a custom scale. Repeat the flags to combine multiple GGUF adapters for the base model.

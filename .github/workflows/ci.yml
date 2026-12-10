@@ -179,6 +179,11 @@ jobs:
           actual=$(./"$executable" "${args[@]}" --model-draft models/stories260K.gguf \
             --spec-type draft-simple | tr -d '\r')
           test "$actual" = "$expected"
+          draft_args=("${args[@]}" --model-draft models/stories260K.gguf
+            --temp 0.8 --seed 42 --spec-draft-sampling probabilistic)
+          first=$(./"$executable" "${draft_args[@]}")
+          second=$(./"$executable" "${draft_args[@]}")
+          test -n "$first" && test "$first" = "$second"
           actual=$(./"$executable" -m models/stories260K.gguf -p 'Output: ' -n auto \
             --model-draft models/stories260K.gguf --grammar 'root ::= "{\"ok\":true}"' | tr -d '\r')
           test "$actual" = 'Output: {"ok":true}'

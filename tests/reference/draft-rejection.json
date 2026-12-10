@@ -1,0 +1,186 @@
+{
+  "reference": "1579b02545274244eb159d204218d8dfab37baf0",
+  "file": "stories260K.gguf",
+  "sha256": "270cba1bd5109f42d03350f60406024560464db173c0e387d91f0426d3bd256d",
+  "prompt": "Once upon a time",
+  "seed": 42,
+  "temperature": 0.800000012,
+  "top_k": 10,
+  "tokens": [
+    1,
+    403,
+    407,
+    261,
+    378
+  ],
+  "probabilities": [
+    {
+      "id": 432,
+      "probability": 0.150000006
+    },
+    {
+      "id": 322,
+      "probability": 0.200000003
+    },
+    {
+      "id": 387,
+      "probability": 0.5
+    },
+    {
+      "id": 511,
+      "probability": 0.150000006
+    }
+  ],
+  "trials": [
+    {
+      "proposal": 432,
+      "tokens": [
+        432,
+        432
+      ]
+    },
+    {
+      "proposal": 322,
+      "tokens": [
+        432
+      ]
+    },
+    {
+      "proposal": 387,
+      "tokens": [
+        432
+      ]
+    },
+    {
+      "proposal": 511,
+      "tokens": [
+        432
+      ]
+    },
+    {
+      "proposal": 432,
+      "tokens": [
+        432,
+        432
+      ]
+    },
+    {
+      "proposal": 322,
+      "tokens": [
+        432
+      ]
+    },
+    {
+      "proposal": 387,
+      "tokens": [
+        432
+      ]
+    },
+    {
+      "proposal": 511,
+      "tokens": [
+        432
+      ]
+    },
+    {
+      "proposal": 432,
+      "tokens": [
+        432,
+        432
+      ]
+    },
+    {
+      "proposal": 322,
+      "tokens": [
+        432
+      ]
+    },
+    {
+      "proposal": 387,
+      "tokens": [
+        432
+      ]
+    },
+    {
+      "proposal": 511,
+      "tokens": [
+        432
+      ]
+    },
+    {
+      "proposal": 432,
+      "tokens": [
+        432,
+        432
+      ]
+    },
+    {
+      "proposal": 322,
+      "tokens": [
+        432
+      ]
+    },
+    {
+      "proposal": 387,
+      "tokens": [
+        432
+      ]
+    },
+    {
+      "proposal": 511,
+      "tokens": [
+        432
+      ]
+    },
+    {
+      "proposal": 432,
+      "tokens": [
+        432,
+        432
+      ]
+    },
+    {
+      "proposal": 322,
+      "tokens": [
+        432
+      ]
+    },
+    {
+      "proposal": 387,
+      "tokens": [
+        432
+      ]
+    },
+    {
+      "proposal": 511,
+      "tokens": [
+        432
+      ]
+    },
+    {
+      "proposal": 432,
+      "tokens": [
+        432,
+        432
+      ]
+    },
+    {
+      "proposal": 322,
+      "tokens": [
+        432
+      ]
+    },
+    {
+      "proposal": 387,
+      "tokens": [
+        432
+      ]
+    },
+    {
+      "proposal": 511,
+      "tokens": [
+        432
+      ]
+    }
+  ]
+}

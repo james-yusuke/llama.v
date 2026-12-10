@@ -33,6 +33,7 @@ const usage = 'Usage: llama-v -m MODEL.gguf [options]
       --spec-draft-n-max N     Maximum draft tokens per verification (default: 3)
       --spec-draft-n-min N     Minimum draft tokens to verify (default: 0)
       --spec-draft-p-min P     Minimum top-10 draft probability (default: 0)
+      --spec-draft-sampling MODE   greedy or probabilistic (default: greedy)
       --lora PATH       Apply a LoRA adapter at scale 1
       --lora-scaled PATH:SCALE Apply an adapter at the given scale
       --model-budget-mib N       Total mapped GGUF size (default: 12288)
@@ -105,6 +106,7 @@ fn parse_options(args []string) !Options {
 			'--pooling', '--embd-normalize', '--lora', '--lora-scaled',
 			'--backend', '--model-draft', '-md', '--spec-draft-model', '--spec-draft-n-max',
 			'--spec-draft-n-min', '--spec-draft-p-min', '--draft-p-min', '--spec-type',
+			'--spec-draft-sampling',
 			'--model-budget-mib',
 			'--host-weight-budget-mib',
 			'--gpu-budget-mib', '--cache-budget-mib' {
@@ -136,6 +138,15 @@ fn parse_options(args []string) !Options {
 					}
 					'--spec-draft-n-min' {
 						opts.draft_options.min_tokens = int(strconv.parse_uint(value, 10, 31)!)
+					}
+					'--spec-draft-sampling' {
+						opts.draft_options.sampling = match value {
+							'greedy' { engine.DraftSampling.greedy }
+							'probabilistic' { engine.DraftSampling.probabilistic }
+							else {
+								return error('--spec-draft-sampling expects greedy or probabilistic')
+							}
+						}
 					}
 					'--spec-draft-p-min', '--draft-p-min' {
 						probability := strconv.atof64(value)!

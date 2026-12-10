@@ -11,7 +11,8 @@ pub:
 @[params]
 pub struct DraftVerificationOptions {
 pub:
-	grammar &Grammar = unsafe { nil }
+	grammar       &Grammar = unsafe { nil }
+	probabilities [][]DraftProbability
 }
 
 struct DraftCheckpoint {
@@ -96,6 +97,7 @@ fn (sampler &Sampler) draft_trial() &Sampler {
 // Callers prefill the context and seed the sampler history before the first
 // verification. The context needs room for the draft and one extra token.
 pub fn (mut context Context) verify_draft(draft []int, mut sampler Sampler, options DraftVerificationOptions) !DraftResult {
+	validate_draft_probabilities(draft, options.probabilities)!
 	if draft.len >= context.capacity - context.position {
 		return error('draft and target token exceed the remaining context')
 	}
@@ -112,13 +114,14 @@ pub fn (mut context Context) verify_draft(draft []int, mut sampler Sampler, opti
 		}
 	}
 	mut trial := sampler.draft_trial()
-	result := context.verify_draft_tokens(draft, checkpoint, mut trial, mut grammar)!
+	result := context.verify_draft_tokens(draft, options.probabilities, checkpoint, mut trial,
+		mut grammar)!
 	sampler = *trial
 	committed = true
 	return result
 }
 
-fn (mut context Context) verify_draft_tokens(draft []int, checkpoint DraftCheckpoint, mut sampler Sampler, mut grammar Grammar) !DraftResult {
+fn (mut context Context) verify_draft_tokens(draft []int, probabilities [][]DraftProbability, checkpoint DraftCheckpoint, mut sampler Sampler, mut grammar Grammar) !DraftResult {
 	frames := if draft.len == 0 {
 		[]BatchLogits{}
 	} else {
@@ -129,12 +132,22 @@ fn (mut context Context) verify_draft_tokens(draft []int, checkpoint DraftCheckp
 	mut tokens := []int{cap: draft.len + 1}
 	for i in 0 .. draft.len + 1 {
 		logits := if i == 0 { checkpoint.logits } else { frames[i - 1].logits }
-		id := if !isnil(grammar) {
+		previous_mu := sampler.mirostat_mu
+		fallback := if !isnil(grammar) {
 			mut candidates := logits.clone()
 			grammar.apply(mut candidates)!
 			sampler.sample(candidates)!
 		} else {
 			sampler.sample(logits)!
+		}
+		id, matched := if i < draft.len && probabilities.len > 0 {
+			sampler.reject_draft_token(draft[i], probabilities[i], fallback)
+		} else {
+			fallback, i < draft.len && fallback == draft[i]
+		}
+		if sampler.options.mirostat != 0 && id != fallback {
+			sampler.mirostat_mu = previous_mu
+			sampler.observe_mirostat(id)
 		}
 		if !isnil(grammar) {
 			grammar.accept(id)!
@@ -142,7 +155,7 @@ fn (mut context Context) verify_draft_tokens(draft []int, checkpoint DraftCheckp
 		sampler.accept(id)
 		tokens << id
 		ended = context.model.tokenizer.is_end(id)
-		if ended || i == draft.len || id != draft[i] {
+		if ended || !matched {
 			break
 		}
 		accepted++

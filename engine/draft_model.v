@@ -2,12 +2,18 @@ module engine
 
 import math
 
+pub enum DraftSampling {
+	greedy
+	probabilistic
+}
+
 @[params]
 pub struct DraftModelOptions {
 pub mut:
 	max_tokens      int = 3
 	min_tokens      int
 	min_probability f32
+	sampling        DraftSampling
 }
 
 @[params]
@@ -23,8 +29,10 @@ pub struct DraftContext {
 	target  &Context
 	options DraftModelOptions
 mut:
-	context &Context = unsafe { nil }
-	closed  bool
+	context       &Context = unsafe { nil }
+	closed        bool
+	proposal_draw SamplerRng
+	proposal_seed ?u32
 }
 
 fn check_draft_vocabulary(target &Tokenizer, draft &Tokenizer) ! {
@@ -105,23 +113,46 @@ pub fn (mut draft DraftContext) advance(tokens []int) ! {
 	draft.context.decode(tokens)!
 }
 
-fn draft_candidate(logits []f32, minimum f32) !(int, bool) {
+struct DraftSample {
+	id            int
+	confident     bool
+	probabilities []DraftProbability
+}
+
+fn draft_candidate(logits []f32, options DraftModelOptions, temperature f32, mut draw SamplerRng) !DraftSample {
 	mut values := logits.clone()
-	id := sample(mut values, 0)!
-	if minimum == 0 {
-		return id, true
+	greedy := sample(mut values, 0)!
+	if options.sampling == .greedy && options.min_probability == 0 {
+		return DraftSample{ id: greedy, confident: true }
 	}
 	mut candidates := []SampleCandidate{cap: values.len}
 	for i, logit in values {
 		candidates << SampleCandidate{ id: i, logit: logit }
 	}
-	mut selector := &Sampler{ options: SamplerOptions{ top_k: 10 }, candidates: candidates }
+	mut selector := &Sampler{
+		options:    SamplerOptions{ top_k: 10, temperature: temperature }
+		candidates: candidates
+		draw:       draw
+	}
 	selector.apply_top_k()
-	selector.normalize()!
-	return id, selector.candidates[0].probability >= minimum
+	if options.sampling == .greedy {
+		selector.normalize()!
+		return DraftSample{ id: greedy, confident: selector.candidates[0].probability >= options.min_probability }
+	}
+	selector.apply_temperature()!
+	id := if temperature <= 0 { selector.select_greedy()! } else { selector.select_distribution()! }
+	draw = selector.draw
+	return DraftSample{
+		id:            id
+		confident:     selector.candidates[0].probability >= options.min_probability
+		probabilities: selector.candidates.filter(it.probability > 0).map(DraftProbability{
+			id:          it.id
+			probability: it.probability
+		})
+	}
 }
 
-// step drafts with greedy top-10 proposals and checks them with the target
+// step drafts with top-10 proposals and checks them with the target
 // sampler. Both caches follow the emitted target tokens. If verification
 // fails, the target, draft, sampler and grammar stay at the previous prefix.
 pub fn (mut draft DraftContext) step(mut target Context, mut sampler Sampler, options DraftStepOptions) !DraftResult {
@@ -163,13 +194,31 @@ pub fn (mut draft DraftContext) step(mut target Context, mut sampler Sampler, op
 	}
 	mut proposal := []int{}
 	mut post_token := [][]f32{}
+	mut probabilities := [][]DraftProbability{}
+	probabilistic := draft.options.sampling == .probabilistic
+	seed := sampler.seed
+	mut proposal_draw := draft.proposal_draw
+	if probabilistic && (draft.proposal_seed or { seed ^ u32(1) }) != seed {
+		proposal_draw.seed(seed ^ u32(0x85ebca6b))
+	}
 	for _ in 0 .. math.max(0, limit) {
 		logits := if post_token.len == 0 { draft_checkpoint.logits } else { post_token.last() }
-		id, confident := draft_candidate(logits, draft.options.min_probability)!
-		if !confident || id >= target.model.tokenizer.tokens.len {
+		// Clip before sampling so q assigns its full mass to target IDs.
+		count := if probabilistic {
+			math.min(logits.len, target.model.tokenizer.tokens.len)
+		} else {
+			logits.len
+		}
+		candidate := draft_candidate(logits[..count], draft.options, sampler.options.temperature,
+			mut proposal_draw)!
+		id := candidate.id
+		if !candidate.confident || id >= target.model.tokenizer.tokens.len {
 			break
 		}
 		proposal << id
+		if probabilistic {
+			probabilities << candidate.probabilities
+		}
 		post_token << draft.context.decode([id])!
 		if target.model.tokenizer.is_end(id) || draft.context.model.tokenizer.is_end(id) {
 			break
@@ -179,9 +228,11 @@ pub fn (mut draft DraftContext) step(mut target Context, mut sampler Sampler, op
 		draft.context.rewind_draft(draft_checkpoint)
 		proposal.clear()
 		post_token.clear()
+		probabilities.clear()
 	}
 	mut trial := sampler.draft_trial()
-	result := target.verify_draft_tokens(proposal, target_checkpoint, mut trial, mut grammar)!
+	result := target.verify_draft_tokens(proposal, probabilities, target_checkpoint, mut trial,
+		mut grammar)!
 	if result.accepted < proposal.len {
 		prefix_logits := if result.accepted == 0 {
 			draft_checkpoint.logits
@@ -195,6 +246,10 @@ pub fn (mut draft DraftContext) step(mut target Context, mut sampler Sampler, op
 		draft.advance([result.tokens.last()])!
 	}
 	sampler = *trial
+	if probabilistic {
+		draft.proposal_draw = proposal_draw
+		draft.proposal_seed = seed
+	}
 	committed = true
 	return result
 }

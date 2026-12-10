@@ -20,6 +20,11 @@ fn (mut sampler Sampler) select_mirostat(vocab_size int) !int {
 	}
 	sampler.candidates.trim(keep)
 	id := sampler.select_distribution()!
+	sampler.observe_mirostat(id)
+	return id
+}
+
+fn (mut sampler Sampler) observe_mirostat(id int) {
 	for candidate in sampler.candidates {
 		if candidate.id == id {
 			surprise := -f32(math.log2(candidate.probability))
@@ -27,7 +32,6 @@ fn (mut sampler Sampler) select_mirostat(vocab_size int) !int {
 			break
 		}
 	}
-	return id
 }
 
 fn (sampler &Sampler) mirostat_v1_cutoff(vocab_size int) int {
