@@ -12,9 +12,24 @@ layout(std430, binding = 3) readonly buffer Shape {
     uint rows;
     uint blocks_per_row;
     uint block_bytes;
+    uint block_items;
+    uint kind;
 } shape;
 
 shared float partial[256];
+
+const uint Q4_1 = 3u;
+const uint Q5_0 = 6u;
+const uint Q5_1 = 7u;
+const uint Q8_0 = 8u;
+const uint Q2_K = 10u;
+const uint Q3_K = 11u;
+const uint Q5_K = 13u;
+const uint Q6_K = 14u;
+const uint IQ4_NL = 20u;
+const uint IQ4_XS = 23u;
+const float iq4_values[16] = float[16](-127, -104, -83, -65, -49, -35, -22, -10,
+                                     1, 13, 25, 38, 53, 69, 89, 113);
 
 uint byte_at(uint offset) {
     return (weights.words[offset / 4u] >> (8u * (offset % 4u))) & 255u;
@@ -24,10 +39,24 @@ float fp16_at(uint offset) {
     return unpackHalf2x16(weights.words[offset / 4u] >> (8u * (offset % 4u))).x;
 }
 
+float iq4_quant(uint base, uint lane) {
+    uint code = (byte_at(base + lane % 16u) >> (4u * (lane / 16u))) & 15u;
+    return iq4_values[code];
+}
+
 float dot_k_block(uint offset, uint column, uint lane) {
     float sum = 0.0;
-    if (shape.block_bytes == 84u || shape.block_bytes == 110u) {
-        bool q3 = shape.block_bytes == 110u;
+    if (shape.kind == IQ4_XS) {
+        float d = fp16_at(offset);
+        uint high = byte_at(offset + 2u) | (byte_at(offset + 3u) << 8u);
+        for (uint group = 0u; group < 8u; ++group) {
+            uint low = (byte_at(offset + 4u + group / 2u) >> (4u * (group % 2u))) & 15u;
+            int scale = int(low | (((high >> (2u * group)) & 3u) << 4u)) - 32;
+            float weight = d * float(scale) * iq4_quant(offset + 8u + group * 16u, lane);
+            sum += weight * input_vector.values[column + group * 32u + lane];
+        }
+    } else if (shape.kind == Q2_K || shape.kind == Q3_K) {
+        bool q3 = shape.kind == Q3_K;
         float d = fp16_at(offset + (q3 ? 108u : 80u));
         float dmin = q3 ? 0.0 : fp16_at(offset + 82u);
         uint quants = offset + (q3 ? 32u : 16u);
@@ -48,7 +77,7 @@ float dot_k_block(uint offset, uint column, uint lane) {
             }
             sum += weight * input_vector.values[column + group * 32u + lane];
         }
-    } else if (shape.block_bytes == 210u) {
+    } else if (shape.kind == Q6_K) {
         float d = fp16_at(offset + 208u);
         for (uint group = 0u; group < 8u; ++group) {
             uint half_block = group / 4u;
@@ -60,7 +89,7 @@ float dot_k_block(uint offset, uint column, uint lane) {
             sum += d * float(scale) * float(int(value) - 32) * input_vector.values[column + group * 32u + lane];
         }
     } else {
-        bool q5 = shape.block_bytes == 176u;
+        bool q5 = shape.kind == Q5_K;
         float d = fp16_at(offset);
         float dmin = fp16_at(offset + 2u);
         uint low = offset + (q5 ? 48u : 16u);
@@ -96,16 +125,18 @@ void main() {
         uint start = row * shape.blocks_per_row * shape.block_bytes;
         for (uint block = 0u; block < shape.blocks_per_row; ++block) {
             uint offset = start + block * shape.block_bytes;
-            if (shape.block_bytes >= 84u) {
+            if (shape.block_items == 256u) {
                 sum += dot_k_block(offset, block * 256u, lane);
             } else {
                 float d = fp16_at(offset);
                 float weight;
-                if (shape.block_bytes == 34u) {
+                if (shape.kind == Q8_0) {
                     weight = d * float(int(byte_at(offset + 2u + lane) ^ 128u) - 128);
+                } else if (shape.kind == IQ4_NL) {
+                    weight = d * iq4_quant(offset + 2u, lane);
                 } else {
-                    bool affine = shape.block_bytes == 20u || shape.block_bytes == 24u;
-                    bool five_bits = shape.block_bytes == 22u || shape.block_bytes == 24u;
+                    bool affine = shape.kind == Q4_1 || shape.kind == Q5_1;
+                    bool five_bits = shape.kind == Q5_0 || shape.kind == Q5_1;
                     uint quants = offset + (affine ? 4u : 2u);
                     uint high = 0u;
                     if (five_bits) {

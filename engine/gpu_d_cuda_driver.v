@@ -101,11 +101,13 @@ fn (mut backend CudaProjector) project(weight &WeightMatrix, input []f32) ![]f32
 	} else {
 		sizeof(f32)
 	})
+	block_items := u32(weight.kind.block_elements())
+	kind := u32(if weight.kind.is_quantized() { weight.kind } else { .fp32 })
 	rows, cols := u32(weight.rows), u32(weight.cols)
 	rows_per_block := cuda_threads / 32
 	blocks := (rows + rows_per_block - 1) / rows_per_block
 	mut args := [voidptr(&matrix), voidptr(&x), voidptr(&y), voidptr(&rows), voidptr(&cols),
-		voidptr(&block_bytes)]!
+		voidptr(&block_bytes), voidptr(&block_items), voidptr(&kind)]!
 	backend.api.check(backend.api.launch(backend.kernel, blocks, 1, 1, cuda_threads, 1, 1,
 		0, unsafe { nil }, &args[0], unsafe { nil }), 'launch projection kernel')!
 	mut output := []f32{len: weight.rows}

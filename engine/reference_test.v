@@ -198,3 +198,12 @@ fn test_low_bit_k_model_reference() ! {
 		compare_reference_with_greedy_budget('gpt2-q3-k', models, f32(1.1), greedy_budget)!
 	}
 }
+
+fn test_smollm_iq4_reference() ! {
+	if os.getenv('LLAMA_V_IQ4_PARITY') == '1' {
+		// The F32-input GPU kernels still differ at one near-tied selection.
+		greedy_budget := if reference_backend() == .cpu { 0 } else { 1 }
+		compare_reference_with_greedy_budget('smollm-iq4-xs', os.join_path(@VMODROOT, 'models'),
+			f32(0.75), greedy_budget)!
+	}
+}

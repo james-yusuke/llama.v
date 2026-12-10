@@ -34,20 +34,24 @@ static int print_gelu(void) {
     return 0;
 }
 
-int main(void) {
+int main(int argc, char **argv) {
+    if (argc > 2 || (argc == 2 && strcmp(argv[1], "iq4"))) return 2;
     ggml_cpu_init();
-    const enum ggml_type kinds[] = { GGML_TYPE_Q2_K, GGML_TYPE_Q3_K };
+    const bool iq4 = argc == 2;
+    const enum ggml_type kinds[] = { iq4 ? GGML_TYPE_IQ4_NL : GGML_TYPE_Q2_K,
+                                    iq4 ? GGML_TYPE_IQ4_XS : GGML_TYPE_Q3_K };
     float input[cols];
     for (int i = 0; i < cols; ++i) input[i] = (float)((i * 37 + 11) % 119 - 59) / 64;
     printf("{\"rows\":%d,\"cols\":%d,\"input\":", rows, cols);
     print_floats(input, cols);
-    if (print_gelu() != 0) return 1;
+    if (!iq4 && print_gelu() != 0) return 1;
     printf(",\"cases\":[");
     for (int k = 0; k < 2; ++k) {
         const enum ggml_type kind = kinds[k];
         const struct ggml_type_traits *traits = ggml_get_type_traits(kind);
         const struct ggml_type_traits_cpu *cpu = ggml_get_type_traits_cpu(kind);
-        if (cpu->vec_dot_type != GGML_TYPE_Q8_K) return 1;
+        const enum ggml_type activation_type = kind == GGML_TYPE_IQ4_NL ? GGML_TYPE_Q8_0 : GGML_TYPE_Q8_K;
+        if (cpu->vec_dot_type != activation_type) return 1;
         const size_t row_bytes = ggml_row_size(kind, cols);
         unsigned char *packed = malloc(rows * row_bytes);
         void *rounded = malloc(ggml_row_size(cpu->vec_dot_type, cols));

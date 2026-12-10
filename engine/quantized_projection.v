@@ -9,6 +9,7 @@ import sync
 // and cap worker count to avoid oversubscribing memory-bandwidth-bound matvecs.
 const min_elements_per_worker = i64(524_288)
 const max_projection_workers = 8
+const iq4_values = [-127, -104, -83, -65, -49, -35, -22, -10, 1, 13, 25, 38, 53, 69, 89, 113]!
 
 struct LinearQuantBlock {
 	scale   f32
@@ -104,8 +105,35 @@ fn small_k_scales(data []u8, start int, kind WeightKind) (f32, f32) {
 	return half_to_float(binary.little_endian_u16_at(data, start + 108)), 0
 }
 
+@[direct_array_access; inline]
+fn iq4_group(data []u8, start int, kind WeightKind, group int) (int, int) {
+	if kind == .iq4_nl {
+		return start + 2, 1
+	}
+	low := (data[start + 4 + group / 2] >> (4 * (group % 2))) & 15
+	high := (binary.little_endian_u16_at(data, start + 2) >> (2 * group)) & 3
+	return start + 8 + group * 16, int(u16(low) | (high << 4)) - 32
+}
+
+@[direct_array_access; inline]
+fn iq4_quant(data []u8, start int, lane int) int {
+	code := (data[start + lane % 16] >> (4 * (lane / 16))) & 15
+	return iq4_values[code]
+}
+
 @[direct_array_access]
 fn decode_quant_block(data []u8, start int, kind WeightKind, mut output []f32, dest int) {
+	if kind in [.iq4_nl, .iq4_xs] {
+		d := half_to_float(binary.little_endian_u16_at(data, start))
+		for group in 0 .. kind.block_elements() / 32 {
+			quants, local_scale := iq4_group(data, start, kind, group)
+			scale := d * f32(local_scale)
+			for lane in 0 .. 32 {
+				output[dest + group * 32 + lane] = scale * f32(iq4_quant(data, quants, lane))
+			}
+		}
+		return
+	}
 	if kind.block_elements() == quant_block_size {
 		block := linear_quant_block(data, start, kind)
 		for lane in 0 .. quant_block_size {
@@ -167,6 +195,17 @@ fn decode_quant_block(data []u8, start int, kind WeightKind, mut output []f32, d
 @[direct_array_access]
 fn dot_quant_block(data []u8, start int, kind WeightKind, input []f32, col int) f32 {
 	mut sum := f32(0)
+	if kind in [.iq4_nl, .iq4_xs] {
+		d := half_to_float(binary.little_endian_u16_at(data, start))
+		for group in 0 .. kind.block_elements() / 32 {
+			quants, local_scale := iq4_group(data, start, kind, group)
+			scale := d * f32(local_scale)
+			for lane in 0 .. 32 {
+				sum += (scale * f32(iq4_quant(data, quants, lane))) * input[col + group * 32 + lane]
+			}
+		}
+		return sum
+	}
 	if kind.block_elements() == quant_block_size {
 		block := linear_quant_block(data, start, kind)
 		for lane in 0 .. quant_block_size {
@@ -361,13 +400,13 @@ fn project_row_stripes(rows int, requested_workers int, project fn (int, int)) !
 	})!
 }
 
-struct Q8KActivations {
+struct Q8Activations {
 	quants []i8
 	scales []f32
 	sums   []int
 }
 
-fn quantize_k_activations(input []f32) ?Q8KActivations {
+fn quantize_k_activations(input []f32) ?Q8Activations {
 	width := 256
 	if input.len % width != 0 {
 		return none
@@ -400,20 +439,59 @@ fn quantize_k_activations(input []f32) ?Q8KActivations {
 			sums[i / 16] += int(quants[i])
 		}
 	}
-	return Q8KActivations{ quants: quants, scales: scales, sums: sums }
+	return Q8Activations{ quants: quants, scales: scales, sums: sums }
 }
 
-// Expand Q8_K activations for the shared F32-input kernels.
+// Expand the activations used by the pinned integer dot products for the
+// shared F32-input kernels.
 fn projection_activations(kind WeightKind, input []f32) []f32 {
-	if kind !in [.q2_k, .q3_k, .q4_k, .q5_k, .q6_k] {
+	if kind !in [.q2_k, .q3_k, .q4_k, .q5_k, .q6_k, .iq4_nl, .iq4_xs] {
 		return input
 	}
-	quantized := quantize_k_activations(input) or { return input }
-	return []f32{len: input.len, init: f32(quantized.quants[index]) * quantized.scales[index / 256]}
+	quantized := quantize_projection_input(kind, input) or { return input }
+	width := kind.block_elements()
+	return []f32{len: input.len, init: f32(quantized.quants[index]) * quantized.scales[index / width]}
+}
+
+fn quantize_projection_input(kind WeightKind, input []f32) ?Q8Activations {
+	if kind == .iq4_nl {
+		return quantize_q8_0_activations(input)
+	}
+	return quantize_k_activations(input)
+}
+
+fn quantize_q8_0_activations(input []f32) ?Q8Activations {
+	if input.len % quant_block_size != 0 {
+		return none
+	}
+	mut quants := []i8{len: input.len}
+	mut scales := []f32{len: input.len / quant_block_size}
+	for start := 0; start < input.len; start += quant_block_size {
+		mut peak := f32(0)
+		for i in start .. start + quant_block_size {
+			if math.is_nan(input[i]) || math.is_inf(input[i], 0) {
+				return none
+			}
+			peak = math.max(peak, math.abs(input[i]))
+		}
+		scale := peak / f32(127)
+		if scale == 0 {
+			continue
+		}
+		inverse := f32(1) / scale
+		if math.is_inf(inverse, 0) {
+			return none
+		}
+		scales[start / quant_block_size] = half_to_float(float_to_half(scale))
+		for i in start .. start + quant_block_size {
+			quants[i] = i8(math.round_to_even(f32(input[i] * inverse)))
+		}
+	}
+	return Q8Activations{ quants: quants, scales: scales }
 }
 
 @[direct_array_access]
-fn project_small_k_range(data []u8, kind WeightKind, input Q8KActivations, out_ptr &f32, start int, end int) {
+fn project_small_k_range(data []u8, kind WeightKind, input Q8Activations, out_ptr &f32, start int, end int) {
 	stride := kind.block_bytes()
 	blocks := input.scales.len
 	mut offset := start * blocks * stride
@@ -444,11 +522,49 @@ fn project_small_k_range(data []u8, kind WeightKind, input Q8KActivations, out_p
 	}
 }
 
-fn project_small_k(weight &WeightMatrix, input Q8KActivations) ![]f32 {
+fn project_small_k(weight &WeightMatrix, input Q8Activations) ![]f32 {
 	mut output := []f32{len: weight.rows}
 	out_ptr := unsafe { &f32(output.data) }
 	project_row_stripes(weight.rows, projection_workers(weight.rows, weight.cols), fn [weight, input, out_ptr] (start int, end int) {
 		project_small_k_range(weight.packed, weight.kind, input, out_ptr, start, end)
+	})!
+	return output
+}
+
+@[direct_array_access]
+fn project_iq4_range(weight &WeightMatrix, input Q8Activations, out_ptr &f32, start int, end int) {
+	stride := weight.kind.block_bytes()
+	width := weight.kind.block_elements()
+	data := weight.packed
+	mut offset := start * input.scales.len * stride
+	for row in start .. end {
+		mut sum := f32(0)
+		for i, input_scale in input.scales {
+			scale := half_to_float(binary.little_endian_u16_at(data, offset))
+			mut accum := 0
+			for group in 0 .. width / 32 {
+				quants, local_scale := iq4_group(data, offset, weight.kind, group)
+				group_start := i * width + group * 32
+				mut dot := 0
+				for lane in 0 .. 32 {
+					dot += iq4_quant(data, quants, lane) * int(input.quants[group_start + lane])
+				}
+				accum += local_scale * dot
+			}
+			sum += (scale * input_scale) * f32(accum)
+			offset += stride
+		}
+		unsafe {
+			out_ptr[row] = sum
+		}
+	}
+}
+
+fn project_iq4(weight &WeightMatrix, input Q8Activations) ![]f32 {
+	mut output := []f32{len: weight.rows}
+	out_ptr := unsafe { &f32(output.data) }
+	project_row_stripes(weight.rows, projection_workers(weight.rows, weight.cols), fn [weight, input, out_ptr] (start int, end int) {
+		project_iq4_range(weight, input, out_ptr, start, end)
 	})!
 	return output
 }

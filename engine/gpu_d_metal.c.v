@@ -39,6 +39,7 @@ struct MetalProjection {
 	rows        u32
 	cols        u32
 	block_bytes u32
+	block_items u32
 	kind        WeightKind
 }
 
@@ -234,6 +235,7 @@ fn (mut backend MetalProjector) project(weight &WeightMatrix, input []f32) ![]f3
 		rows:        u32(weight.rows)
 		cols:        u32(weight.cols)
 		block_bytes: u32(weight.kind.block_bytes())
+		block_items: u32(weight.kind.block_elements())
 		kind:        if weight.kind.is_quantized() { weight.kind } else { .fp32 }
 	}
 	set_resource(encoder, C.sel_registerName(c'setBytes:length:atIndex:'), &shape,

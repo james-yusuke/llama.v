@@ -45,9 +45,12 @@ fn (mut handle ProjectorHandle) project(weight &WeightMatrix, input []f32) ![]f3
 }
 
 fn (mut handle ProjectorHandle) project_weight(weight &WeightMatrix, input []f32) ![]f32 {
-	if weight.kind in [.q2_k, .q3_k] && handle.projector is CpuProjector {
+	if handle.projector is CpuProjector && weight.kind in [.q2_k, .q3_k, .iq4_nl, .iq4_xs] {
 		weight.check_input(input)!
-		if quantized := quantize_k_activations(input) {
+		if quantized := quantize_projection_input(weight.kind, input) {
+			if weight.kind in [.iq4_nl, .iq4_xs] {
+				return project_iq4(weight, quantized)
+			}
 			return project_small_k(weight, quantized)
 		}
 		return handle.projector.project(weight, input)

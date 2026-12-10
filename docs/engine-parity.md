@@ -9,7 +9,7 @@ while the shipped engine uses V, VTL/VSL and the platform GPU drivers.
 | --- | --- |
 | Model loading | Little-endian GGUF v2/v3 with 64-bit tensor offsets and sharded files. Tests check missing shards, metadata mismatches, duplicate names, range errors and offsets above 4 GiB. Mapped files, decoded weights, GPU weights and caches have configurable byte budgets. |
 | Model architectures | Llama, Qwen2, Qwen3, Qwen3 MoE, Qwen3.5 text, GPT-2, and dense causal LFM2. |
-| Weights | F32, F16, BF16, Q4_0, Q4_1, Q5_0, Q5_1, Q8_0, Q2_K, Q3_K, Q4_K, Q5_K and Q6_K. F16 and BF16 weights use F32 projection storage. K-quant projections round activations to Q8_K. The CPU uses integer inner products for Q2_K and Q3_K. |
+| Weights | F32, F16, BF16, Q4_0, Q4_1, Q5_0, Q5_1, Q8_0, Q2_K, Q3_K, Q4_K, Q5_K, Q6_K, IQ4_NL and IQ4_XS. F16 and BF16 weights use F32 projection storage. K-quant and IQ4_XS projections round activations to Q8_K. IQ4_NL uses Q8_0 rounding. The CPU uses integer inner products for Q2_K, Q3_K and both IQ4 formats. |
 | Tokenization | SentencePiece-style Llama and byte-level BPE, including Llama 3 and GPT-2. End-of-generation IDs match the recorded model fixtures. |
 | Inference state | V contexts keep a dense F32 KV cache and recurrent state for Qwen3.5 and LFM2. Batch contexts keep separate caches and positions per sequence. |
 
@@ -251,6 +251,7 @@ infill tokens that produce `return a + b`, and the following EOG token.
 | DistilGPT2 Q4_K_S | Exact | 4/4 | EOG exact. Maximum observed logit error 1.1550. |
 | DistilGPT2 Q2_K | Exact | 4/4 | EOG exact. Maximum observed logit error 0.000016. |
 | DistilGPT2 Q3_K_S | Exact | 3/4 | EOG exact. Maximum observed logit error 0.9039. |
+| SmolLM2-135M-Instruct IQ4_XS | Exact | 4/4 | EOG exact. Maximum observed logit error 0.3612. |
 
 `stories260K` converted to BF16 with the pinned `llama-quantize` matched all
 eight reference greedy IDs on Apple M4 CPU. The maximum observed logit error
@@ -285,9 +286,19 @@ regression fixture checks their logits on the fixed upstream token sequence
 and records how many greedy choices differ. CUDA device verification remains
 pending.
 
+Use `--case iq4 --case smollm-iq4-xs` to regenerate the nonlinear quantization
+and model fixtures. Both IQ4 formats use the pinned GGML 16-value lookup
+table. Vulkan and CUDA dispatch by tensor type, since Q4_0 and IQ4_NL use
+the same 18-byte block size. The SmolLM2 GGUF uses both IQ4 formats.
+With `LLAMA_V_IQ4_PARITY=1` on Apple M4, tokenization and EOG matched
+across all three backends. Vulkan and Metal matched three of four greedy
+IDs, with maximum logit errors of 0.6102 and 0.4527.
+[Pinned IQ4 decoders](https://github.com/ggml-org/llama.cpp/blob/1579b02545274244eb159d204218d8dfab37baf0/ggml/src/ggml-quants.c#L2741)
+
 The bundled case gates CI. The extended cases require exact prompt and EOG
-IDs. They also require exact greedy IDs outside the known Q3_K_S differences.
+IDs. They also require exact greedy IDs outside the recorded Q3_K_S and IQ4_XS differences.
 The maximum logit error limits are 1.25 for Qwen3.5 Q4_0, 0.15 for Loggenix Q8_0,
 0.30 for Llama 3.2 Q4_0, and 0.35 for LFM2 Q4_0. The limits for DistilGPT2
-Q4_K_S, Q2_K and Q3_K_S are 1.25, 0.01 and 1.1 respectively.
+Q4_K_S, Q2_K and Q3_K_S are 1.25, 0.01 and 1.1 respectively. The limit for
+SmolLM2-135M-Instruct IQ4_XS is 0.75.
 [Upstream license](../licenses/llama.cpp.txt)

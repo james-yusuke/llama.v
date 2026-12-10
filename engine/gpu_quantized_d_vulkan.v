@@ -8,6 +8,7 @@ import vtl
 // Vulkan 1.0 guarantees at least this much range per storage buffer.
 const packed_buffer_limit = 128 * 1024 * 1024
 const packed_rows_per_group = 8
+const packed_shape_words = 5
 const packed_shader = $embed_file('../shaders/quantized_matvec.spv')
 
 // VTL handles dense Vulkan tensors. The packed GGUF shader uses VSL's raw
@@ -25,7 +26,7 @@ fn (mut packed VulkanPackedProjection) init(device &vulkan.Device) ! {
 	for i in 0 .. words.len {
 		words[i] = binary.little_endian_u32_at(bytes, i * 4)
 	}
-	shape := device.buffer(vulkan.DeviceSize(3 * sizeof(u32)))!
+	shape := device.buffer(vulkan.DeviceSize(packed_shape_words * sizeof(u32)))!
 	pipeline := device.create_pipeline(words, 'main') or {
 		shape.release()
 		return err
@@ -98,8 +99,9 @@ fn (mut backend VulkanProjector) project_packed(weight &WeightMatrix, input &vtl
 		start := i * rows_per_buffer
 		rows := math.min(rows_per_buffer, weight.rows - start)
 		output := backend.output_buffer(rows)!
-		shape := [u32(rows), u32(blocks_per_row), u32(block_bytes)]
-		backend.packed.shape.load(unsafe { shape.data.vbytes(3 * int(sizeof(u32))) })!
+		shape := [u32(rows), u32(blocks_per_row), u32(block_bytes), u32(weight.kind.block_elements()),
+			u32(weight.kind)]!
+		backend.packed.shape.load(unsafe { voidptr(&shape[0]).vbytes(packed_shape_words * int(sizeof(u32))) })!
 		pipeline.update_buffer(0, buffer)!
 		pipeline.update_buffer(2, output.data.data)!
 		groups := (rows + packed_rows_per_group - 1) / packed_rows_per_group

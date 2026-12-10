@@ -5,6 +5,7 @@ struct Projection {
     uint rows;
     uint cols;
     uint block_bytes;
+    uint block_items;
     uint kind;
 };
 
@@ -21,17 +22,30 @@ enum WeightType : uint {
     Q4_K = 12,
     Q5_K = 13,
     Q6_K = 14,
+    IQ4_NL = 20,
+    IQ4_XS = 23,
 };
+
+constant int iq4_values[16] = { -127, -104, -83, -65, -49, -35, -22, -10,
+                               1, 13, 25, 38, 53, 69, 89, 113 };
 
 static float read_half(device const uchar *bytes) {
     const ushort bits = ushort(uint(bytes[0]) | (uint(bytes[1]) << 8));
     return float(as_type<half>(bits));
 }
 
+static float iq4_quant(device const uchar *quants, uint lane) {
+    const uint code = (quants[lane % 16] >> (4 * (lane / 16))) & 15;
+    return float(iq4_values[code]);
+}
+
 static float linear_weight(device const uchar *block, uint lane, uint kind) {
     const float scale = read_half(block);
     if (kind == Q8_0) {
         return scale * float(as_type<char>(block[2 + lane]));
+    }
+    if (kind == IQ4_NL) {
+        return scale * iq4_quant(block + 2, lane);
     }
     if (kind == Q4_0) {
         const uint low = (block[2 + lane % 16] >> (4 * (lane / 16))) & 15;
@@ -50,6 +64,12 @@ static float linear_weight(device const uchar *block, uint lane, uint kind) {
 }
 
 static float k_weight(device const uchar *block, uint group, uint lane, uint kind) {
+    if (kind == IQ4_XS) {
+        const uint high = uint(block[2]) | (uint(block[3]) << 8);
+        const uint low = (block[4 + group / 2] >> (4 * (group % 2))) & 15;
+        const int scale = int(low | (((high >> (2 * group)) & 3) << 4)) - 32;
+        return read_half(block) * float(scale) * iq4_quant(block + 8 + group * 16, lane);
+    }
     if (kind == Q2_K || kind == Q3_K) {
         const uint sub = group * 2 + lane / 16;
         const uint index = group / 4 * 32 + lane;
@@ -114,8 +134,8 @@ kernel void llama_v_matvec(
             sum += values[col] * input[col];
         }
     } else {
-        const bool k_quant = projection.kind >= Q2_K;
-        const uint block_items = k_quant ? 256 : 32;
+        const uint block_items = projection.block_items;
+        const bool k_quant = block_items == 256;
         const ulong row_bytes = ulong(projection.cols / block_items) * projection.block_bytes;
         device const uchar *row_data = weights + ulong(row) * row_bytes;
         for (uint col = lane; col < projection.cols; col += simd_width) {

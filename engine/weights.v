@@ -10,19 +10,21 @@ const q8_block_bytes = 34
 
 // Values correspond to enum ggml_type in GGUF and the Metal shader.
 enum WeightKind {
-	fp32 = 0
-	fp16 = 1
-	q4_0 = 2
-	q4_1 = 3
-	q5_0 = 6
-	q5_1 = 7
-	q8_0 = 8
-	q2_k = 10
-	q3_k = 11
-	q4_k = 12
-	q5_k = 13
-	q6_k = 14
-	bf16 = 30
+	fp32   = 0
+	fp16   = 1
+	q4_0   = 2
+	q4_1   = 3
+	q5_0   = 6
+	q5_1   = 7
+	q8_0   = 8
+	q2_k   = 10
+	q3_k   = 11
+	q4_k   = 12
+	q5_k   = 13
+	q6_k   = 14
+	iq4_nl = 20
+	iq4_xs = 23
+	bf16   = 30
 }
 
 fn (kind WeightKind) is_quantized() bool {
@@ -32,8 +34,8 @@ fn (kind WeightKind) is_quantized() bool {
 fn (kind WeightKind) block_elements() int {
 	return match kind {
 		.fp32, .fp16, .bf16 { 1 }
-		.q4_0, .q4_1, .q5_0, .q5_1, .q8_0 { quant_block_size }
-		.q2_k, .q3_k, .q4_k, .q5_k, .q6_k { 256 }
+		.q4_0, .q4_1, .q5_0, .q5_1, .q8_0, .iq4_nl { quant_block_size }
+		.q2_k, .q3_k, .q4_k, .q5_k, .q6_k, .iq4_xs { 256 }
 	}
 }
 
@@ -51,6 +53,8 @@ fn (kind WeightKind) block_bytes() int {
 		.q4_k { 144 }
 		.q5_k { 176 }
 		.q6_k { 210 }
+		.iq4_nl { 18 }
+		.iq4_xs { 136 }
 	}
 }
 
@@ -174,7 +178,7 @@ fn decode_weights(data []u8, kind WeightKind, mut out []f32) {
 				}
 			}
 		}
-		.q4_1, .q5_0, .q5_1, .q2_k, .q3_k, .q4_k, .q5_k, .q6_k {
+		.q4_1, .q5_0, .q5_1, .q2_k, .q3_k, .q4_k, .q5_k, .q6_k, .iq4_nl, .iq4_xs {
 			for block in 0 .. out.len / kind.block_elements() {
 				decode_quant_block(data, block * kind.block_bytes(), kind, mut out, block * kind.block_elements())
 			}

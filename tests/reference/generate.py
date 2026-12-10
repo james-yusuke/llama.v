@@ -29,6 +29,8 @@ CASES = [
      "In 2024, we're writing 123456 in English.\nThe number is", 64),
     ("gpt2-q3-k", "distilgpt2.Q3_K_S.gguf", "14b1f437231bac38adaf689f34b9a790befb3bfcef31945d7de4acaab9ce7350",
      "In 2024, we're writing 123456 in English.\nThe number is", 64),
+    ("smollm-iq4-xs", "SmolLM2-135M-Instruct-IQ4_XS.gguf", "d766661c2e39c3da78d8eddf15287af263dce1eedc1c9c8093ed8e54eb067dbc",
+     "<|im_start|>user\nWhat is 2+2?<|im_end|>\n<|im_start|>assistant\n", 64),
 ]
 INFILL_CODER = (
     "Qwen2.5-Coder-0.5B-Q4_0.gguf", "04ec983399a8d71f858d0fbe1f125aabacfe0b240dadd80bef5c11c5f3d79a42",
@@ -81,19 +83,23 @@ def main():
                                                                       "lora", "lora-moe", "control-vector", "draft-rejection",
                                                                       "ngram-simple", "ngram-map", "ngram-mod",
                                                                       "ngram-cache", "dry", "dry-bpe", "adaptive",
-                                                                      "infill", "infill-bpe", "infill-coder", "k-quants"],
+                                                                      "infill", "infill-bpe", "infill-coder", "k-quants",
+                                                                      "iq4"],
                         action="append")
     args = parser.parse_args()
     verify_checkout(args.checkout, parser)
     libraries = (args.build / "bin").resolve()
     with tempfile.TemporaryDirectory() as directory:
-        if not args.case or "k-quants" in args.case:
+        quant_cases = [name for name in ["k-quants", "iq4"] if not args.case or name in args.case]
+        if quant_cases:
             quant_probe = Path(directory) / "k_quant_probe"
             build_probe(args.checkout, libraries, "k_quant_probe.c", quant_probe,
                         link=("-l", "ggml-cpu", "-l", "ggml-base"))
-            payload = dict(reference=REFERENCE, **json.loads(subprocess.check_output([quant_probe])))
-            (HERE / "k-quants.json").write_text(json.dumps(payload, separators=(",", ":")) + "\n",
-                                               encoding="utf-8")
+            for name in quant_cases:
+                command = [quant_probe, name] if name == "iq4" else [quant_probe]
+                payload = dict(reference=REFERENCE, **json.loads(subprocess.check_output(command)))
+                (HERE / f"{name}.json").write_text(json.dumps(payload, separators=(",", ":")) + "\n",
+                                                   encoding="utf-8")
         if not args.case or "samplers" in args.case:
             sampler_probe = Path(directory) / "sampler_probe"
             build_probe(args.checkout, libraries, "sampler_probe.c", sampler_probe)

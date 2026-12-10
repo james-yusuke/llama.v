@@ -67,20 +67,20 @@ V has inference layouts for 7 of 183 model architectures. Multimodal projector t
 
 ## GGML tensor types
 
-V coverage recorded for 13 of 36 entries. [Pinned registry](https://github.com/ggml-org/llama.cpp/blob/1579b02545274244eb159d204218d8dfab37baf0/ggml/include/ggml.h)
+V coverage recorded for 15 of 36 entries. [Pinned registry](https://github.com/ggml-org/llama.cpp/blob/1579b02545274244eb159d204218d8dfab37baf0/ggml/include/ggml.h)
 
-`BF16`, `F16`, `F32`, `Q2_K`, `Q3_K`, `Q4_0`, `Q4_1`, `Q4_K`
+`BF16`, `F16`, `F32`, `IQ4_NL`, `IQ4_XS`, `Q2_K`, `Q3_K`, `Q4_0`
 
-`Q5_0`, `Q5_1`, `Q5_K`, `Q6_K`, `Q8_0`
+`Q4_1`, `Q4_K`, `Q5_0`, `Q5_1`, `Q5_K`, `Q6_K`, `Q8_0`
 
 <details>
-<summary>Remaining entries (23)</summary>
+<summary>Remaining entries (21)</summary>
 
 `F64`, `F8_E4M3`, `I16`, `I32`, `I64`, `I8`, `IQ1_M`, `IQ1_S`
 
-`IQ2_S`, `IQ2_XS`, `IQ2_XXS`, `IQ3_S`, `IQ3_XXS`, `IQ4_NL`, `IQ4_XS`, `MXFP4`
+`IQ2_S`, `IQ2_XS`, `IQ2_XXS`, `IQ3_S`, `IQ3_XXS`, `MXFP4`, `NVFP4`, `Q1_0`
 
-`NVFP4`, `Q1_0`, `Q2_0`, `Q8_1`, `Q8_K`, `TQ1_0`, `TQ2_0`
+`Q2_0`, `Q8_1`, `Q8_K`, `TQ1_0`, `TQ2_0`
 
 </details>
 

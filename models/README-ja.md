@@ -30,6 +30,7 @@ flowchart LR
 | `distilgpt2.Q3_K_S.gguf` | Q3_K_S | 71.7 MB |
 | `distilgpt2.Q2_K.gguf` | Q2_K | 65.2 MB |
 | `SmolLM2-135M-Instruct-Q8_0.gguf` | Q8_0 | 144.8 MB |
+| `SmolLM2-135M-Instruct-IQ4_XS.gguf` | IQ4_XS | 90.9 MB |
 | `qwen2.5-0.5b-instruct-q4_0.gguf` | Q4_0 | 428.7 MB |
 | `Qwen2.5-Coder-0.5B-Q4_0.gguf` | Q4_0 | 353.0 MB |
 | `Llama-3.2-1B-Instruct-Q4_0.gguf` | Q4_0 | 773 MB |
@@ -161,6 +162,8 @@ curl -fL 'https://huggingface.co/bartowski/SmolLM2-135M-Instruct-GGUF/resolve/09
 ./llama-v -m models/SmolLM2-135M-Instruct-Q8_0.gguf -n 20 \
   -p $'<|im_start|>user\nWhat is the capital of France?<|im_end|>\n<|im_start|>assistant\n'
 ```
+
+同じリビジョンの `SmolLM2-135M-Instruct-IQ4_XS.gguf` も使えます。例のファイル名を置き換え、SHA-256 `d766661c2e39c3da78d8eddf15287af263dce1eedc1c9c8093ed8e54eb067dbc` で照合してください。 [固定版 IQ4_XS](https://huggingface.co/bartowski/SmolLM2-135M-Instruct-GGUF/blob/09816acd5d99df7be770d85ea30822623dab342c/SmolLM2-135M-Instruct-IQ4_XS.gguf)
 
 </details>
 

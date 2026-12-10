@@ -6,11 +6,30 @@
 #include <__clang_cuda_builtin_vars.h>
 #define __device__ __attribute__((device))
 #define __global__ __attribute__((global))
+#define __constant__ __attribute__((constant))
 #endif
 
 using u8 = unsigned char;
 using u32 = unsigned int;
 using u64 = unsigned long long;
+
+enum WeightKind : u32 {
+    F32 = 0,
+    Q4_1 = 3,
+    Q5_0 = 6,
+    Q5_1 = 7,
+    Q8_0 = 8,
+    Q2_K = 10,
+    Q3_K = 11,
+    Q5_K = 13,
+    Q6_K = 14,
+    IQ4_NL = 20,
+    IQ4_XS = 23,
+};
+
+static __device__ __constant__ const signed char iq4_values[16] = {
+    -127, -104, -83, -65, -49, -35, -22, -10, 1, 13, 25, 38, 53, 69, 89, 113,
+};
 
 static __device__ float fp16_at(const u8 *bytes) {
     const unsigned short bits = bytes[0] | (bytes[1] << 8);
@@ -19,14 +38,21 @@ static __device__ float fp16_at(const u8 *bytes) {
     return value;
 }
 
-static __device__ float dot_block_32(const u8 *block, const float *input, u32 lane,
-                                     u32 block_bytes) {
+static __device__ float iq4_quant(const u8 *quants, u32 lane) {
+    const u32 code = (quants[lane % 16] >> (4 * (lane / 16))) & 15;
+    return iq4_values[code];
+}
+
+static __device__ float dot_block_32(const u8 *block, const float *input, u32 lane, u32 kind) {
     const float scale = fp16_at(block);
-    if (block_bytes == 34) {
+    if (kind == Q8_0) {
         return scale * (int(block[2 + lane] ^ 128u) - 128) * input[lane];
     }
-    const bool affine = block_bytes == 20 || block_bytes == 24;
-    const bool five_bits = block_bytes == 22 || block_bytes == 24;
+    if (kind == IQ4_NL) {
+        return scale * iq4_quant(block + 2, lane) * input[lane];
+    }
+    const bool affine = kind == Q4_1 || kind == Q5_1;
+    const bool five_bits = kind == Q5_0 || kind == Q5_1;
     const u8 *quants = block + (affine ? 4 : 2);
     u32 high = 0;
     if (five_bits) {
@@ -40,11 +66,20 @@ static __device__ float dot_block_32(const u8 *block, const float *input, u32 la
     return weight * input[lane];
 }
 
-static __device__ float dot_block_256(const u8 *block, const float *input, u32 lane,
-                                      u32 block_bytes) {
+static __device__ float dot_block_256(const u8 *block, const float *input, u32 lane, u32 kind) {
     float sum = 0;
-    if (block_bytes == 84 || block_bytes == 110) {
-        const bool q3 = block_bytes == 110;
+    if (kind == IQ4_XS) {
+        const float d = fp16_at(block);
+        const u32 high = u32(block[2]) | (u32(block[3]) << 8);
+        for (u32 group = 0; group < 8; ++group) {
+            const u32 low = (block[4 + group / 2] >> (4 * (group % 2))) & 15;
+            const int scale = int(low | (((high >> (2 * group)) & 3) << 4)) - 32;
+            sum += (d * scale * iq4_quant(block + 8 + group * 16, lane)) * input[group * 32 + lane];
+        }
+        return sum;
+    }
+    if (kind == Q2_K || kind == Q3_K) {
+        const bool q3 = kind == Q3_K;
         const float d = fp16_at(block + (q3 ? 108 : 80));
         const float dmin = q3 ? 0.0f : fp16_at(block + 82);
         const u8 *quants = block + (q3 ? 32 : 16);
@@ -67,7 +102,7 @@ static __device__ float dot_block_256(const u8 *block, const float *input, u32 l
         }
         return sum;
     }
-    if (block_bytes == 210) {
+    if (kind == Q6_K) {
         const float d = fp16_at(block + 208);
         for (u32 group = 0; group < 8; ++group) {
             const u32 half = group / 4;
@@ -80,7 +115,7 @@ static __device__ float dot_block_256(const u8 *block, const float *input, u32 l
         }
         return sum;
     }
-    const bool q5 = block_bytes == 176;
+    const bool q5 = kind == Q5_K;
     const float d = fp16_at(block);
     const float dmin = fp16_at(block + 2);
     const u8 *low = block + (q5 ? 48 : 16);
@@ -105,27 +140,26 @@ static __device__ float dot_block_256(const u8 *block, const float *input, u32 l
 }
 
 extern "C" __global__ void llamav_matvec(const u8 *weights, const float *input, float *output,
-                                        u32 rows, u32 cols, u32 block_bytes) {
+                                        u32 rows, u32 cols, u32 block_bytes, u32 block_items, u32 kind) {
     // Each 32-lane warp handles one output row. Invalid rows exit by full warp.
     const u32 row = blockIdx.x * (blockDim.x / 32) + threadIdx.x / 32;
     const u32 lane = threadIdx.x % 32;
     if (row >= rows) return;
 
     float sum = 0;
-    if (block_bytes == 4) {
+    if (kind == F32) {
         const float *values = reinterpret_cast<const float *>(weights) + u64(row) * cols;
         for (u32 col = lane; col < cols; col += 32) {
             sum += values[col] * input[col];
         }
     } else {
-        const u32 block_values = block_bytes >= 84 ? 256 : 32;
-        const u32 blocks = cols / block_values;
+        const u32 blocks = cols / block_items;
         const u8 *start = weights + u64(row) * blocks * block_bytes;
         for (u32 i = 0; i < blocks; ++i) {
             const u8 *block = start + i * block_bytes;
-            const float *x = input + i * block_values;
-            sum += block_values == 32 ? dot_block_32(block, x, lane, block_bytes)
-                                     : dot_block_256(block, x, lane, block_bytes);
+            const float *x = input + i * block_items;
+            sum += block_items == 32 ? dot_block_32(block, x, lane, kind)
+                                    : dot_block_256(block, x, lane, kind);
         }
     }
     for (u32 step = 16; step > 0; step /= 2) {
