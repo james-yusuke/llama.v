@@ -33,6 +33,14 @@ Add `--grammar-trigger-word TEXT` or `--grammar-trigger-token ID` to defer the c
 
 For Qwen3-family models, `--thinking` formats a plain question as a thinking turn. `--until-answer` enables thinking, reserves room for the answer, and defaults to automatic generation. [Qwen3.5 example](models/README.md#download-and-run)
 
+## Embeddings
+
+```sh
+./llama-v -m models/stories260K.gguf --embedding --pooling mean -p 'Once upon a time'
+```
+
+`--embedding` prints JSON vectors for the input. `--pooling none` returns one vector per token. `mean`, `cls`, and `last` return one vector per input. The CLI uses L2 normalization by default. Use `--embd-normalize -1` for raw vectors. V callers can pass token IDs to `model.embed`.
+
 ## Run on GPU
 
 Select Vulkan with `--backend vulkan` or CUDA with `--backend cuda`. The `--gpu` shortcut selects the built-in GPU backend and prefers Vulkan when both are built in.

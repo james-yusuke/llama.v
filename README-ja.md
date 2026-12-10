@@ -33,6 +33,14 @@ Once upon a time, there was a little girl named Lily. She loved to play outside 
 
 Qwen3 系で `--thinking` を指定すると、`-p` の質問文から思考用のプロンプトを組み立てます。`--until-answer` は思考を有効にし、回答用の枠を確保します。`--until-answer` のデフォルトの生成モードは `auto` です。 [Qwen3.5 の実行例](models/README-ja.md#取得と実行)
 
+## 埋め込み
+
+```sh
+./llama-v -m models/stories260K.gguf --embedding --pooling mean -p 'Once upon a time'
+```
+
+`--embedding` は入力の埋め込みベクトルを JSON で出力します。`--pooling none` はトークンごとに1本、`mean`、`cls`、`last` は入力全体で1本返します。CLI は既定で L2 正規化を適用します。元の値を得るには `--embd-normalize -1` を指定します。V API では `model.embed` にトークン ID を渡せます。
+
 ## GPU で実行
 
 Vulkan は `--backend vulkan`、CUDA は `--backend cuda` で選べます。`--gpu` は組み込みの GPU バックエンドを選び、両方を組み込んだ場合は Vulkan を優先します。

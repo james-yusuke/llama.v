@@ -181,6 +181,8 @@ jobs:
           actual=$(./"$executable" -m models/stories260K.gguf -p 'Once upon a time' -n auto \
             --grammar 'root ::= " girl!"' --grammar-trigger-word ' girl' | tr -d '\r')
           test "$actual" = 'Once upon a time, there was a little girl!'
+          ./"$executable" -m models/stories260K.gguf -p 'Once upon a time' \
+            --embedding --pooling mean | jq -e 'length == 1 and (.[0] | length) == 64'
           if [[ "$BACKEND" == cuda ]]; then
             # Validate selection even on runners without an NVIDIA driver or device.
             if actual=$(./"$executable" --backend cuda "${args[@]}" 2> cuda.log | tr -d '\r'); then

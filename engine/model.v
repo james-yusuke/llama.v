@@ -19,6 +19,7 @@ struct Config {
 	kv_size      int
 	layers       int
 	context      int
+	pooling      u32
 	epsilon      f32
 	rope_base    f32
 	rope_width   int
@@ -151,6 +152,7 @@ fn read_config(g &Gguf, architecture string) !Config {
 		kv_size:      int(u64(head_size) * kv_heads)
 		layers:       int(layers)
 		context:      int(context)
+		pooling:      g.optional[u32]('${architecture}.pooling_type', 0)!
 		epsilon:      epsilon
 		rope_base:    rope_base
 		rope_width:   int(rope_width)
@@ -465,6 +467,14 @@ fn (layer &AttentionWeights) project(normed []f32, c Config, position int, conte
 }
 
 fn (m &Model) forward(id int, position int, context int, need_logits bool, mut cache KvCache, mut backend Projector) ![]f32 {
+	embedding := m.forward_embedding(id, position, context, need_logits, mut cache, mut backend)!
+	if !need_logits {
+		return []f32{}
+	}
+	return backend.project(m.classifier, embedding)
+}
+
+fn (m &Model) forward_embedding(id int, position int, context int, need_output bool, mut cache KvCache, mut backend Projector) ![]f32 {
 	c := m.config
 	mut x := m.embedding.row(id)
 	mut cosine := []f32{len: m.rope_freq.len}
@@ -499,8 +509,8 @@ fn (m &Model) forward(id int, position int, context int, need_logits bool, mut c
 		float32.axpy_unitary(1.0, down, mut x)
 	}
 
-	if !need_logits {
+	if !need_output {
 		return []f32{}
 	}
-	return backend.project(m.classifier, rms_norm(x, m.norm, c.epsilon))
+	return rms_norm(x, m.norm, c.epsilon)
 }

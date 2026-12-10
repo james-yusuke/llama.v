@@ -1,6 +1,7 @@
 module main
 
 import engine
+import json2
 import math
 import os
 import strconv
@@ -16,6 +17,9 @@ const usage = 'Usage: llama-v -m MODEL.gguf [options]
       --until-answer    Bound Qwen3-family thinking and continue the answer (default: auto)
       --temp T          Sampling temperature (default: 0, greedy)
       --seed N          Sampling seed (default: random)
+      --embedding       Return embeddings as a JSON array
+      --pooling MODE    Use none, mean, cls, or last (default: model setting)
+      --embd-normalize N Use -1 for raw values, 0 for max scaling, or a positive p-norm (default: 2)
 ' + sampler_usage + '
       --grammar GBNF    Constrain generated tokens with a GBNF grammar
       --grammar-file PATH Read the grammar from a file
@@ -34,19 +38,21 @@ const automatic_tokens = -1
 
 struct Options {
 mut:
-	model        string
-	prompt       string
-	predict      ?int
-	context      int
-	sampling     engine.SamplerOptions
-	engine       engine.ModelOptions
-	help         bool
-	thinking     bool
-	until_answer bool
-	grammar      ?string
-	grammar_file ?string
-	grammar_root string = 'root'
-	triggers     engine.GrammarOptions
+	model         string
+	prompt        string
+	predict       ?int
+	context       int
+	sampling      engine.SamplerOptions
+	engine        engine.ModelOptions
+	help          bool
+	thinking      bool
+	until_answer  bool
+	grammar       ?string
+	grammar_file  ?string
+	grammar_root  string = 'root'
+	triggers      engine.GrammarOptions
+	embedding     bool
+	embed_options engine.EmbeddingOptions = engine.EmbeddingOptions{ normalization: 2 }
 }
 
 fn budget_bytes(flag string, value string) !u64 {
@@ -70,6 +76,7 @@ fn parse_options(args []string) !Options {
 			'--auto' { opts.predict = automatic_tokens }
 			'--thinking' { opts.thinking = true }
 			'--until-answer' { opts.until_answer = true }
+			'--embedding', '--embeddings' { opts.embedding = true }
 			'-m', '--model', '-p', '--prompt', '-n', '--n-predict', '-c', '--ctx-size', '--temp',
 			'--seed', '--top-k', '--top-p', '--min-p', '--min-keep', '--typical', '--typical-p',
 			'--top-n-sigma', '--top-nsigma', '--xtc-probability', '--xtc-threshold',
@@ -78,6 +85,7 @@ fn parse_options(args []string) !Options {
 			'--presence-penalty', '--samplers', '--logit-bias',
 			'--grammar', '--grammar-file', '--grammar-root', '--grammar-trigger-token',
 			'--grammar-trigger-word',
+			'--pooling', '--embd-normalize',
 			'--backend', '--model-budget-mib', '--host-weight-budget-mib',
 			'--gpu-budget-mib', '--cache-budget-mib' {
 				i++
@@ -109,6 +117,16 @@ fn parse_options(args []string) !Options {
 						opts.triggers.trigger_tokens << int(strconv.parse_uint(value, 10, 31)!)
 					}
 					'--grammar-trigger-word' { opts.triggers.trigger_words << value }
+					'--pooling' {
+						opts.embed_options.pooling = engine.parse_embedding_pooling(value)!
+					}
+					'--embd-normalize' {
+						norm := int(strconv.parse_int(value, 10, 32)!)
+						if norm < -1 {
+							return error('--embd-normalize must be -1 or greater')
+						}
+						opts.embed_options.normalization = norm
+					}
 					'--model-budget-mib' { opts.engine.max_model_bytes = budget_bytes(arg, value)! }
 					'--host-weight-budget-mib' {
 						opts.engine.max_decoded_weight_bytes = budget_bytes(arg, value)!
@@ -141,6 +159,16 @@ fn run(opts Options) ! {
 	defer {
 		model.close() or { eprintln('llama-v: ${err}') }
 	}
+	mut context := if opts.context == 0 { model.context_limit() } else { opts.context }
+	if context > model.context_limit() {
+		return error('--ctx-size exceeds the model context (${model.context_limit()})')
+	}
+	if opts.embedding {
+		tokens := model.tokenize(opts.prompt, context)!
+		rows := model.embed(tokens, opts.embed_options)!
+		println(json2.encode(rows))
+		return
+	}
 	mut grammar := if source := opts.grammar {
 		model.new_grammar(source, opts.grammar_root, opts.triggers)!
 	} else if path := opts.grammar_file {
@@ -149,10 +177,6 @@ fn run(opts Options) ! {
 		&engine.Grammar(unsafe { nil })
 	}
 	prompt_text := prepare_prompt(opts.prompt, model.architecture(), opts.thinking || opts.until_answer)!
-	mut context := if opts.context == 0 { model.context_limit() } else { opts.context }
-	if context > model.context_limit() {
-		return error('--ctx-size exceeds the model context (${model.context_limit()})')
-	}
 	predict := opts.predict or { if opts.until_answer { automatic_tokens } else { 32 } }
 	automatic := predict == automatic_tokens
 	if automatic {

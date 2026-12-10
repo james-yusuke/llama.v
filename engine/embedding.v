@@ -1,0 +1,119 @@
+module engine
+
+import math
+
+pub enum EmbeddingPooling {
+	model_default
+	none
+	mean
+	cls
+	last
+}
+
+@[params]
+pub struct EmbeddingOptions {
+pub mut:
+	pooling       EmbeddingPooling
+	normalization int = -1
+}
+
+pub fn parse_embedding_pooling(name string) !EmbeddingPooling {
+	return match name {
+		'none' { .none }
+		'mean' { .mean }
+		'cls' { .cls }
+		'last' { .last }
+		else { error('unsupported embedding pooling ${name}. Expected none, mean, cls, or last') }
+	}
+}
+
+fn (model &Model) embedding_pooling(requested EmbeddingPooling) !EmbeddingPooling {
+	if requested != .model_default {
+		return requested
+	}
+	return match model.config.pooling {
+		0 { .none }
+		1 { .mean }
+		2 { .cls }
+		3 { .last }
+		else { error('unsupported model embedding pooling type ${model.config.pooling}') }
+	}
+}
+
+// embed evaluates one independent sequence with the selected backend. It
+// returns one row per token for none or one row for a sequence pooling mode.
+// Normalization -1 preserves raw values, 0 scales by max absolute value to
+// the int16 range, and positive values select the p-norm.
+pub fn (mut model Model) embed(tokens []int, options EmbeddingOptions) ![][]f32 {
+	if tokens.len == 0 {
+		return error('provide at least one embedding token')
+	}
+	if options.normalization < -1 {
+		return error('embedding normalization must be -1 or greater')
+	}
+	for id in tokens {
+		if id < 0 || id >= model.tokenizer.tokens.len {
+			return error('token ID ${id} is outside the model vocabulary')
+		}
+	}
+	pooling := model.embedding_pooling(options.pooling)!
+	// CLS pooling uses the first causal token, independent of later context.
+	positions := if pooling == .cls { 1 } else { tokens.len }
+	if tokens.len > model.config.context {
+		return error('embedding tokens exceed the model context')
+	}
+	mut context := model.new_context(positions)!
+	defer { context.close() }
+	mut rows := [][]f32{}
+	mut sum := []f64{len: if pooling == .mean { model.config.dim } else { 0 }}
+	for position in 0 .. positions {
+		output := pooling != .last || position == positions - 1
+		mut row := model.forward_embedding(tokens[position], position, positions, output,
+			mut context.cache, mut context.backend.projector)!
+		if pooling == .mean {
+			for i, value in row {
+				sum[i] += value
+			}
+		} else if output {
+			normalize_embedding(mut row, options.normalization)
+			rows << row
+		}
+	}
+	if pooling == .mean {
+		mut row := []f32{len: sum.len, init: f32(sum[index] / positions)}
+		normalize_embedding(mut row, options.normalization)
+		rows << row
+	}
+	return rows
+}
+
+fn normalize_embedding(mut row []f32, exponent int) {
+	if exponent == -1 {
+		return
+	}
+	mut denominator := f64(0)
+	match exponent {
+		0 {
+			for value in row {
+				denominator = math.max(denominator, f64(math.abs(value)))
+			}
+			denominator /= 32760
+		}
+		2 {
+			for value in row {
+				denominator += value * value
+			}
+			denominator = math.sqrt(denominator)
+		}
+		else {
+			for value in row {
+				denominator += math.pow(f64(math.abs(value)), f64(exponent))
+			}
+			denominator = math.pow(denominator, 1.0 / f64(exponent))
+		}
+	}
+	scale := if denominator > 0 { f32(1.0 / denominator) } else { f32(0) }
+	for i in 0 .. row.len {
+		row[i] *= scale
+	}
+}

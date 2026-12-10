@@ -25,7 +25,7 @@ backend, inputs and numerical tolerance for each check. [Inference API](https://
 | Batches and sequences | Selected logit positions, interleaved sequences with independent caches, and whole-prefix copy between sequence slots. Tests compare with standalone contexts. | Verify range removal, position shifts and cache sharing for common prefixes where upstream supports them. |
 | State save and restore | V snapshots include the position, final logits, F32 KV cache and recurrent state. A batch context can save and restore one sequence independently. | Compare additional state types and upstream sequence operations as they are ported. |
 | Sampling and constraints | Greedy and seeded CPU distribution, configurable order, logit bias, repeat/frequency/presence penalties, top-n-sigma, top-k, typical, top-p, min-p, XTC, and static and dynamic temperature. GBNF constrains generated tokens eagerly or after a token or literal trigger. Pinned comparisons check seeded selections, grammar masks and EOG. | Port the remaining sampler stages, backend sampling, regular-expression grammar triggers and JSON Schema conversion. Expand grammar parity to further vocabularies and grammars. |
-| Adapters and embeddings | Pending | Compare LoRA scaling, adapter combinations, token and pooled embeddings, and embedding normalization. |
+| Adapters and embeddings | Token embeddings and mean, CLS, and last-token pooling on supported causal models. `stories260K` embeddings are checked component by component against the pinned CPU reference. Normalization modes have numeric unit checks. | Compare LoRA scaling, adapter combinations, encoder architectures, reranker pooling and more decoder embeddings. |
 | Speculative decoding | Pending | Compare verified continuations, accepted tokens and target state after draft rollback. |
 | Image and audio inference | Pending | Compare preprocessing, projected inputs, text token IDs and logits for the pinned multimodal architectures. [Multimodal support](https://github.com/ggml-org/llama.cpp/blob/v1.1.1/docs/multimodal.md) |
 
@@ -69,6 +69,7 @@ LLAMA_V_LLAMA32_PARITY=1 v -prod engine/reference_test.v
 LLAMA_V_LFM2_PARITY=1 v -prod engine/reference_test.v
 v -prod engine/sampler_reference_test.v
 v -prod engine/grammar_reference_test.v
+v -prod engine/embedding_reference_test.v
 ```
 
 Use `--case stories` when regenerating the bundled fixture alone. For the
@@ -90,6 +91,15 @@ malformed UTF-8 prefixes including leading bytes F5–FF, which the pinned
 grammar can allow in negated character ranges.
 The CLI applies eager GBNF before the other sampler stages.
 [Pinned GBNF reference](https://github.com/ggml-org/llama.cpp/blob/v1.1.1/grammars/README.md)
+
+Use `--case embeddings` to regenerate the raw per-token and pooled embedding
+fixture for the bundled model. Each component must pass
+`0.0001 + 0.0001 × abs(reference)`. The CLI emits a JSON array with one row
+per output and defaults to L2 normalization. The V API defaults to raw
+embeddings.
+With mean pooling and L2 normalization, the maximum CPU–Vulkan difference
+on Apple M4 was `9.0e-8` for `stories260K` and `2.27e-7` for
+`Qwen3.5-0.8B Q4_0`.
 
 ## Baseline observations
 
