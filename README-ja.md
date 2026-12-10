@@ -59,6 +59,8 @@ Qwen3 系で `--thinking` を指定すると、`-p` の質問文から思考用�
 
 `ngram-map-k` はトークン履歴に索引を作り、キーごとに前回採用されたトークン数で次の候補長を調整します。`ngram-map-k4v` はキーごとに最大4つの続き方を記録し、出現頻度から候補を出すか判定します。各モードの `--spec-ngram-map-…-size-n` と `--spec-ngram-map-…-size-m` で照合長と候補長を設定でき、`--spec-ngram-map-k4v-min-hits` で候補を出すまでの最小照合回数を指定できます。
 
+`ngram-mod` は固定サイズのハッシュテーブルから続きのトークンを順に探します。既定の照合長は24トークンです。`--spec-ngram-mod-n-match` で照合長を、`--spec-ngram-mod-n-min` と `--spec-ngram-mod-n-max` で候補長の範囲を指定します。
+
 ## LoRA アダプター
 
 `--lora adapter.gguf` は倍率 1 で適用します。`--lora-scaled adapter.gguf:0.6` で倍率を指定でき、フラグを繰り返すと同じベースモデル用のアダプターを合成できます。

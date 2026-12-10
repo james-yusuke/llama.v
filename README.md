@@ -59,6 +59,8 @@ Add `--spec-draft-sampling probabilistic` to sample proposals and verify them by
 
 `ngram-map-k` indexes the token history and adjusts proposal length using the last accepted prefix for each key. `ngram-map-k4v` tracks up to four continuations per key and uses their frequencies to decide whether to draft. Each mode has its own `--spec-ngram-map-…-size-n` and `--spec-ngram-map-…-size-m` flags. Use `--spec-ngram-map-k4v-min-hits` to set the minimum number of key hits before drafting.
 
+`ngram-mod` chains continuations from a fixed-size hash table. Its default lookup length is 24 tokens. Set the length with `--spec-ngram-mod-n-match` and the proposal limits with `--spec-ngram-mod-n-min` and `--spec-ngram-mod-n-max`.
+
 ## LoRA adapters
 
 Use `--lora adapter.gguf` at scale 1 or `--lora-scaled adapter.gguf:0.6` for a custom scale. Repeat the flags to combine multiple GGUF adapters for the base model.

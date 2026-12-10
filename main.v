@@ -29,7 +29,7 @@ const usage = 'Usage: llama-v -m MODEL.gguf [options]
       --backend NAME    Use cpu (default), vulkan, cuda, or metal for matrix-vector products
       --gpu             Use the first compiled GPU backend in the order Vulkan, CUDA, Metal
       --model-draft PATH       Draft GGUF for speculative decoding
-      --spec-type MODE         draft-simple, ngram-simple, ngram-map-k, ngram-map-k4v, or none
+      --spec-type MODE         draft-simple, ngram-simple, ngram-map-k, ngram-map-k4v, ngram-mod, or none
       --spec-draft-n-max N     Maximum draft tokens per verification (default: 3)
       --spec-draft-n-min N     Minimum draft tokens to verify (default: 0)
       --spec-draft-p-min P     Minimum top-10 draft probability (default: 0)
@@ -42,6 +42,9 @@ const usage = 'Usage: llama-v -m MODEL.gguf [options]
       --spec-ngram-map-k4v-size-n N    Indexed suffix length (default: 12)
       --spec-ngram-map-k4v-size-m N    Indexed continuation length (default: 48)
       --spec-ngram-map-k4v-min-hits N  Minimum key hits before drafting (default: 1)
+      --spec-ngram-mod-n-match N  Lookup suffix length (default: 24)
+      --spec-ngram-mod-n-max N    Maximum continuation length (default: 64)
+      --spec-ngram-mod-n-min N    Minimum continuation length on a miss (default: 48)
       --lora PATH       Apply a LoRA adapter at scale 1
       --lora-scaled PATH:SCALE Apply an adapter at the given scale
       --model-budget-mib N       Total mapped GGUF size (default: 12288)
@@ -81,6 +84,13 @@ mut:
 	ngram_options engine.NgramDraftOptions
 	ngram_k       engine.NgramMapOptions = engine.NgramMapOptions{ key_only: true }
 	ngram_k4v     engine.NgramMapOptions
+	ngram_mod     engine.NgramModOptions
+}
+
+interface HistoryDrafter {
+mut:
+	propose(history []int) ![]int
+	accept(count int)
 }
 
 fn budget_bytes(flag string, value string) !u64 {
@@ -121,6 +131,7 @@ fn parse_options(args []string) !Options {
 			'--spec-ngram-map-k-size-n', '--spec-ngram-map-k-size-m', '--spec-ngram-map-k-min-hits',
 			'--spec-ngram-map-k4v-size-n', '--spec-ngram-map-k4v-size-m',
 			'--spec-ngram-map-k4v-min-hits',
+			'--spec-ngram-mod-n-match', '--spec-ngram-mod-n-min', '--spec-ngram-mod-n-max',
 			'--model-budget-mib',
 			'--host-weight-budget-mib',
 			'--gpu-budget-mib', '--cache-budget-mib' {
@@ -172,7 +183,7 @@ fn parse_options(args []string) !Options {
 					'--spec-type' {
 						for mode in value.split(',') {
 							if mode !in ['draft-simple', 'ngram-simple', 'ngram-map-k', 'ngram-map-k4v',
-								'none'] {
+								'ngram-mod', 'none'] {
 								return error('unsupported speculative decoding type ${mode}')
 							}
 							opts.spec_types << mode
@@ -212,6 +223,17 @@ fn parse_options(args []string) !Options {
 							} else {
 								settings.size_m = count
 							}
+						}
+					}
+					'--spec-ngram-mod-n-match', '--spec-ngram-mod-n-min', '--spec-ngram-mod-n-max' {
+						count := int(strconv.parse_uint(value, 10, 31)!)
+						if count > 1024 || (arg == '--spec-ngram-mod-n-match' && count == 0) {
+							return error('invalid ${arg}: n-gram sizes must be within 0 to 1024 with a positive match length')
+						}
+						match arg {
+							'--spec-ngram-mod-n-match' { opts.ngram_mod.n_match = count }
+							'--spec-ngram-mod-n-min' { opts.ngram_mod.n_min = count }
+							else { opts.ngram_mod.n_max = count }
 						}
 					}
 					'--lora', '--lora-scaled' {
@@ -373,16 +395,21 @@ fn run(opts Options) ! {
 	mut ended := false
 	mut answer_output := AnswerOutput{}
 	simple_ngram := 'ngram-simple' in opts.spec_types
-	mut ngram_maps := []&engine.NgramMap{cap: 2}
+	mut history_drafters := []HistoryDrafter{cap: 3}
 	for mode in ['ngram-map-k', 'ngram-map-k4v'] {
 		if mode in opts.spec_types {
 			settings := if mode == 'ngram-map-k' { opts.ngram_k } else { opts.ngram_k4v }
 			mut index := engine.new_ngram_map(settings)!
 			index.begin(prompt.len - 1)!
-			ngram_maps << index
+			history_drafters << index
 		}
 	}
-	use_ngram := simple_ngram || ngram_maps.len > 0
+	if 'ngram-mod' in opts.spec_types {
+		mut index := engine.new_ngram_mod(opts.ngram_mod)!
+		index.begin(prompt[..prompt.len - 1])
+		history_drafters << index
+	}
+	use_ngram := simple_ngram || history_drafters.len > 0
 	mut history := if use_ngram { prompt.clone() } else { []int{} }
 	mut verified_tokens := []int{}
 	mut verified_index := 0
@@ -399,7 +426,7 @@ fn run(opts Options) ! {
 				[]int{}
 			}
 			mut proposed_by := -1
-			for i, mut index in ngram_maps {
+			for i, mut index in history_drafters {
 				if proposal.len > 0 {
 					break
 				}
@@ -412,7 +439,7 @@ fn run(opts Options) ! {
 				length := math.min(proposal.len, steps - i - 2)
 				result := session.verify_draft(proposal[..length], mut sampler, grammar: grammar)!
 				if proposed_by >= 0 {
-					ngram_maps[proposed_by].accept(result.accepted)
+					history_drafters[proposed_by].accept(result.accepted)
 				}
 				verified_tokens = result.tokens
 				verified_index = 0
