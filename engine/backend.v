@@ -11,6 +11,7 @@ mut:
 
 @[heap]
 struct ProjectorHandle {
+	round_q8_0_inputs bool
 mut:
 	loras          []LoraSelection
 	control_vector &ControlVector = unsafe { nil }
@@ -21,9 +22,10 @@ fn (model &Model) new_projector_handle(options ContextOptions) !&ProjectorHandle
 	loras := model.resolve_loras(options.loras)!
 	model.validate_control_vector(options.control_vector)!
 	return &ProjectorHandle{
-		projector:      new_projector(model.options.backend)!
-		loras:          loras
-		control_vector: options.control_vector
+		round_q8_0_inputs: model.config.gemma3.embedding_scale > 0
+		projector:         new_projector(model.options.backend)!
+		loras:             loras
+		control_vector:    options.control_vector
 	}
 }
 
@@ -45,6 +47,15 @@ fn (mut handle ProjectorHandle) project(weight &WeightMatrix, input []f32) ![]f3
 }
 
 fn (mut handle ProjectorHandle) project_weight(weight &WeightMatrix, input []f32) ![]f32 {
+	if handle.round_q8_0_inputs && weight.kind == .q8_0 {
+		weight.check_input(input)!
+		if quantized := quantize_q8_0_activations(input) {
+			if handle.projector is CpuProjector {
+				return project_q8_0_integer(weight, quantized)
+			}
+			return handle.projector.project(weight, expand_q8_activations(quantized, quant_block_size))
+		}
+	}
 	if handle.projector is CpuProjector && weight.kind in [.q2_k, .q3_k, .iq4_nl, .iq4_xs] {
 		weight.check_input(input)!
 		if quantized := quantize_projection_input(weight.kind, input) {

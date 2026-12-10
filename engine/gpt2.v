@@ -76,9 +76,9 @@ fn add_bias(mut values []f32, bias []f32) {
 }
 
 @[direct_array_access]
-fn normalize(x []f32, weight []f32, bias []f32, epsilon f32) []f32 {
+fn normalize(x []f32, weight []f32, bias []f32, epsilon f32, options RmsNormOptions) []f32 {
 	if bias.len == 0 {
-		return rms_norm(x, weight, epsilon)
+		return rms_norm(x, weight, epsilon, options)
 	}
 	mut sum := f64(0)
 	for value in x {

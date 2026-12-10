@@ -11,7 +11,7 @@ flowchart LR
     choose -->|"すぐ試す"| tiny["stories260K（同梱）"]
     choose -->|"物語の続きを生成"| stories["stories15M または stories42M"]
     choose -->|"文章の続きを生成"| base["SmolLM2-135M<br/>DistilGPT2"]
-    choose -->|"質問への回答を生成"| chat["SmolLM2-135M-Instruct<br/>Qwen2.5-0.5B-Instruct<br/>Llama 3.2 1B Instruct"]
+    choose -->|"質問への回答を生成"| chat["Gemma 3 270M Instruct<br/>SmolLM2-135M-Instruct<br/>Qwen2.5-0.5B-Instruct<br/>Llama 3.2 1B Instruct"]
     choose -->|"コードの穴を埋める"| coder["Qwen2.5-Coder-0.5B"]
     choose -->|"小型の畳み込みモデル"| lfm["LFM2-350M"]
     choose -->|"MoE 推論を試す"| moe["Loggenix MoE（8個中2個）<br/>Tiny-Moe（2個中2個）"]
@@ -35,6 +35,7 @@ flowchart LR
 | `Qwen2.5-Coder-0.5B-Q4_0.gguf` | Q4_0 | 353.0 MB |
 | `Llama-3.2-1B-Instruct-Q4_0.gguf` | Q4_0 | 773 MB |
 | `LFM2-350M-Q4_0.gguf` | Q4_0 | 219.3 MB |
+| `gemma-3-270m-it-Q8_0.gguf` | Q8_0 | 291.5 MB |
 | `Tiny-Moe.Q8_0.gguf` | Q8_0 | 157.3 MB |
 | `loggenix-moe-0.12B-A0.08B-v2.Q8_0.gguf` | Q8_0 | 147.8 MB |
 | `Qwen3.5-0.8B-Q4_0.gguf` | Q4_0 | 507.2 MB |
@@ -47,6 +48,22 @@ flowchart LR
 ## 取得と実行
 
 `llama-v` をビルドしてから、プロジェクトのルートで実行します。クイックスタートでは同梱の `stories260K` を使います。[ビルドとクイックスタート](../README-ja.md#cpu-で実行)
+
+<details>
+<summary>Gemma 3 270M Instruct</summary>
+
+```bash
+revision=e7647be17ae1108f2f605ed061ca0608b171afff
+file=gemma-3-270m-it-Q8_0.gguf
+curl -fL "https://huggingface.co/ggml-org/gemma-3-270m-it-GGUF/resolve/$revision/$file" \
+  -o "models/$file"
+printf '%s  %s\n' 0ef57d2c838458a1952664260dcba38e5bdda37494f3af732f06e4add24068e3 "models/$file" \
+  | shasum -a 256 -c -
+./llama-v -m "models/$file" -c 128 -n auto \
+  -p $'<start_of_turn>user\nWhat is 2 + 2? Answer with just the number.<end_of_turn>\n<start_of_turn>model\n'
+```
+
+</details>
 
 <details>
 <summary>DistilGPT2 で文章の続きを生成</summary>
@@ -281,6 +298,7 @@ curl -fL "https://huggingface.co/bartowski/DeepSeek-R1-Distill-Qwen-1.5B-GGUF/re
 - **DistilGPT2** の元モデルと QuantFactory の GGUF は Apache-2.0 です。 [元モデル](https://huggingface.co/distilbert/distilgpt2) · [固定版 GGUF](https://huggingface.co/QuantFactory/distilgpt2-GGUF/blob/b41ee4e4e4949dba1b3bed4f89a87198b82f851b/distilgpt2.Q4_K_S.gguf)
 
 - **LFM2-350M** は Liquid AI の LFM 1.0 ライセンスで配布されています。検証した SHA-256 は `8e3ebc1c608dc8683adf8c3b3e6a40e2f4eab22aa33b908bff2ac03a1c16d796` です。 [GGUF](https://huggingface.co/LiquidAI/LFM2-350M-GGUF/blob/8fdc9d526b7ed346b19257551b05816c7912ecc2/LFM2-350M-Q4_0.gguf) · [ライセンス](https://huggingface.co/LiquidAI/LFM2-350M/blob/main/LICENSE)
+- **Gemma 3 270M Instruct** には Gemma の利用規約が適用されます。GGUF は配布元から取得してローカルで使います。 [原本](https://huggingface.co/google/gemma-3-270m-it) · [GGUF の固定リビジョン](https://huggingface.co/ggml-org/gemma-3-270m-it-GGUF/blob/e7647be17ae1108f2f605ed061ca0608b171afff/gemma-3-270m-it-Q8_0.gguf) · [Gemma の利用規約](https://gemma.ai/resources/terms/)
 
 - **Llama 3.2 1B Instruct** は Llama 3.2 Community License で配布されています。Q4_0 GGUF は変換版の配布ページから取得できます。検証した SHA-256 は `fa0390e7c043f89ae1847bd6682d748041a99d4ef3de0e0b27d33b6af97a8be8` です。 [GGUF](https://huggingface.co/bartowski/Llama-3.2-1B-Instruct-GGUF/blob/067b946/Llama-3.2-1B-Instruct-Q4_0.gguf) · [ライセンス](https://huggingface.co/meta-llama/Llama-3.2-1B-Instruct/blob/main/LICENSE.txt)
 

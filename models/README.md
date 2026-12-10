@@ -11,7 +11,7 @@ flowchart LR
     choose -->|"Quick start"| tiny["stories260K (bundled)"]
     choose -->|"Story completion"| stories["stories15M or stories42M"]
     choose -->|"Text completion"| base["SmolLM2-135M<br/>DistilGPT2"]
-    choose -->|"Answer a prompt"| chat["SmolLM2-135M-Instruct<br/>Qwen2.5-0.5B-Instruct<br/>Llama 3.2 1B Instruct"]
+    choose -->|"Answer a prompt"| chat["Gemma 3 270M Instruct<br/>SmolLM2-135M-Instruct<br/>Qwen2.5-0.5B-Instruct<br/>Llama 3.2 1B Instruct"]
     choose -->|"Fill a code gap"| coder["Qwen2.5-Coder-0.5B"]
     choose -->|"Try a small convolutional model"| lfm["LFM2-350M"]
     choose -->|"Try MoE inference"| moe["Loggenix MoE (2 of 8)<br/>Tiny-Moe (2 of 2)"]
@@ -35,6 +35,7 @@ flowchart LR
 | `Qwen2.5-Coder-0.5B-Q4_0.gguf` | Q4_0 | 353.0 MB |
 | `Llama-3.2-1B-Instruct-Q4_0.gguf` | Q4_0 | 773 MB |
 | `LFM2-350M-Q4_0.gguf` | Q4_0 | 219.3 MB |
+| `gemma-3-270m-it-Q8_0.gguf` | Q8_0 | 291.5 MB |
 | `Tiny-Moe.Q8_0.gguf` | Q8_0 | 157.3 MB |
 | `loggenix-moe-0.12B-A0.08B-v2.Q8_0.gguf` | Q8_0 | 147.8 MB |
 | `Qwen3.5-0.8B-Q4_0.gguf` | Q4_0 | 507.2 MB |
@@ -47,6 +48,22 @@ flowchart LR
 ## Download and run
 
 Run these commands from the repository root after building `llama-v`. The quick start uses the bundled `stories260K`. [Build and quick start](../README.md#run-on-cpu)
+
+<details>
+<summary>Gemma 3 270M Instruct</summary>
+
+```bash
+revision=e7647be17ae1108f2f605ed061ca0608b171afff
+file=gemma-3-270m-it-Q8_0.gguf
+curl -fL "https://huggingface.co/ggml-org/gemma-3-270m-it-GGUF/resolve/$revision/$file" \
+  -o "models/$file"
+printf '%s  %s\n' 0ef57d2c838458a1952664260dcba38e5bdda37494f3af732f06e4add24068e3 "models/$file" \
+  | shasum -a 256 -c -
+./llama-v -m "models/$file" -c 128 -n auto \
+  -p $'<start_of_turn>user\nWhat is 2 + 2? Answer with just the number.<end_of_turn>\n<start_of_turn>model\n'
+```
+
+</details>
 
 <details>
 <summary>DistilGPT2 text completion</summary>
@@ -282,6 +299,7 @@ curl -fL "https://huggingface.co/bartowski/DeepSeek-R1-Distill-Qwen-1.5B-GGUF/re
 - **DistilGPT2** and QuantFactory's GGUF conversion list Apache-2.0. [Original model](https://huggingface.co/distilbert/distilgpt2) · [Pinned GGUF](https://huggingface.co/QuantFactory/distilgpt2-GGUF/blob/b41ee4e4e4949dba1b3bed4f89a87198b82f851b/distilgpt2.Q4_K_S.gguf)
 
 - **LFM2-350M** is distributed under Liquid AI's LFM 1.0 license. The verified SHA-256 is `8e3ebc1c608dc8683adf8c3b3e6a40e2f4eab22aa33b908bff2ac03a1c16d796`. [GGUF](https://huggingface.co/LiquidAI/LFM2-350M-GGUF/blob/8fdc9d526b7ed346b19257551b05816c7912ecc2/LFM2-350M-Q4_0.gguf) · [License](https://huggingface.co/LiquidAI/LFM2-350M/blob/main/LICENSE)
+- **Gemma 3 270M Instruct** uses the Gemma Terms of Use. Download the GGUF from the publisher for local use. [Original model](https://huggingface.co/google/gemma-3-270m-it) · [Pinned GGUF](https://huggingface.co/ggml-org/gemma-3-270m-it-GGUF/blob/e7647be17ae1108f2f605ed061ca0608b171afff/gemma-3-270m-it-Q8_0.gguf) · [Gemma Terms of Use](https://gemma.ai/resources/terms/)
 
 - **Llama 3.2 1B Instruct** uses the Llama 3.2 Community License. The Q4_0 GGUF is available from its converter. The verified SHA-256 is `fa0390e7c043f89ae1847bd6682d748041a99d4ef3de0e0b27d33b6af97a8be8`. [GGUF](https://huggingface.co/bartowski/Llama-3.2-1B-Instruct-GGUF/blob/067b946/Llama-3.2-1B-Instruct-Q4_0.gguf) · [License](https://huggingface.co/meta-llama/Llama-3.2-1B-Instruct/blob/main/LICENSE.txt)
 

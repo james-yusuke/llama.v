@@ -449,8 +449,11 @@ fn projection_activations(kind WeightKind, input []f32) []f32 {
 		return input
 	}
 	quantized := quantize_projection_input(kind, input) or { return input }
-	width := kind.block_elements()
-	return []f32{len: input.len, init: f32(quantized.quants[index]) * quantized.scales[index / width]}
+	return expand_q8_activations(quantized, kind.block_elements())
+}
+
+fn expand_q8_activations(input Q8Activations, width int) []f32 {
+	return []f32{len: input.quants.len, init: f32(input.quants[index]) * input.scales[index / width]}
 }
 
 fn quantize_projection_input(kind WeightKind, input []f32) ?Q8Activations {
@@ -488,6 +491,36 @@ fn quantize_q8_0_activations(input []f32) ?Q8Activations {
 		}
 	}
 	return Q8Activations{ quants: quants, scales: scales }
+}
+
+@[direct_array_access]
+fn project_q8_0_integer_range(weight &WeightMatrix, input Q8Activations, out_ptr &f32, start int, end int) {
+	data := weight.packed
+	mut offset := start * input.scales.len * q8_block_bytes
+	for row in start .. end {
+		mut sum := f32(0)
+		for i, scale in input.scales {
+			weight_scale := half_to_float(binary.little_endian_u16_at(data, offset))
+			mut dot := 0
+			for lane in 0 .. quant_block_size {
+				dot += int(i8(data[offset + 2 + lane])) * int(input.quants[i * quant_block_size + lane])
+			}
+			sum += (scale * weight_scale) * f32(dot)
+			offset += q8_block_bytes
+		}
+		unsafe {
+			out_ptr[row] = sum
+		}
+	}
+}
+
+fn project_q8_0_integer(weight &WeightMatrix, input Q8Activations) ![]f32 {
+	mut output := []f32{len: weight.rows}
+	out_ptr := unsafe { &f32(output.data) }
+	project_row_stripes(weight.rows, projection_workers(weight.rows, weight.cols), fn [weight, input, out_ptr] (start int, end int) {
+		project_q8_0_integer_range(weight, input, out_ptr, start, end)
+	})!
+	return output
 }
 
 @[direct_array_access]

@@ -7,7 +7,8 @@ const model_byte_limit = u64(12) * 1024 * 1024 * 1024
 const f32_weight_byte_limit = 768 * 1024 * 1024
 const gguf_header_limit = 64 * 1024 * 1024
 
-type Metadata = []f32
+type Metadata = []bool
+	| []f32
 	| []i32
 	| []string
 	| []u32
@@ -141,6 +142,22 @@ fn (mut r Reader) metadata(key string) !Metadata {
 						heads[i] = i32(r.uint32()!)
 					}
 					return heads
+				}
+				'gemma3.attention.sliding_window_pattern' {
+					if item_kind !in [u32(4), 5, 7] || count > 128 {
+						return error('invalid Gemma 3 attention window pattern')
+					}
+					mut pattern := []bool{len: int(count)}
+					if item_kind == 7 {
+						for i, value in r.take(count)! {
+							pattern[i] = value != 0
+						}
+					} else {
+						for i in 0 .. pattern.len {
+							pattern[i] = r.uint32()! != 0
+						}
+					}
+					return pattern
 				}
 				else {
 					if item_kind == 8 {

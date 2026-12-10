@@ -22,6 +22,7 @@ struct Config {
 	pooling      u32
 	epsilon      f32
 	rope_base    f32
+	rope_factor  f32 = 1
 	rope_width   int
 	rope_layout  RopeLayout
 	expert_count int
@@ -29,6 +30,7 @@ struct Config {
 	expert_scale f32
 	delta        DeltaConfig
 	short_conv   ShortConvConfig
+	gemma3       Gemma3Config
 }
 
 fn (c Config) rope_frequencies() []f64 {
@@ -57,11 +59,14 @@ struct AttentionWeights {
 struct Layer {
 	attn_norm      []f32
 	attn_norm_bias []f32
+	post_attn_norm []f32
+	window         int
 	attention      AttentionWeights
 	delta          &DeltaLayer     = unsafe { nil }
 	short_conv     &ShortConvLayer = unsafe { nil }
 	ffn_norm       []f32
 	ffn_norm_bias  []f32
+	post_ffn_norm  []f32
 	ffn            FeedForward
 }
 
@@ -113,17 +118,26 @@ fn read_config(g &Gguf, architecture string) !Config {
 	}
 	is_qwen3_moe := architecture == 'qwen3moe'
 	is_qwen35 := architecture == 'qwen35'
+	is_gemma3 := architecture == 'gemma3'
 	head_size := g.optional[u32]('${architecture}.attention.key_length', dim / heads)!
 	rope_width := g.optional[u32]('${architecture}.rope.dimension_count', head_size)!
 	q_size := u64(head_size) * heads
+	sliding := g.optional[u32]('${architecture}.attention.sliding_window', 0)!
+	rope_scaling := g.optional[string]('${architecture}.rope.scaling.type', if is_gemma3 {
+		'linear'
+	} else {
+		'none'
+	})!
+	legacy_factor := g.optional[f32]('${architecture}.rope.scale_linear', 1)!
+	rope_factor := g.optional[f32]('${architecture}.rope.scaling.factor', legacy_factor)!
 	if head_size == 0 || head_size % 2 != 0 || q_size > u64(f32_weight_byte_limit / 4) / dim
 		|| (architecture in ['llama', 'qwen2', 'lfm2', 'gpt2'] && q_size != dim)
 		|| rope_width == 0 || rope_width > head_size || rope_width % 2 != 0
 		|| (!is_qwen35 && rope_width != head_size)
 		|| g.optional[u32]('${architecture}.attention.value_length', dim / heads)! != head_size
-		|| g.optional[string]('${architecture}.rope.scaling.type', 'none')! != 'none'
-		|| g.optional[f32]('${architecture}.rope.scale_linear', 1)! != 1
-		|| g.optional[u32]('${architecture}.attention.sliding_window', 0)! != 0 {
+		|| (!is_gemma3 && (rope_scaling != 'none' || rope_factor != 1 || sliding != 0))
+		|| (is_gemma3 && rope_scaling !in ['none', 'linear'])
+		|| rope_factor <= 0 || math.is_inf(rope_factor, 0) || math.is_nan(rope_factor) {
 		return error('unsupported ${architecture} attention dimensions or RoPE scaling')
 	}
 	expert_count := g.optional[u32]('${architecture}.expert_count', 0)!
@@ -168,6 +182,7 @@ fn read_config(g &Gguf, architecture string) !Config {
 		pooling:      g.optional[u32]('${architecture}.pooling_type', 0)!
 		epsilon:      epsilon
 		rope_base:    rope_base
+		rope_factor:  if rope_scaling == 'none' { f32(1) } else { rope_factor }
 		rope_width:   if is_gpt2 { 0 } else { int(rope_width) }
 		rope_layout:  if architecture == 'llama' { .interleaved } else { .split_half }
 		expert_count: int(expert_count)
@@ -175,12 +190,17 @@ fn read_config(g &Gguf, architecture string) !Config {
 		expert_scale: expert_scale
 		delta:        if is_qwen35 { read_delta_config(g)! } else { DeltaConfig{} }
 		short_conv:   short_conv
+		gemma3:       if is_gemma3 {
+			read_gemma3_config(g, dim, heads, head_size, layers, sliding)!
+		} else {
+			Gemma3Config{}
+		}
 	}
 }
 
 fn load_model(g &Gguf, options ModelOptions) !Model {
 	architecture := g.value[string]('general.architecture')!
-	if architecture !in ['llama', 'qwen2', 'qwen3', 'qwen3moe', 'qwen35', 'lfm2', 'gpt2'] {
+	if architecture !in ['llama', 'qwen2', 'qwen3', 'qwen3moe', 'qwen35', 'lfm2', 'gpt2', 'gemma3'] {
 		return error('unsupported model architecture: ${architecture}')
 	}
 	lora_budget := g.check_weight_budget(options)!
@@ -210,9 +230,10 @@ fn load_model(g &Gguf, options ModelOptions) !Model {
 		embedding
 	}
 	is_qwen35 := architecture == 'qwen35'
+	is_gemma3 := architecture == 'gemma3'
 	ffn_norm_name := if is_qwen35 { 'post_attention_norm.weight' } else { 'ffn_norm.weight' }
 	has_attention_bias := architecture == 'qwen2'
-	has_qk_norm := architecture in ['qwen3', 'qwen3moe', 'qwen35', 'lfm2']
+	has_qk_norm := architecture in ['qwen3', 'qwen3moe', 'qwen35', 'lfm2', 'gemma3']
 	dense_attention_count := 4 + 3 * int(has_attention_bias) + 2 * int(has_qk_norm)
 	mut expected_count := 2 + int(has_output) + 2 * int(is_gpt2) + int(has_output_bias)
 	mut rope_freq := c.rope_frequencies()
@@ -239,6 +260,7 @@ fn load_model(g &Gguf, options ModelOptions) !Model {
 			dense_attention_count
 		}
 		expected_count += if is_gpt2 { 12 } else { attention_count + 5 + int(c.expert_count > 0) }
+		expected_count += 2 * int(is_gemma3)
 		layers << Layer{
 			attn_norm:      g.vector(prefix + 'attn_norm.weight', c.dim)!
 			attn_norm_bias: if is_gpt2 {
@@ -246,6 +268,12 @@ fn load_model(g &Gguf, options ModelOptions) !Model {
 			} else {
 				[]f32{}
 			}
+			post_attn_norm: if is_gemma3 {
+				g.vector(prefix + 'post_attention_norm.weight', c.dim)!
+			} else {
+				[]f32{}
+			}
+			window:         c.gemma3.window_at(i)
 			attention:      if recurrent || convolution {
 				AttentionWeights{}
 			} else if is_gpt2 {
@@ -266,6 +294,11 @@ fn load_model(g &Gguf, options ModelOptions) !Model {
 			ffn_norm:       g.vector(prefix + ffn_norm_name, c.dim)!
 			ffn_norm_bias:  if is_gpt2 {
 				g.vector(prefix + 'ffn_norm.bias', c.dim)!
+			} else {
+				[]f32{}
+			}
+			post_ffn_norm:  if is_gemma3 {
+				g.vector(prefix + 'post_ffw_norm.weight', c.dim)!
 			} else {
 				[]f32{}
 			}
@@ -397,9 +430,29 @@ fn rms_scale(x []f32, epsilon f32) f32 {
 	return f32(1.0 / math.sqrt(squares / x.len + epsilon))
 }
 
+// GGML accumulates F32 products in F64 and rounds the mean before sqrt.
 @[direct_array_access]
-fn rms_norm(x []f32, weight []f32, epsilon f32) []f32 {
-	scale := rms_scale(x, epsilon)
+fn ggml_rms_scale(x []f32, epsilon f32) f32 {
+	mut squares := f64(0)
+	for value in x {
+		squares += f64(value * value)
+	}
+	mean := f32(squares / x.len)
+	return 1.0 / f32(math.sqrt(mean + epsilon))
+}
+
+@[params]
+struct RmsNormOptions {
+	round_variance bool
+}
+
+fn (options RmsNormOptions) scale(x []f32, epsilon f32) f32 {
+	return if options.round_variance { ggml_rms_scale(x, epsilon) } else { rms_scale(x, epsilon) }
+}
+
+@[direct_array_access]
+fn rms_norm(x []f32, weight []f32, epsilon f32, options RmsNormOptions) []f32 {
+	scale := options.scale(x, epsilon)
 	mut out := []f32{len: x.len}
 	for i, value in x {
 		out[i] = value * scale * weight[i]
@@ -408,9 +461,9 @@ fn rms_norm(x []f32, weight []f32, epsilon f32) []f32 {
 }
 
 @[direct_array_access]
-fn rms_norm_heads(mut x []f32, weight []f32, epsilon f32) {
+fn rms_norm_heads(mut x []f32, weight []f32, epsilon f32, options RmsNormOptions) {
 	for start := 0; start < x.len; start += weight.len {
-		scale := rms_scale(unsafe { x[start..start + weight.len] }, epsilon)
+		scale := options.scale(unsafe { x[start..start + weight.len] }, epsilon)
 		for i, value in weight {
 			x[start + i] = x[start + i] * scale * value
 		}
@@ -446,7 +499,7 @@ fn softmax(mut values []f32) {
 fn attention(query []f32, keys []f32, values []f32, c Config, position int) []f32 {
 	mut result := []f32{len: c.q_size}
 	mut scores := []f32{len: position + 1}
-	scale := f32(1.0 / math.sqrt(c.head_size))
+	scale := if c.gemma3.query_scale > 0 { f32(1) } else { f32(1.0 / math.sqrt(c.head_size)) }
 	group_size := c.heads / c.kv_heads
 	for head in 0 .. c.heads {
 		q_start := head * c.head_size
@@ -468,7 +521,7 @@ fn attention(query []f32, keys []f32, values []f32, c Config, position int) []f3
 	return result
 }
 
-fn (layer &AttentionWeights) project(normed []f32, c Config, position int, context int, cache_index int, cosine []f32, sine []f32, mut cache KvCache, mut backend Projector) ![]f32 {
+fn (layer &AttentionWeights) project(normed []f32, c Config, position int, context int, cache_index int, window int, cosine []f32, sine []f32, mut cache KvCache, mut backend Projector) ![]f32 {
 	mut q, mut k, v := layer.project_qkv(normed, c, mut backend)!
 	mut gate := []f32{}
 	if c.delta.interval > 0 {
@@ -484,11 +537,14 @@ fn (layer &AttentionWeights) project(normed []f32, c Config, position int, conte
 		q = unsafe { q[..c.q_size] }
 	}
 	if layer.q_norm.len > 0 {
-		rms_norm_heads(mut q, layer.q_norm, c.epsilon)
-		rms_norm_heads(mut k, layer.k_norm, c.epsilon)
+		rms_norm_heads(mut q, layer.q_norm, c.epsilon, round_variance: c.gemma3.query_scale > 0)
+		rms_norm_heads(mut k, layer.k_norm, c.epsilon, round_variance: c.gemma3.query_scale > 0)
 	}
 	rotate(mut q, c.head_size, c.rope_layout, cosine, sine)
 	rotate(mut k, c.head_size, c.rope_layout, cosine, sine)
+	if c.gemma3.query_scale > 0 {
+		float32.scal_unitary(c.gemma3.query_scale, mut q)
+	}
 	layer_start := cache_index * context * c.kv_size
 	token_start := layer_start + position * c.kv_size
 	for j in 0 .. c.kv_size {
@@ -496,8 +552,10 @@ fn (layer &AttentionWeights) project(normed []f32, c Config, position int, conte
 		cache.values[token_start + j] = v[j]
 	}
 	end := token_start + c.kv_size
-	mut attended := attention(q, unsafe { cache.keys[layer_start..end] }, unsafe { cache.values[layer_start..end] },
-		c, position)
+	first := if window > 0 { math.max(0, position + 1 - window) } else { 0 }
+	start := layer_start + first * c.kv_size
+	mut attended := attention(q, unsafe { cache.keys[start..end] }, unsafe { cache.values[start..end] },
+		c, position - first)
 	for i, value in gate {
 		attended[i] *= sigmoid(value)
 	}
@@ -513,46 +571,86 @@ fn (m &Model) forward(id int, position int, context int, need_logits bool, mut c
 	}
 	mut logits := backend.project(m.classifier, embedding)!
 	add_bias(mut logits, m.classifier_bias)
+	softcap := m.config.gemma3.logit_softcap
+	if softcap > 0 {
+		inverse_cap := f32(1) / softcap
+		for i, value in logits {
+			logits[i] = softcap * f32(math.tanh(value * inverse_cap))
+		}
+	}
 	return logits
+}
+
+fn rope_angles(frequencies []f64, position int) ([]f32, []f32) {
+	mut cosine := []f32{len: frequencies.len}
+	mut sine := []f32{len: frequencies.len}
+	for i, frequency in frequencies {
+		angle := frequency * position
+		cosine[i] = f32(math.cos(angle))
+		sine[i] = f32(math.sin(angle))
+	}
+	return cosine, sine
 }
 
 fn (m &Model) forward_embedding(id int, position int, context int, need_output bool, mut cache KvCache, mut backend ProjectorHandle) ![]f32 {
 	c := m.config
+	norm_options := RmsNormOptions{ round_variance: c.gemma3.embedding_scale > 0 }
 	mut x := backend.embedding(m.embedding, id)!
+	if c.gemma3.embedding_scale > 0 {
+		float32.scal_unitary(c.gemma3.embedding_scale, mut x)
+	}
 	if !isnil(m.position_embedding) {
 		float32.axpy_unitary(1, m.position_embedding.row(position), mut x)
 	}
-	mut cosine := []f32{len: m.rope_freq.len}
-	mut sine := []f32{len: m.rope_freq.len}
-	for i, freq in m.rope_freq {
-		angle := freq * position
-		cosine[i] = f32(math.cos(angle))
-		sine[i] = f32(math.sin(angle))
+	cosine, sine := if c.gemma3.embedding_scale > 0 {
+		gemma3_rope_angles(c.rope_width, c.rope_base, c.rope_factor, position)
+	} else {
+		rope_angles(m.rope_freq, position)
+	}
+	local_cosine, local_sine := if c.gemma3.sliding_window > 0 {
+		gemma3_rope_angles(c.rope_width, c.gemma3.local_rope_base, 1, position)
+	} else {
+		[]f32{}, []f32{}
 	}
 
 	mut attention_index := 0
 	for index, layer in m.layers {
-		normed := normalize(x, layer.attn_norm, layer.attn_norm_bias, c.epsilon)
+		normed := normalize(x, layer.attn_norm, layer.attn_norm_bias, c.epsilon, norm_options)
 		projected := if c.delta.recurrent(index) {
 			layer.delta.project(normed, c.delta, c.epsilon, mut cache.recurrent[index], mut backend)!
 		} else if c.short_conv.recurrent(index) {
 			layer.short_conv.project(normed, c.short_conv.kernel, mut cache.recurrent[index], mut backend)!
 		} else {
-			value := layer.attention.project(normed, c, position, context, attention_index, cosine,
-				sine, mut cache, mut backend)!
+			layer_cosine, layer_sine := if layer.window > 0 {
+				local_cosine, local_sine
+			} else {
+				cosine, sine
+			}
+			value := layer.attention.project(normed, c, position, context, attention_index, layer.window,
+				layer_cosine, layer_sine, mut cache, mut backend)!
 			attention_index++
 			value
 		}
-		float32.axpy_unitary(1.0, projected, mut x)
+		attention_output := if layer.post_attn_norm.len > 0 {
+			rms_norm(projected, layer.post_attn_norm, c.epsilon, norm_options)
+		} else {
+			projected
+		}
+		float32.axpy_unitary(1.0, attention_output, mut x)
 
-		ffn_input := normalize(x, layer.ffn_norm, layer.ffn_norm_bias, c.epsilon)
+		ffn_input := normalize(x, layer.ffn_norm, layer.ffn_norm_bias, c.epsilon, norm_options)
 		ffn := layer.ffn
 		down := match ffn {
 			DenseFfn { ffn.project(ffn_input, mut backend)! }
 			GeluFfn { ffn.project(ffn_input, mut backend)! }
 			MoeFfn { ffn.project(ffn_input, c, mut backend)! }
 		}
-		float32.axpy_unitary(1.0, down, mut x)
+		ffn_output := if layer.post_ffn_norm.len > 0 {
+			rms_norm(down, layer.post_ffn_norm, c.epsilon, norm_options)
+		} else {
+			down
+		}
+		float32.axpy_unitary(1.0, ffn_output, mut x)
 		if !isnil(backend.control_vector) {
 			backend.control_vector.apply(index, mut x)
 		}
@@ -561,5 +659,5 @@ fn (m &Model) forward_embedding(id int, position int, context int, need_output b
 	if !need_output {
 		return []f32{}
 	}
-	return normalize(x, m.norm, m.norm_bias, c.epsilon)
+	return normalize(x, m.norm, m.norm_bias, c.epsilon, norm_options)
 }

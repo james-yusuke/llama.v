@@ -12,6 +12,9 @@ from lora_fixture import write_lora_fixtures
 
 REFERENCE = "1579b02545274244eb159d204218d8dfab37baf0"
 HERE = Path(__file__).resolve().parent
+GEMMA3 = (
+    "gemma-3-270m-it-Q8_0.gguf", "0ef57d2c838458a1952664260dcba38e5bdda37494f3af732f06e4add24068e3",
+)
 CASES = [
     ("stories", "stories260K.gguf", "270cba1bd5109f42d03350f60406024560464db173c0e387d91f0426d3bd256d",
      "Once upon a time", 32),
@@ -31,6 +34,11 @@ CASES = [
      "In 2024, we're writing 123456 in English.\nThe number is", 64),
     ("smollm-iq4-xs", "SmolLM2-135M-Instruct-IQ4_XS.gguf", "d766661c2e39c3da78d8eddf15287af263dce1eedc1c9c8093ed8e54eb067dbc",
      "<|im_start|>user\nWhat is 2+2?<|im_end|>\n<|im_start|>assistant\n", 64),
+    ("gemma3-270m", *GEMMA3,
+     "<start_of_turn>user\nWhat is 2 + 2?  答えだけ。\n\n<end_of_turn>\n<start_of_turn>model\n", 64),
+    ("gemma3-270m-swa", *GEMMA3, "<start_of_turn>user\nRemember the word apricot."
+     + " Rain snow wind sun." * 101
+     + "\nWhat word should you remember?<end_of_turn>\n<start_of_turn>model\n", 640),
 ]
 INFILL_CODER = (
     "Qwen2.5-Coder-0.5B-Q4_0.gguf", "04ec983399a8d71f858d0fbe1f125aabacfe0b240dadd80bef5c11c5f3d79a42",
@@ -286,7 +294,7 @@ def main():
             model = args.models / file
             if digest(model) != sha256:
                 parser.error(f"unexpected SHA-256 for {model}")
-            frames = {"stories": 8, "llama32": 6}.get(name, 4)
+            frames = {"stories": 8, "llama32": 6, "gemma3-270m-swa": 2}.get(name, 4)
             result = json.loads(subprocess.check_output([probe, model, prompt, str(context), str(frames)]))
             payload = dict(reference=REFERENCE, file=file, sha256=sha256, prompt=prompt, context=context, **result)
             (HERE / f"{name}.json").write_text(json.dumps(payload, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")

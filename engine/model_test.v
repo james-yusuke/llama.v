@@ -2,6 +2,7 @@ module engine
 
 import os
 import math
+import vtl
 
 fn test_rope_pairs_within_each_head() {
 	mut interleaved := [f32(1), 2, 3, 4, 5, 6, 7, 8]
@@ -59,6 +60,70 @@ fn test_partial_rope_frequencies_use_the_rotated_width() {
 	assert frequencies.len == 2
 	assert frequencies[0] == 1
 	assert math.abs(frequencies[1] - 0.1) < 1e-12
+}
+
+fn test_gemma3_window_keeps_exactly_the_latest_tokens() ! {
+	zero := &WeightMatrix{ rows: 2, cols: 2, dense: vtl.zeros[f32]([2, 2]) }
+	unit := &WeightMatrix{
+		rows:  2
+		cols:  2
+		dense: vtl.from_array([f32(1), 0, 0, 1], [
+			2,
+			2,
+		])!
+	}
+	layer := AttentionWeights{ wq: zero, wk: zero, wv: unit, wo: unit }
+	config := Config{ heads: 1, kv_heads: 1, head_size: 2, q_size: 2, kv_size: 2 }
+	mut cache := KvCache{
+		keys:   []f32{len: 6}
+		values: [f32(100), 0, 2, 2, 0, 0]
+	}
+	mut backend := Projector(CpuProjector{})
+	window := layer.project([f32(4), 8], config, 2, 3, 0, 2, [], [], mut cache, mut backend)!
+	global := layer.project([f32(4), 8], config, 2, 3, 0, 0, [], [], mut cache, mut backend)!
+	assert window == [f32(3), 5]
+	assert math.abs(global[0] - f32(106.0 / 3)) < 0.0001
+	assert math.abs(global[1] - f32(10.0 / 3)) < 0.0001
+}
+
+fn test_gemma3_sliding_layer_pattern_defaults_and_overrides() ! {
+	default_layers := gemma3_sliding_layers(&Gguf{}, 8)!
+	assert default_layers == [true, true, true, true, true, false, true, true]
+	period := Gguf{
+		meta: {
+			'gemma3.attention.sliding_window_pattern': Metadata(u32(2))
+		}
+	}
+	periodic := gemma3_sliding_layers(&period, 5)!
+	assert periodic == [true, false, true, false, true]
+	explicit := Gguf{
+		meta: {
+			'gemma3.attention.sliding_window_pattern': Metadata([false, true])
+		}
+	}
+	configured := gemma3_sliding_layers(&explicit, 3)!
+	assert configured == [false, true, false]
+}
+
+fn test_sentencepiece_partitions_user_defined_and_control_pieces() ! {
+	g := Gguf{
+		meta: {
+			'tokenizer.ggml.model':            Metadata('llama')
+			'tokenizer.ggml.tokens':           ['<unk>', '<bos>', '<eos>', 'x', 'xy', 'yzz', '\n',
+				'\n\n', '</s>', '▁']
+			'tokenizer.ggml.token_type':       [i32(2), 3, 3, 1, 4, 4, 4, 4, 4, 1]
+			'tokenizer.ggml.scores':           []f32{len: 10}
+			'tokenizer.ggml.add_space_prefix': false
+		}
+	}
+	tokenizer := new_tokenizer(&g)!
+	with_control := tokenizer.encode('xyzz\n\n</s>', 10)!
+	assert with_control == [1, 3, 5, 7, 8]
+	without_control := tokenizer.encode_text('xyzz\n\n</s>', 16, false, false)!
+	assert without_control == [3, 5, 7, 0, 0, 0, 0]
+	assert tokenizer.piece(7) == '\n\n'
+	assert tokenizer.piece(8) == ''
+	assert tokenizer.is_end(8)
 }
 
 fn test_delta_state_tracks_previous_tokens() {

@@ -185,6 +185,21 @@ fn test_gpt2_reference() ! {
 	}
 }
 
+fn test_gemma3_270m_reference() ! {
+	if os.getenv('LLAMA_V_GEMMA3_PARITY') == '1' {
+		limit := match reference_backend() {
+			.metal { f32(2.0) }
+			.vulkan { f32(2.4) }
+			else { f32(1.5) }
+		}
+		compare_reference('gemma3-270m', os.join_path(@VMODROOT, 'models'), limit)!
+	}
+	if os.getenv('LLAMA_V_GEMMA3_LONG_PARITY') == '1' {
+		limit := if reference_backend() == .vulkan { f32(1.6) } else { f32(1.5) }
+		compare_reference('gemma3-270m-swa', os.join_path(@VMODROOT, 'models'), limit)!
+	}
+}
+
 fn test_low_bit_k_model_reference() ! {
 	if os.getenv('LLAMA_V_K_QUANT_PARITY') == '1' {
 		models := os.join_path(@VMODROOT, 'models')

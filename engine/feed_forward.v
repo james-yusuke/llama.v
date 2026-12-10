@@ -6,9 +6,10 @@ import vsl.float.float32
 type FeedForward = DenseFfn | GeluFfn | MoeFfn
 
 struct DenseFfn {
-	gate &WeightMatrix = unsafe { nil }
-	down &WeightMatrix = unsafe { nil }
-	up   &WeightMatrix = unsafe { nil }
+	gate     &WeightMatrix = unsafe { nil }
+	down     &WeightMatrix = unsafe { nil }
+	up       &WeightMatrix = unsafe { nil }
+	use_gelu bool
 }
 
 struct MoeFfn {
@@ -19,9 +20,10 @@ struct MoeFfn {
 fn load_feed_forward(g &Gguf, prefix string, c Config) !FeedForward {
 	if c.expert_count == 0 {
 		return DenseFfn{
-			gate: g.matrix(prefix + 'ffn_gate.weight', c.hidden, c.dim)!
-			down: g.matrix(prefix + 'ffn_down.weight', c.dim, c.hidden)!
-			up:   g.matrix(prefix + 'ffn_up.weight', c.hidden, c.dim)!
+			gate:     g.matrix(prefix + 'ffn_gate.weight', c.hidden, c.dim)!
+			down:     g.matrix(prefix + 'ffn_down.weight', c.dim, c.hidden)!
+			up:       g.matrix(prefix + 'ffn_up.weight', c.hidden, c.dim)!
+			use_gelu: c.gemma3.embedding_scale > 0
 		}
 	}
 	router := g.matrix(prefix + 'ffn_gate_inp.weight', c.expert_count, c.dim)!
@@ -39,10 +41,16 @@ fn load_feed_forward(g &Gguf, prefix string, c Config) !FeedForward {
 fn (ffn &DenseFfn) project(input []f32, mut backend Projector) ![]f32 {
 	mut gate := backend.project(ffn.gate, input)!
 	up := backend.project(ffn.up, input)!
-	mut activated := []f32{len: gate.len}
-	float32.sigmoid_unitary_to(mut activated, gate)
-	for i in 0 .. gate.len {
-		gate[i] = gate[i] * activated[i] * up[i]
+	if ffn.use_gelu {
+		for i, value in gate {
+			gate[i] = gelu_with_half_rounding(value) * up[i]
+		}
+	} else {
+		mut activated := []f32{len: gate.len}
+		float32.sigmoid_unitary_to(mut activated, gate)
+		for i in 0 .. gate.len {
+			gate[i] = gate[i] * activated[i] * up[i]
+		}
 	}
 	return backend.project(ffn.down, gate)
 }

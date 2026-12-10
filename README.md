@@ -2,7 +2,7 @@
 
 English · [日本語](README-ja.md)
 
-llama.v is a command-line tool written in V that generates text with small GGUF models, including Llama, Qwen, GPT-2, and LFM2. It supports CPU, Vulkan, NVIDIA CUDA, and Apple Metal projections.
+llama.v is a command-line tool written in V that generates text with small GGUF models, including Llama, Qwen, Gemma 3, GPT-2, and LFM2. It supports CPU, Vulkan, NVIDIA CUDA, and Apple Metal projections.
 
 ## Run on CPU
 
@@ -189,13 +189,14 @@ Use `model.new_batch_context` to decode interleaved tokens from multiple sequenc
 
 `context.save_state` returns versioned bytes for the KV cache, recurrent state and last logits. Use `context.restore_state` with the same GGUF files and a context that can fit the saved prefix. `context.logits` retrieves the restored logits. [State round-trip example](engine_api_test.v)
 
-- Little-endian GGUF v2 and v3 with `llama`, `qwen2`, `qwen3`, `qwen3moe`, text-only `qwen35`, `gpt2`, or dense causal `lfm2` layers. For a split model, pass the first `*-00001-of-*.gguf` file to `-m` and keep the remaining shards in the same directory. Qwen3.5 alternates gated full attention with Gated DeltaNet. The CPU updates its recurrent state, and the selected backend runs its projections.
+- Little-endian GGUF v2 and v3 with `llama`, `qwen2`, `qwen3`, `qwen3moe`, text-only `qwen35` and `gemma3`, `gpt2`, or dense causal `lfm2` layers. For a split model, pass the first `*-00001-of-*.gguf` file to `-m` and keep the remaining shards in the same directory. Qwen3.5 alternates gated full attention with Gated DeltaNet. The CPU updates its recurrent state, and the selected backend runs its projections.
 - F32, F16, BF16, Q4_0, Q4_1, Q5_0, Q5_1, Q8_0, Q2_K, Q3_K, Q4_K, Q5_K, Q6_K, IQ4_NL, and IQ4_XS weights. F16 and BF16 weights are expanded to F32. The CPU reads quantized matrices from the memory-mapped GGUF. Vulkan, CUDA, and Metal upload packed blocks and decode them during the matrix-vector product.
 - The defaults are 12 GiB for the total mapped GGUF size, 768 MiB for decoded host weights, 12 GiB for GPU weights, and 128 MiB for the KV cache and recurrent state per context. Override them in MiB with `--model-budget-mib`, `--host-weight-budget-mib`, `--gpu-budget-mib`, and `--cache-budget-mib`, or set the byte limits in V `engine.ModelOptions`. Start Qwen3.5 with `-c 256` for short prompts.
 - Qwen3.5 0.8B, 2B, 4B, and 9B text models, Qwen3 0.6B, and DeepSeek-R1-Distill-Qwen 1.5B were tested on CPU and on Apple M4 with Vulkan. [Model downloads and examples](models/README.md)
 - CPU and Apple M4 GPU outputs were checked against llama.cpp for `stories260K`, four variants of `stories15M`, and Q8_0 builds of `stories42M`, `SmolLM2-135M`, and `SmolLM2-135M-Instruct`.
 - Llama 3.2 1B Instruct Q4_0 was tested on CPU and Apple M4 Vulkan. [Model download and example](models/README.md#download-and-run)
 - LFM2-350M Q4_0 runs short causal convolution and attention layers on CPU and Apple M4 Vulkan. The selected GPU backend runs the projections. [Model download and example](models/README.md#download-and-run)
+- Gemma 3 270M Instruct Q8_0 uses local and global attention with separate RoPE settings. CPU, Vulkan, and Metal passed the token comparisons on Apple M4. Pass the Gemma turn markers in the prompt. [Model download and example](models/README.md#download-and-run)
 - The official `Qwen2.5-0.5B-Instruct` Q4_0 and the `Tiny-Moe` Q8_0 conversion were tested on CPU and on Apple M4 with Vulkan. [Model downloads and examples](models/README.md)
 - `Loggenix MoE 0.12B-A0.08B` v2 Q8_0 was tested on CPU and on Apple M4 with Vulkan. The published model routes each token to two of its eight experts. [Loggenix download and example](models/README.md#download-and-run)
 

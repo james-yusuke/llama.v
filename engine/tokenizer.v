@@ -17,6 +17,8 @@ struct Tokenizer {
 	end_tokens   map[int]bool
 	add_bos      bool
 	space_prefix bool
+	space_first  bool
+	spm_special  []int
 	bpe          ?BpeVocabulary
 }
 
@@ -47,16 +49,29 @@ fn new_tokenizer(g &Gguf) !Tokenizer {
 	if bos >= u32(tokens.len) || eos >= u32(tokens.len) || unknown >= u32(tokens.len) {
 		return error('invalid GGUF special token ID')
 	}
+	end_tokens := end_token_ids(g, tokens, int(eos))!
+	mut spm_types := types.clone()
 	mut vocab := map[string]int{}
 	mut bytes := []int{len: 256, init: int(unknown)}
+	mut special := []int{}
 	for i, token in tokens {
-		match types[i] {
+		if i in end_tokens && token in turn_end_markers {
+			// The reference treats recognized turn markers as control tokens,
+			// including Gemma 3's user-defined </s> piece.
+			spm_types[i] = 3
+		}
+		match spm_types[i] {
 			1 { // Normal vocabulary piece
 				if math.is_nan(scores[i]) {
 					return error('invalid SentencePiece token at ID ${i}')
 				}
 				if token != '' {
 					vocab[token] = i
+				}
+			}
+			2, 3, 4 {
+				if token != '' {
+					special << i
 				}
 			}
 			6 { // Byte fallback
@@ -69,17 +84,22 @@ fn new_tokenizer(g &Gguf) !Tokenizer {
 			else {}
 		}
 	}
+	special.sort_with_compare(fn [tokens] (a &int, b &int) int {
+		return tokens[*b].len - tokens[*a].len
+	})
 	return Tokenizer{
 		tokens:       tokens
 		scores:       scores
-		types:        types
+		types:        spm_types
 		vocab:        vocab
 		bytes:        bytes
 		bos:          int(bos)
 		infill_end:   infill_end_token(g, tokens, int(eos))!
-		end_tokens:   end_token_ids(g, tokens, int(eos))!
+		end_tokens:   end_tokens
 		add_bos:      g.optional[bool]('tokenizer.ggml.add_bos_token', true)!
 		space_prefix: g.optional[bool]('tokenizer.ggml.add_space_prefix', true)!
+		space_first:  g.optional[string]('tokenizer.ggml.metaspace.prepend_scheme', '')! == 'first'
+		spm_special:  special
 	}
 }
 
@@ -146,8 +166,7 @@ fn (t &Tokenizer) encode_text(prompt string, context int, add_bos bool, parse_sp
 	if bpe := t.bpe {
 		t.append_bpe(prompt, &bpe, context, parse_special, mut ids)!
 	} else if prompt.len > 0 {
-		text := (if t.space_prefix { space_marker } else { '' }) + prompt.replace(' ', space_marker)
-		t.append_merged(text, context, mut ids)!
+		t.append_spm(prompt, context, parse_special, mut ids)!
 	}
 	return ids
 }
@@ -211,9 +230,7 @@ fn (t &Tokenizer) piece(id int) string {
 			value := strconv.parse_uint(token[3..5], 16, 8) or { return '�' }
 			return [u8(value)].bytestr()
 		}
-		4 { // User-defined tokens are stored literally by byte-level BPE.
-			return if t.bpe != none { token } else { token.replace(space_marker, ' ') }
-		}
+		4 { return token }
 		else {
 			if bpe := t.bpe {
 				return bpe.decode(token)
