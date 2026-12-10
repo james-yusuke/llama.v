@@ -49,7 +49,13 @@ fn check_draft_replay(name string, full_match bool) ! {
 	path := os.join_path(@VMODROOT, 'tests', 'reference', name + '.json')
 	fixture := json2.decode[ReferenceCase](os.read_file(path)!)!
 	assert fixture.reference == reference_revision
-	backend := if os.getenv('LLAMA_V_DRAFT_VULKAN') == '1' { Backend.vulkan } else { Backend.cpu }
+	backend := if os.getenv('LLAMA_V_TEST_METAL') == '1' {
+		Backend.metal
+	} else if os.getenv('LLAMA_V_DRAFT_VULKAN') == '1' {
+		Backend.vulkan
+	} else {
+		Backend.cpu
+	}
 	mut model := open_model(os.join_path(@VMODROOT, 'models', fixture.file), backend: backend)!
 	defer { model.close() or { panic(err) } }
 	mut target := model.new_context(fixture.context)!
@@ -93,7 +99,8 @@ fn compare_reference(name string, models string, logit_budget ?f32) ! {
 	assert spec.tokens.len > 0 && spec.frames.len > 0
 	path := os.join_path(models, spec.file)
 	assert reference_digest(path)! == spec.sha256
-	mut model := open_model(path)!
+	backend := if os.getenv('LLAMA_V_TEST_METAL') == '1' { Backend.metal } else { Backend.cpu }
+	mut model := open_model(path, backend: backend)!
 	defer { model.close() or { panic(err) } }
 	prompt := model.tokenize(spec.prompt, spec.context)!
 	assert prompt == spec.tokens

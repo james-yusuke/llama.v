@@ -10,6 +10,9 @@ fn projection_test_backend() !Projector {
 	if os.getenv('LLAMA_V_TEST_CUDA') == '1' {
 		return new_projector(.cuda)
 	}
+	if os.getenv('LLAMA_V_TEST_METAL') == '1' {
+		return new_projector(.metal)
+	}
 	$if vulkan ? {
 		return new_projector(.vulkan)
 	}
@@ -143,6 +146,8 @@ fn test_parallel_quantized_projections_match_serial_bit_for_bit() ! {
 	rows := 256
 	cols := 256
 	input := []f32{len: cols, init: f32((index % 17) - 8) * 0.125}
+	mut backend := projection_test_backend()!
+	defer { backend.close() }
 	for kind in [WeightKind.q4_0, .q8_0, .q4_1, .q5_0, .q5_1, .q4_k, .q5_k, .q6_k] {
 		blocks := (rows * cols) / kind.block_elements()
 		stride := kind.block_bytes()
@@ -164,5 +169,8 @@ fn test_parallel_quantized_projections_match_serial_bit_for_bit() ! {
 		mut parallel := []f32{len: rows}
 		project_quantized_with_workers(packed, kind, input, mut parallel, 4)!
 		assert parallel == serial
+		weight := &WeightMatrix{ rows: rows, cols: cols, kind: kind, packed: packed }
+		actual := backend.project(weight, input)!
+		assert actual == serial
 	}
 }

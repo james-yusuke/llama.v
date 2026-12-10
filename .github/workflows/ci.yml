@@ -40,6 +40,9 @@ jobs:
           - runner: macos-15
             target: macos-arm64-vulkan
             backend: vulkan
+          - runner: macos-15
+            target: macos-arm64-metal
+            backend: metal
           - runner: windows-2022
             target: windows-x86_64-cuda
             backend: cuda
@@ -104,6 +107,10 @@ jobs:
         if: matrix.backend == 'cuda'
         run: v -prod -d cuda_driver test .
 
+      - name: Run tests in the macOS Metal build
+        if: matrix.backend == 'metal'
+        run: v -prod -d metal test .
+
       - name: Install Linux Vulkan SDK headers and loader
         if: matrix.target == 'linux-x86_64-vulkan'
         run: |
@@ -161,6 +168,8 @@ jobs:
           elif [[ "$BACKEND" == cuda ]]; then
             flags+=(-d cuda_driver)
             executable=llama-v.exe
+          elif [[ "$BACKEND" == metal ]]; then
+            flags+=(-d metal)
           fi
           v "${flags[@]}" -o "$package/$executable" .
           tar -czf "dist/$name.tar.gz" -C "$BUILD_TEMP" "$name"
@@ -210,6 +219,16 @@ jobs:
               cat cuda.log
               grep -Eq '^llama-v: (NVIDIA CUDA driver unavailable|CUDA (initialize driver|find device 0): CUDA_ERROR_NO_DEVICE)' cuda.log
             fi
+          elif [[ "$BACKEND" == metal ]]; then
+            if actual=$(./"$executable" --backend metal "${args[@]}" 2> metal.log); then
+              test "$actual" = "$expected"
+              cd "$GITHUB_WORKSPACE"
+              LLAMA_V_TEST_METAL=1 v -prod -d metal test engine/projection_test.v engine/reference_test.v
+            else
+              cat metal.log
+              grep -Fxq 'llama-v: Metal device unavailable' metal.log
+              printf '::notice::Metal inference requires an exposed Metal device\n'
+            fi
           fi
 
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -241,7 +260,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
         run: |
-          for target in linux-x86_64-cpu linux-x86_64-vulkan macos-arm64-cpu macos-arm64-vulkan windows-x86_64-cuda; do
+          for target in linux-x86_64-cpu linux-x86_64-vulkan macos-arm64-cpu macos-arm64-vulkan macos-arm64-metal windows-x86_64-cuda; do
             test -s "llama-v-$target.tar.gz"
           done
           sha256sum -- llama-v-*.tar.gz > SHA256SUMS

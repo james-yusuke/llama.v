@@ -8,18 +8,19 @@ const quant_block_size = 32
 const q4_block_bytes = 18
 const q8_block_bytes = 34
 
+// Values correspond to enum ggml_type in GGUF and the Metal shader.
 enum WeightKind {
-	fp32
-	fp16
-	q4_0
-	q8_0
-	q4_1
-	q4_k
-	q5_k
-	q6_k
-	bf16
-	q5_0
-	q5_1
+	fp32 = 0
+	fp16 = 1
+	q4_0 = 2
+	q4_1 = 3
+	q5_0 = 6
+	q5_1 = 7
+	q8_0 = 8
+	q4_k = 12
+	q5_k = 13
+	q6_k = 14
+	bf16 = 30
 }
 
 fn (kind WeightKind) is_quantized() bool {

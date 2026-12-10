@@ -40,8 +40,28 @@ it with the CPU reference. [Pinned backend list](https://github.com/ggml-org/lla
 | CPU | Linux and macOS CPU packages, plus CPU tests in the Windows CUDA build | Bundled F32 comparison on CI and extended reference fixtures on Apple Silicon |
 | Vulkan | Linux and macOS Vulkan packages | Packed and dense projections on Apple M4 with MoltenVK |
 | CUDA | Windows CUDA package and embedded PTX | NVIDIA device verification pending |
-| Metal | Pending | Pending |
+| Metal | Apple Silicon Metal package and embedded projection shader | Apple M4 dense and packed projections, with fixed-sequence inference fixtures for stories260K, Qwen3.5-0.8B, Loggenix MoE, Llama 3.2 1B and LFM2-350M |
 | BLAS, CANN, ET, HIP, HRX, MUSA, OpenCL, OpenVINO, RPC, SYCL, VirtGPU, WebGPU, Hexagon, zDNN, ZenDNN | Pending | Pending |
+
+Metal runs the supported F32 and packed GGUF matrix-vector products. F16 and
+BF16 weights are expanded on the host and uploaded as F32. Attention, recurrent
+state, normalization and sampling remain on CPU. On Apple M4, the Metal path
+matched the greedy token IDs in all five pinned fixtures. The maximum absolute
+logit differences for the quantized models are rounded below. The F32
+stories260K fixture passed its existing per-score tolerance.
+
+| Metal fixture | Maximum absolute logit difference | Greedy IDs matched |
+| --- | ---: | ---: |
+| Qwen3.5-0.8B Q4_0 | 1.0463 | 4 / 4 |
+| Loggenix MoE Q8_0 | 0.0983 | 4 / 4 |
+| Llama 3.2 1B Q4_0 | 0.2014 | 6 / 6 |
+| LFM2-350M Q4_0 | 0.2366 | 4 / 4 |
+
+```sh
+LLAMA_V_TEST_METAL=1 v -prod -d metal test engine/projection_test.v engine/reference_test.v
+LLAMA_V_TEST_METAL=1 LLAMA_V_EXTENDED_PARITY=1 LLAMA_V_LLAMA32_PARITY=1 LLAMA_V_LFM2_PARITY=1 \
+  v -prod -d metal test engine/reference_test.v
+```
 
 ## Reproduce the reference
 

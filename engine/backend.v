@@ -70,6 +70,7 @@ pub enum Backend {
 	gpu
 	vulkan
 	cuda
+	metal
 }
 
 pub fn parse_backend(value string) !Backend {
@@ -77,7 +78,8 @@ pub fn parse_backend(value string) !Backend {
 		'cpu' { .cpu }
 		'vulkan' { .vulkan }
 		'cuda' { .cuda }
-		else { error('--backend must be cpu, vulkan, or cuda') }
+		'metal' { .metal }
+		else { error('--backend must be cpu, vulkan, cuda, or metal') }
 	}
 }
 
@@ -86,13 +88,22 @@ fn new_projector(backend Backend) !Projector {
 		.cpu { return CpuProjector{} }
 		.vulkan { return new_vulkan_projector() }
 		.cuda { return new_cuda_projector() }
+		.metal {
+			$if macos && metal ? {
+				return new_metal_projector()
+			} $else {
+				return error('--backend metal requires a macOS build with -d metal')
+			}
+		}
 		.gpu {
 			$if vulkan ? {
 				return new_vulkan_projector()
 			} $else $if cuda_driver ? {
 				return new_cuda_projector()
+			} $else $if macos && metal ? {
+				return new_metal_projector()
 			} $else {
-				return error('--gpu requires a build with -d vulkan or -d cuda_driver')
+				return error('--gpu requires a build with -d vulkan, -d cuda_driver, or -d metal')
 			}
 		}
 	}
