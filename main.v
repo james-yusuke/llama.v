@@ -29,7 +29,7 @@ const usage = 'Usage: llama-v -m MODEL.gguf [options]
       --backend NAME    Use cpu (default), vulkan, cuda, or metal for matrix-vector products
       --gpu             Use the first compiled GPU backend in the order Vulkan, CUDA, Metal
       --model-draft PATH       Draft GGUF for speculative decoding
-      --spec-type MODE         draft-simple, ngram-simple, ngram-map-k, ngram-map-k4v, ngram-mod, or none
+      --spec-type MODE         draft-simple, ngram-simple, ngram-map-k, ngram-map-k4v, ngram-mod, ngram-cache, or none
       --spec-draft-n-max N     Maximum draft tokens per verification (default: 3)
       --spec-draft-n-min N     Minimum draft tokens to verify (default: 0)
       --spec-draft-p-min P     Minimum top-10 draft probability (default: 0)
@@ -45,6 +45,8 @@ const usage = 'Usage: llama-v -m MODEL.gguf [options]
       --spec-ngram-mod-n-match N  Lookup suffix length (default: 24)
       --spec-ngram-mod-n-max N    Maximum continuation length (default: 64)
       --spec-ngram-mod-n-min N    Minimum continuation length on a miss (default: 48)
+      --lookup-cache-static PATH  Read a fixed corpus cache for ngram-cache
+      --lookup-cache-dynamic PATH Read and update a generation cache for ngram-cache
       --lora PATH       Apply a LoRA adapter at scale 1
       --lora-scaled PATH:SCALE Apply an adapter at the given scale
       --model-budget-mib N       Total mapped GGUF size (default: 12288)
@@ -62,29 +64,31 @@ struct LoraFile {
 
 struct Options {
 mut:
-	model         string
-	prompt        string
-	predict       ?int
-	context       int
-	sampling      engine.SamplerOptions
-	engine        engine.ModelOptions
-	help          bool
-	thinking      bool
-	until_answer  bool
-	grammar       ?string
-	grammar_file  ?string
-	grammar_root  string = 'root'
-	triggers      engine.GrammarOptions
-	embedding     bool
-	embed_options engine.EmbeddingOptions = engine.EmbeddingOptions{ normalization: 2 }
-	lora_files    []LoraFile
-	draft_model   string
-	draft_options engine.DraftModelOptions
-	spec_types    []string
-	ngram_options engine.NgramDraftOptions
-	ngram_k       engine.NgramMapOptions = engine.NgramMapOptions{ key_only: true }
-	ngram_k4v     engine.NgramMapOptions
-	ngram_mod     engine.NgramModOptions
+	model          string
+	prompt         string
+	predict        ?int
+	context        int
+	sampling       engine.SamplerOptions
+	engine         engine.ModelOptions
+	help           bool
+	thinking       bool
+	until_answer   bool
+	grammar        ?string
+	grammar_file   ?string
+	grammar_root   string = 'root'
+	triggers       engine.GrammarOptions
+	embedding      bool
+	embed_options  engine.EmbeddingOptions = engine.EmbeddingOptions{ normalization: 2 }
+	lora_files     []LoraFile
+	draft_model    string
+	draft_options  engine.DraftModelOptions
+	spec_types     []string
+	ngram_options  engine.NgramDraftOptions
+	ngram_k        engine.NgramMapOptions = engine.NgramMapOptions{ key_only: true }
+	ngram_k4v      engine.NgramMapOptions
+	ngram_mod      engine.NgramModOptions
+	lookup_static  string
+	lookup_dynamic string
 }
 
 interface HistoryDrafter {
@@ -132,6 +136,7 @@ fn parse_options(args []string) !Options {
 			'--spec-ngram-map-k4v-size-n', '--spec-ngram-map-k4v-size-m',
 			'--spec-ngram-map-k4v-min-hits',
 			'--spec-ngram-mod-n-match', '--spec-ngram-mod-n-min', '--spec-ngram-mod-n-max',
+			'--lookup-cache-static', '-lcs', '--lookup-cache-dynamic', '-lcd',
 			'--model-budget-mib',
 			'--host-weight-budget-mib',
 			'--gpu-budget-mib', '--cache-budget-mib' {
@@ -183,7 +188,7 @@ fn parse_options(args []string) !Options {
 					'--spec-type' {
 						for mode in value.split(',') {
 							if mode !in ['draft-simple', 'ngram-simple', 'ngram-map-k', 'ngram-map-k4v',
-								'ngram-mod', 'none'] {
+								'ngram-mod', 'ngram-cache', 'none'] {
 								return error('unsupported speculative decoding type ${mode}')
 							}
 							opts.spec_types << mode
@@ -236,6 +241,8 @@ fn parse_options(args []string) !Options {
 							else { opts.ngram_mod.n_max = count }
 						}
 					}
+					'--lookup-cache-static', '-lcs' { opts.lookup_static = value }
+					'--lookup-cache-dynamic', '-lcd' { opts.lookup_dynamic = value }
 					'--lora', '--lora-scaled' {
 						for item in value.split(',') {
 							opts.lora_files << parse_lora_file(item, arg == '--lora-scaled')!
@@ -277,6 +284,9 @@ fn parse_options(args []string) !Options {
 	}
 	if 'draft-simple' in opts.spec_types && opts.draft_model == '' {
 		return error('draft-simple requires --model-draft')
+	}
+	if (opts.lookup_static != '' || opts.lookup_dynamic != '') && 'ngram-cache' !in opts.spec_types {
+		return error('lookup cache paths require --spec-type ngram-cache')
 	}
 	if opts.grammar != none && opts.grammar_file != none {
 		return error('use only one of --grammar and --grammar-file')
@@ -385,8 +395,6 @@ fn run(opts Options) ! {
 		draft_model = engine.open_model(opts.draft_model, opts.engine)!
 		draft = draft_model.new_draft_context(session, prompt, opts.draft_options)!
 	}
-	print(prompt_text)
-	flush_stdout()
 	// Leave room for the closing marker and a share of the budget for the answer.
 	thinking_steps := math.min(thinking_token_limit, (steps - closing.len) * 3 / 4)
 	mut thinking := opts.until_answer
@@ -395,7 +403,7 @@ fn run(opts Options) ! {
 	mut ended := false
 	mut answer_output := AnswerOutput{}
 	simple_ngram := 'ngram-simple' in opts.spec_types
-	mut history_drafters := []HistoryDrafter{cap: 3}
+	mut history_drafters := []HistoryDrafter{cap: 4}
 	for mode in ['ngram-map-k', 'ngram-map-k4v'] {
 		if mode in opts.spec_types {
 			settings := if mode == 'ngram-map-k' { opts.ngram_k } else { opts.ngram_k4v }
@@ -409,6 +417,16 @@ fn run(opts Options) ! {
 		index.begin(prompt[..prompt.len - 1])
 		history_drafters << index
 	}
+	mut lookup_cache := &engine.NgramCache(unsafe { nil })
+	if 'ngram-cache' in opts.spec_types {
+		lookup_cache = engine.new_ngram_cache(
+			static_path:  opts.lookup_static
+			dynamic_path: opts.lookup_dynamic
+		)!
+		history_drafters << lookup_cache
+	}
+	print(prompt_text)
+	flush_stdout()
 	use_ngram := simple_ngram || history_drafters.len > 0
 	mut history := if use_ngram { prompt.clone() } else { []int{} }
 	mut verified_tokens := []int{}
@@ -528,6 +546,9 @@ fn run(opts Options) ! {
 	println(answer_output.tail())
 	if opts.until_answer && !answered {
 		return error('the model stopped before generating an answer after </think>')
+	}
+	if !isnil(lookup_cache) {
+		lookup_cache.save()!
 	}
 	if !ended && (automatic || opts.until_answer) {
 		if steps == context - prompt.len {

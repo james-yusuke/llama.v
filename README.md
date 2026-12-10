@@ -61,6 +61,8 @@ Add `--spec-draft-sampling probabilistic` to sample proposals and verify them by
 
 `ngram-mod` chains continuations from a fixed-size hash table. Its default lookup length is 24 tokens. Set the length with `--spec-ngram-mod-n-match` and the proposal limits with `--spec-ngram-mod-n-min` and `--spec-ngram-mod-n-max`.
 
+`--spec-type ngram-cache` proposes up to eight tokens from the current history, a saved dynamic cache, or a static corpus cache. Use `--lookup-cache-dynamic PATH` to reuse and update counts across runs. Use `--lookup-cache-static PATH` to read a corpus cache. Both accept the pinned llama.cpp lookup file format and use token IDs from the model's tokenizer.
+
 ## LoRA adapters
 
 Use `--lora adapter.gguf` at scale 1 or `--lora-scaled adapter.gguf:0.6` for a custom scale. Repeat the flags to combine multiple GGUF adapters for the base model.

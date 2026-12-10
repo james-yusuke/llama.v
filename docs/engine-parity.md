@@ -26,7 +26,7 @@ backend, inputs and numerical tolerance for each check. [Inference API](https://
 | State save and restore | V snapshots include the position, final logits, F32 KV cache and recurrent state. A batch context can save and restore one sequence independently. | Compare additional state types and upstream sequence operations as they are ported. |
 | Sampling and constraints | Greedy and seeded CPU distribution, Mirostat v1/v2, configurable order, logit bias, repeat/frequency/presence penalties, top-n-sigma, top-k, typical, top-p, min-p, XTC, and static and dynamic temperature. GBNF constrains generated tokens eagerly or after a token or literal trigger. Pinned comparisons check seeded selections, grammar masks and EOG. | Port the remaining sampler stages, backend sampling, regular-expression grammar triggers and JSON Schema conversion. Expand grammar parity to further vocabularies and grammars. |
 | Adapters and embeddings | GGUF LoRA with token embedding, dense and routed expert weights, adapter switching with a populated cache, and aLoRA invocation matching. Reference tests cover scales, combinations, switching, activation and a model that uses two of its eight experts. Token embeddings support mean, CLS and last-token pooling. | Check aLoRA across more model vocabularies and port control vectors, encoder architectures and reranker pooling. |
-| Speculative decoding | Separate GGUF models propose greedy or probabilistic tokens. Token history proposals support `ngram-simple`, `ngram-map-k`, `ngram-map-k4v` and single-sequence `ngram-mod`. Tests compare proposals, rejection, EOG, grammar and continuation after cache rollback. | Compare shared `ngram-mod` state across sequences and port `ngram-cache` and model-specific draft architectures. |
+| Speculative decoding | Separate GGUF models propose greedy or probabilistic tokens. Token history proposals support `ngram-simple`, `ngram-map-k`, `ngram-map-k4v`, single-sequence `ngram-mod`, and `ngram-cache` with pinned-format file persistence. Tests compare proposals, rejection, EOG, grammar and continuation after cache rollback. | Compare shared `ngram-mod` state across sequences and port model-specific draft architectures. |
 | Image and audio inference | Pending | Compare preprocessing, projected inputs, text token IDs and logits for the pinned multimodal architectures. [Multimodal support](https://github.com/ggml-org/llama.cpp/blob/v1.1.1/docs/multimodal.md) |
 
 ## Backend verification
@@ -187,9 +187,16 @@ Use `--case ngram-map` to regenerate the indexed lookup fixture. The test
 compares both modes with the pinned implementation across hash collisions,
 acceptance feedback, competing continuations, and changes to the prompt
 boundary. The CLI tries the selected history methods in the pinned order
-`ngram-simple`, `ngram-map-k`, `ngram-map-k4v`, `ngram-mod`, and then the
-draft GGUF. Use `--case ngram-mod` to regenerate the fixture covering chained
+`ngram-simple`, `ngram-map-k`, `ngram-map-k4v`, `ngram-mod`, `ngram-cache`,
+and then the draft GGUF. Use `--case ngram-mod` to regenerate the fixture covering chained
 lookups, collision replacement, incremental indexing and low acceptance.
+
+Use `--case ngram-cache` to regenerate the context, dynamic and static lookup
+fixtures and the serialized counts saved by the pinned engine. The V port
+compares counts independently of record order. For equal candidate scores it
+uses the lower token ID. The upstream choice follows C++ hash-map iteration
+order. V skips suffix orders longer than the available history.
+[Pinned cache implementation](https://github.com/ggml-org/llama.cpp/blob/1579b02545274244eb159d204218d8dfab37baf0/common/ngram-cache.cpp)
 
 ## Baseline observations
 

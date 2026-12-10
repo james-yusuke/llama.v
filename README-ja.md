@@ -61,6 +61,8 @@ Qwen3 系で `--thinking` を指定すると、`-p` の質問文から思考用�
 
 `ngram-mod` は固定サイズのハッシュテーブルから続きのトークンを順に探します。既定の照合長は24トークンです。`--spec-ngram-mod-n-match` で照合長を、`--spec-ngram-mod-n-min` と `--spec-ngram-mod-n-max` で候補長の範囲を指定します。
 
+`--spec-type ngram-cache` は現在の履歴、保存した動的キャッシュ、静的コーパスの順に検索し、最大8トークンを提案します。`--lookup-cache-dynamic PATH` で実行間の出現回数を保存・更新し、`--lookup-cache-static PATH` で静的キャッシュを読み込みます。どちらも固定版 llama.cpp のファイル形式に対応し、モデルと同じトークナイザーのトークン ID を使います。
+
 ## LoRA アダプター
 
 `--lora adapter.gguf` は倍率 1 で適用します。`--lora-scaled adapter.gguf:0.6` で倍率を指定でき、フラグを繰り返すと同じベースモデル用のアダプターを合成できます。

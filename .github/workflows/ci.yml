@@ -207,6 +207,12 @@ jobs:
           ngram=$(./"$executable" "${ngram_args[@]}" --spec-type ngram-mod \
             --spec-ngram-mod-n-match 2 --spec-ngram-mod-n-min 1 --spec-ngram-mod-n-max 4)
           test "$ordinary" = "$ngram"
+          for cache_flag in --lookup-cache-dynamic --lookup-cache-static; do
+            ngram=$(./"$executable" "${ngram_args[@]}" --spec-type ngram-cache \
+              "$cache_flag" lookup.bin)
+            test "$ordinary" = "$ngram"
+            test -s lookup.bin
+          done
           actual=$(./"$executable" -m models/stories260K.gguf -p 'Output: ' -n auto \
             --model-draft models/stories260K.gguf --grammar 'root ::= "{\"ok\":true}"' | tr -d '\r')
           test "$actual" = 'Output: {"ok":true}'
