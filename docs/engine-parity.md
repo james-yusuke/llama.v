@@ -26,7 +26,7 @@ backend, inputs and numerical tolerance for each check. [Inference API](https://
 | State save and restore | V snapshots include the position, final logits, F32 KV cache and recurrent state. A batch context can save and restore one sequence independently. | Compare additional state types and upstream sequence operations as they are ported. |
 | Sampling and constraints | Greedy and seeded CPU distribution, Mirostat v1/v2, configurable order, logit bias, repeat/frequency/presence penalties, top-n-sigma, top-k, typical, top-p, min-p, XTC, and static and dynamic temperature. GBNF constrains generated tokens eagerly or after a token or literal trigger. Pinned comparisons check seeded selections, grammar masks and EOG. | Port the remaining sampler stages, backend sampling, regular-expression grammar triggers and JSON Schema conversion. Expand grammar parity to further vocabularies and grammars. |
 | Adapters and embeddings | GGUF LoRA with token embedding, dense and routed expert weights, adapter switching with a populated cache, and aLoRA invocation matching. Reference tests cover scales, combinations, switching, activation and a model that uses two of its eight experts. Token embeddings support mean, CLS and last-token pooling. | Check aLoRA across more model vocabularies and port control vectors, encoder architectures and reranker pooling. |
-| Speculative decoding | A separate GGUF draft model proposes greedy or probabilistic tokens for target verification through the V API and CLI. Tests compare sampling and rejection traces, EOG, grammar and continuation after cache rollback. | Add n-gram drafting and model-specific draft architectures. |
+| Speculative decoding | Separate GGUF models propose greedy or probabilistic tokens, and `ngram-simple` proposes from token history. Both use target verification through the V API and CLI. Tests compare proposal selection, rejection, EOG, grammar and continuation after cache rollback. | Add the indexed and cached n-gram variants and model-specific draft architectures. |
 | Image and audio inference | Pending | Compare preprocessing, projected inputs, text token IDs and logits for the pinned multimodal architectures. [Multimodal support](https://github.com/ggml-org/llama.cpp/blob/v1.1.1/docs/multimodal.md) |
 
 ## Backend verification
@@ -73,6 +73,7 @@ v -prod engine/embedding_reference_test.v
 v -prod engine/lora_reference_test.v
 LLAMA_V_EXTENDED_PARITY=1 v -prod engine/lora_reference_test.v
 v -prod engine/draft_rejection_test.v
+v -prod engine/ngram_draft_test.v
 ```
 
 Use `--case stories` when regenerating the bundled fixture alone. For the
@@ -149,12 +150,18 @@ passed it.
 candidates at the target temperature. Target verification accepts with
 probability `min(1, p/q)` and samples the positive residual `max(0, p-q)`
 after rejection. Use `--case draft-rejection` to regenerate the pinned
-acceptance and residual-draw trace. The test checks all 24 traces against
+acceptance and residual-draw trace. The test checks all 24 recorded trials against
 `llama-common` and compares the target distribution with 12,000
 deterministic trials. The V verifier applies grammar before sampling and
 updates Mirostat from the committed token. The pinned rejection helper can
 update Mirostat from its provisional target sample.
 [Pinned rejection verifier](https://github.com/ggml-org/llama.cpp/blob/1579b02545274244eb159d204218d8dfab37baf0/common/sampling.cpp)
+
+Use `--case ngram-simple` to regenerate the history lookup fixture. It
+checks the most recent match, history boundaries and whether enough
+tokens follow the match. `ngram-simple` can run alone or ahead of a
+separate draft model as a fallback.
+[Pinned n-gram lookup](https://github.com/ggml-org/llama.cpp/blob/1579b02545274244eb159d204218d8dfab37baf0/common/ngram-map.cpp)
 
 ## Baseline observations
 

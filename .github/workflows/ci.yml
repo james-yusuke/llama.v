@@ -184,6 +184,12 @@ jobs:
           first=$(./"$executable" "${draft_args[@]}")
           second=$(./"$executable" "${draft_args[@]}")
           test -n "$first" && test "$first" = "$second"
+          ngram_args=(-m models/stories260K.gguf -c 96 -n 16
+            -p 'Once upon a time, there was a little girl. Once upon a time, there was a little girl. Once upon a time')
+          ordinary=$(./"$executable" "${ngram_args[@]}")
+          ngram=$(./"$executable" "${ngram_args[@]}" --spec-type ngram-simple
+            --spec-ngram-simple-size-n 2 --spec-ngram-simple-size-m 4)
+          test "$ordinary" = "$ngram"
           actual=$(./"$executable" -m models/stories260K.gguf -p 'Output: ' -n auto \
             --model-draft models/stories260K.gguf --grammar 'root ::= "{\"ok\":true}"' | tr -d '\r')
           test "$actual" = 'Output: {"ok":true}'

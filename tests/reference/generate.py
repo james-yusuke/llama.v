@@ -59,7 +59,8 @@ def main():
     parser.add_argument("build", type=Path)
     parser.add_argument("--models", type=Path, default=HERE.parent.parent / "models")
     parser.add_argument("--case", choices=[case[0] for case in CASES] + ["samplers", "grammar", "embeddings",
-                                                                      "lora", "lora-moe", "draft-rejection"],
+                                                                      "lora", "lora-moe", "draft-rejection",
+                                                                      "ngram-simple"],
                         action="append")
     args = parser.parse_args()
     sha = subprocess.check_output(["git", "-C", args.checkout, "rev-parse", "HEAD"], text=True).strip()
@@ -136,6 +137,11 @@ def main():
             payload = dict(reference=REFERENCE, file=file, sha256=sha256, prompt=prompt, **result)
             (HERE / "draft-rejection.json").write_text(json.dumps(payload, indent=2) + "\n",
                                                        encoding="utf-8")
+        if not args.case or "ngram-simple" in args.case:
+            ngram_probe = Path(directory) / "ngram_probe"
+            build_probe(args.checkout, libraries, "ngram_probe.cpp", ngram_probe)
+            payload = dict(reference=REFERENCE, **json.loads(subprocess.check_output([ngram_probe])))
+            (HERE / "ngram-simple.json").write_text(json.dumps(payload, indent=2) + "\n", encoding="utf-8")
         model_cases = [case for case in CASES if not args.case or case[0] in args.case]
         if not model_cases:
             return

@@ -55,6 +55,8 @@ Qwen3 系で `--thinking` を指定すると、`-p` の質問文から思考用�
 
 `--spec-draft-sampling probabilistic` を指定すると、ドラフトを確率で選び、確率比で採否を決めます。棄却時はターゲットの残余確率からトークンを選びます。このモードは `--seed` を固定すると再現できます。
 
+`--spec-type ngram-simple` はトークン履歴内の繰り返しから候補を作り、モデル1つで動きます。`--spec-ngram-simple-size-n` で照合する末尾の長さを、`--spec-ngram-simple-size-m` で候補列の上限を指定できます。ドラフトモデルと `--spec-type ngram-simple,draft-simple` を指定すると、履歴を先に検索します。
+
 ## LoRA アダプター
 
 `--lora adapter.gguf` は倍率 1 で適用します。`--lora-scaled adapter.gguf:0.6` で倍率を指定でき、フラグを繰り返すと同じベースモデル用のアダプターを合成できます。

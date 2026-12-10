@@ -55,6 +55,8 @@ The draft and target GGUF files must share compatible token IDs. The target samp
 
 Add `--spec-draft-sampling probabilistic` to sample proposals and verify them by probability ratio, with a draw from the target's remaining probability mass after a rejection. A fixed `--seed` makes this mode reproducible.
 
+`--spec-type ngram-simple` drafts from repeated text in the token history and runs with one model. Use `--spec-ngram-simple-size-n` to set the suffix length and `--spec-ngram-simple-size-m` to cap the proposed continuation. With `--spec-type ngram-simple,draft-simple` and a draft model, history lookup runs first.
+
 ## LoRA adapters
 
 Use `--lora adapter.gguf` at scale 1 or `--lora-scaled adapter.gguf:0.6` for a custom scale. Repeat the flags to combine multiple GGUF adapters for the base model.

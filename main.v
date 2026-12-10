@@ -29,11 +29,13 @@ const usage = 'Usage: llama-v -m MODEL.gguf [options]
       --backend NAME    Use cpu (default), vulkan, or cuda for matrix-vector products
       --gpu             Use the built-in GPU backend (Vulkan takes priority)
       --model-draft PATH       Draft GGUF for speculative decoding
-      --spec-type draft-simple  Select draft-model verification
+      --spec-type MODE         draft-simple, ngram-simple, or none
       --spec-draft-n-max N     Maximum draft tokens per verification (default: 3)
       --spec-draft-n-min N     Minimum draft tokens to verify (default: 0)
       --spec-draft-p-min P     Minimum top-10 draft probability (default: 0)
       --spec-draft-sampling MODE   greedy or probabilistic (default: greedy)
+      --spec-ngram-simple-size-n N Lookup suffix length (default: 12)
+      --spec-ngram-simple-size-m N Maximum continuation length (default: 48)
       --lora PATH       Apply a LoRA adapter at scale 1
       --lora-scaled PATH:SCALE Apply an adapter at the given scale
       --model-budget-mib N       Total mapped GGUF size (default: 12288)
@@ -69,7 +71,8 @@ mut:
 	lora_files    []LoraFile
 	draft_model   string
 	draft_options engine.DraftModelOptions
-	spec_type     string
+	spec_types    []string
+	ngram_options engine.NgramDraftOptions
 }
 
 fn budget_bytes(flag string, value string) !u64 {
@@ -106,7 +109,7 @@ fn parse_options(args []string) !Options {
 			'--pooling', '--embd-normalize', '--lora', '--lora-scaled',
 			'--backend', '--model-draft', '-md', '--spec-draft-model', '--spec-draft-n-max',
 			'--spec-draft-n-min', '--spec-draft-p-min', '--draft-p-min', '--spec-type',
-			'--spec-draft-sampling',
+			'--spec-draft-sampling', '--spec-ngram-simple-size-n', '--spec-ngram-simple-size-m',
 			'--model-budget-mib',
 			'--host-weight-budget-mib',
 			'--gpu-budget-mib', '--cache-budget-mib' {
@@ -156,10 +159,23 @@ fn parse_options(args []string) !Options {
 						opts.draft_options.min_probability = f32(probability)
 					}
 					'--spec-type' {
-						if value != 'draft-simple' {
-							return error('unsupported speculative decoding type ${value}')
+						for mode in value.split(',') {
+							if mode !in ['draft-simple', 'ngram-simple', 'none'] {
+								return error('unsupported speculative decoding type ${mode}')
+							}
+							opts.spec_types << mode
 						}
-						opts.spec_type = value
+					}
+					'--spec-ngram-simple-size-n', '--spec-ngram-simple-size-m' {
+						size := int(strconv.parse_uint(value, 10, 31)!)
+						if size < 1 || size > 1024 {
+							return error('${arg} must be between 1 and 1024')
+						}
+						if arg == '--spec-ngram-simple-size-n' {
+							opts.ngram_options.size_n = size
+						} else {
+							opts.ngram_options.size_m = size
+						}
 					}
 					'--lora', '--lora-scaled' {
 						for item in value.split(',') {
@@ -200,7 +216,7 @@ fn parse_options(args []string) !Options {
 	if opts.model == '' {
 		return error('specify a model with --model')
 	}
-	if opts.spec_type == 'draft-simple' && opts.draft_model == '' {
+	if 'draft-simple' in opts.spec_types && opts.draft_model == '' {
 		return error('draft-simple requires --model-draft')
 	}
 	if opts.grammar != none && opts.grammar_file != none {
@@ -305,7 +321,8 @@ fn run(opts Options) ! {
 			draft_model.close() or { eprintln('llama-v: ${err}') }
 		}
 	}
-	if opts.draft_model != '' && opts.draft_options.max_tokens > 0 {
+	if (opts.spec_types.len == 0 || 'draft-simple' in opts.spec_types)
+		&& opts.draft_model != '' && opts.draft_options.max_tokens > 0 {
 		draft_model = engine.open_model(opts.draft_model, opts.engine)!
 		draft = draft_model.new_draft_context(session, prompt, opts.draft_options)!
 	}
@@ -318,6 +335,8 @@ fn run(opts Options) ! {
 	mut answered := false
 	mut ended := false
 	mut answer_output := AnswerOutput{}
+	use_ngram := 'ngram-simple' in opts.spec_types
+	mut history := if use_ngram { prompt.clone() } else { []int{} }
 	mut verified_tokens := []int{}
 	mut verified_index := 0
 	for i in 0 .. steps {
@@ -326,14 +345,28 @@ fn run(opts Options) ! {
 		}
 		// The last printable token can use the current logits without another
 		// cache slot. Reserve it for the ordinary path, as with a single model.
-		if verified_index == verified_tokens.len && steps - i > 2 && closing_index < 0
-			&& !thinking && !isnil(draft) && draft.active() {
-			result := draft.step(mut session, mut sampler,
-				max_output_tokens: steps - i - 1
-				grammar:           grammar
-			)!
-			verified_tokens = result.tokens
-			verified_index = 0
+		if verified_index == verified_tokens.len && steps - i > 2 && closing_index < 0 && !thinking {
+			proposal := if use_ngram {
+				engine.ngram_draft(history, opts.ngram_options)!
+			} else {
+				[]int{}
+			}
+			if proposal.len > 0 {
+				length := math.min(proposal.len, steps - i - 2)
+				result := session.verify_draft(proposal[..length], mut sampler, grammar: grammar)!
+				verified_tokens = result.tokens
+				verified_index = 0
+				if !isnil(draft) {
+					draft.advance(result.tokens[..result.tokens.len - int(result.ended)])!
+				}
+			} else if !isnil(draft) && draft.active() {
+				result := draft.step(mut session, mut sampler,
+					max_output_tokens: steps - i - 1
+					grammar:           grammar
+				)!
+				verified_tokens = result.tokens
+				verified_index = 0
+			}
 		}
 		verified := verified_index < verified_tokens.len
 		mut id := if verified {
@@ -387,6 +420,9 @@ fn run(opts Options) ! {
 			ended = true
 			eprintln('llama-v: stopped at a repeated answer')
 			break
+		}
+		if use_ngram {
+			history << id
 		}
 		if verified {
 			if verified_index == verified_tokens.len && i + 1 < steps {
