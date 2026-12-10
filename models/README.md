@@ -147,6 +147,8 @@ Set `size` to `0.8B`, `2B`, `4B`, or `9B`. Use a Vulkan build for the example. O
 
 `--until-answer` wraps the question in ChatML and opens a `<think>` block. It gives the model up to 96 thinking tokens and reserves room for the answer. If the model is still thinking at that point, llama.v adds `</think>` and lets it generate the answer. The mode uses `-n auto` by default. Add `-n N` to cap all generated tokens, including thinking and the answer.
 
+If the same short token sequence appears three times in a row in the answer, `--until-answer` stops after displaying one copy. Other generation modes follow the model's end token and the token limits.
+
 Use `--thinking -n auto` to let the model close the block on its own. The 0.8B model can repeat its thinking until the context fills. When supplying ChatML manually, write `<think>` without a backslash. For a direct answer, end the assistant prompt with `<think>\n\n</think>\n\n`. [Qwen3.5 model card](https://huggingface.co/Qwen/Qwen3.5-0.8B#thinking-mode) · [Chat template](https://huggingface.co/Qwen/Qwen3.5-0.8B/blob/main/chat_template.jinja)
 
 ```sh

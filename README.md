@@ -39,7 +39,7 @@ flowchart TB
 
 ### Vulkan on macOS
 
-Tested on Apple M4 with MoltenVK 1.4.2. The build links MoltenVK directly for VTL beta.3.
+Tested on Apple M4 with MoltenVK 1.4.2. The build links MoltenVK directly. MoltenVK logs warnings and errors by default. Set `MVK_CONFIG_LOG_LEVEL=3` to include its initialization details.
 
 ```sh
 brew install vulkan-headers

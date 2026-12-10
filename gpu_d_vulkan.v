@@ -1,5 +1,6 @@
 module main
 
+import os
 import vtl
 import vtl.storage
 
@@ -13,6 +14,10 @@ mut:
 }
 
 fn new_vulkan_projector() !Projector {
+	$if macos {
+		// Keep MoltenVK warnings and errors and respect an explicit log level.
+		os.setenv('MVK_CONFIG_LOG_LEVEL', '2', false)
+	}
 	anchor := vtl.zeros[f32]([1]).vulkan()!
 	mut device := anchor.data.data.device
 	if device.device_type() == 'CPU' {

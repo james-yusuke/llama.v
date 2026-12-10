@@ -4,6 +4,69 @@ const chat_assistant = '<|im_start|>assistant\n'
 const thinking_open = '<think>\n'
 const thinking_end = '</think>'
 const thinking_token_limit = 96
+const answer_repeat_min_tokens = 4
+const answer_repeat_max_tokens = 32
+
+struct AnswerPiece {
+	id   int
+	text string
+}
+
+struct AnswerOutput {
+mut:
+	history []int
+	pending []AnswerPiece
+}
+
+// Keep streaming while holding back tokens that may be copying a recent block.
+// Stop after two full copies of an already displayed block.
+fn (mut output AnswerOutput) push(id int, piece string) (string, bool) {
+	if piece == '' {
+		return '', false
+	}
+	output.pending << AnswerPiece{ id: id, text: piece }
+	mut ready := ''
+	for output.pending.len > 0 {
+		mut repeating := false
+		// A token that starts inside a UTF-8 character cannot be a cut point.
+		if output.pending[0].text[0] & 0xc0 != 0x80 {
+			for period in answer_repeat_min_tokens .. output.history.len + 1 {
+				if output.matches_repeat(period) {
+					if output.pending.len >= 2 * period {
+						output.pending.clear()
+						return ready, true
+					}
+					repeating = true
+				}
+			}
+		}
+		if repeating {
+			break
+		}
+		first := output.pending[0]
+		ready += first.text
+		output.pending.delete(0)
+		if output.history.len == answer_repeat_max_tokens {
+			output.history.delete(0)
+		}
+		output.history << first.id
+	}
+	return ready, false
+}
+
+fn (output &AnswerOutput) matches_repeat(period int) bool {
+	start := output.history.len - period
+	for i, piece in output.pending {
+		if piece.id != output.history[start + i % period] {
+			return false
+		}
+	}
+	return true
+}
+
+fn (output &AnswerOutput) tail() string {
+	return output.pending.map(it.text).join('')
+}
 
 fn prepare_prompt(prompt string, architecture string, thinking bool) !string {
 	if architecture !in ['qwen3', 'qwen3moe', 'qwen35'] {

@@ -182,6 +182,7 @@ fn run(opts Options) ! {
 	mut closing_index := -1
 	mut answered := false
 	mut ended := false
+	mut answer_output := AnswerOutput{}
 	for i in 0 .. steps {
 		if thinking && closing_index == -1 && i >= thinking_steps {
 			closing_index = 0
@@ -200,6 +201,8 @@ fn run(opts Options) ! {
 			id = closing[0]
 		}
 		piece := model.tokenizer.piece(id)
+		mut visible := piece
+		mut repeated := false
 		if closing_index >= 0 {
 			closing_index++
 			if closing_index == closing.len {
@@ -213,17 +216,25 @@ fn run(opts Options) ! {
 				break
 			}
 			thinking = false
-		} else if opts.until_answer && !thinking && !answered && piece.trim_space() != '' {
-			answered = true
+		} else if opts.until_answer && !thinking {
+			answered = answered || piece.trim_space() != ''
+			visible, repeated = answer_output.push(id, piece)
 		}
-		print(piece)
-		flush_stdout()
+		if visible != '' {
+			print(visible)
+			flush_stdout()
+		}
+		if repeated {
+			ended = true
+			eprintln('llama-v: stopped at a repeated answer')
+			break
+		}
 		if i + 1 < steps {
 			logits = model.forward(id, prompt.len + i, cache_positions, true, mut cache,
 				mut backend)!
 		}
 	}
-	println('')
+	println(answer_output.tail())
 	if opts.until_answer && !answered {
 		return error('the model stopped before generating an answer after </think>')
 	}

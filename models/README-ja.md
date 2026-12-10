@@ -147,6 +147,8 @@ curl -fL "https://huggingface.co/mradermacher/loggenix-moe-0.12B-A0.08B-e5-lr5e4
 
 `--until-answer` は質問文から ChatML を組み立てて `<think>` を開きます。思考は最大96トークンとし、回答用の枠を残します。上限までにモデルが思考を終えない場合は、llama.v が `</think>` を補い、モデルに回答を生成させます。デフォルトは `-n auto` です。思考と回答を合わせた生成数に上限を設ける場合は `-n N` を追加します。
 
+回答中に短いトークン列が3回連続で繰り返されると、`--until-answer` は最初の1回を表示して停止します。ほかの生成モードではモデルの終了トークンとトークン数の上限に従います。
+
 モデル自身が思考を終えるまで生成するには `--thinking -n auto` を使います。0.8B では同じ思考を繰り返し、コンテキストの上限に達する場合があります。ChatML を手書きするときは `<think>` の前にバックスラッシュを付けません。すぐに回答を生成するには、アシスタントのプロンプトを `<think>\n\n</think>\n\n` で終えます。 [Qwen3.5 のモデルカード](https://huggingface.co/Qwen/Qwen3.5-0.8B#thinking-mode) · [チャットテンプレート](https://huggingface.co/Qwen/Qwen3.5-0.8B/blob/main/chat_template.jinja)
 
 ```sh

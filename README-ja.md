@@ -39,7 +39,7 @@ flowchart TB
 
 ### macOS の Vulkan
 
-Apple M4 と MoltenVK 1.4.2 で動作確認しました。VTL beta.3 向けに MoltenVK を直接リンクします。
+Apple M4 と MoltenVK 1.4.2 で動作確認しました。MoltenVK を直接リンクします。MoltenVK のログは既定で警告とエラーを表示します。詳しい初期化ログを表示する場合は `MVK_CONFIG_LOG_LEVEL=3` を指定します。
 
 ```sh
 brew install vulkan-headers
