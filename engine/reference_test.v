@@ -45,6 +45,47 @@ fn reference_digest(path string) !string {
 	return digest.sum([]u8{}).hex()
 }
 
+fn check_draft_replay(name string, full_match bool) ! {
+	path := os.join_path(@VMODROOT, 'tests', 'reference', name + '.json')
+	fixture := json2.decode[ReferenceCase](os.read_file(path)!)!
+	assert fixture.reference == reference_revision
+	backend := if os.getenv('LLAMA_V_DRAFT_VULKAN') == '1' { Backend.vulkan } else { Backend.cpu }
+	mut model := open_model(os.join_path(@VMODROOT, 'models', fixture.file), backend: backend)!
+	defer { model.close() or { panic(err) } }
+	mut target := model.new_context(fixture.context)!
+	defer { target.close() }
+	mut ordinary := model.new_context(fixture.context)!
+	defer { ordinary.close() }
+	target.decode(fixture.tokens)!
+	ordinary.decode(fixture.tokens)!
+	mut sampler := new_sampler()!
+	mut draft := fixture.frames[..3].map(it.next)
+	count := if full_match { 4 } else { 2 }
+	if !full_match {
+		draft[1] = (draft[1] + 1) % model.tokenizer.tokens.len
+	}
+	result := target.verify_draft(draft, mut sampler)!
+	assert result.tokens == fixture.frames[..count].map(it.next)
+	assert result.accepted == count - 1
+	assert !result.ended
+	ordinary_logits := ordinary.decode(result.tokens)!
+	target_logits := target.logits()!
+	assert target_logits == ordinary_logits
+	assert target.position == ordinary.position
+	advance := fixture.frames[count].next
+	next_ordinary := ordinary.decode([advance])!
+	next_target := target.decode([advance])!
+	assert next_target == next_ordinary
+}
+
+fn test_draft_acceptance_and_partial_rollback_match_pinned_reference() ! {
+	check_draft_replay('stories', true)!
+	check_draft_replay('stories', false)!
+	if os.getenv('LLAMA_V_EXTENDED_PARITY') == '1' {
+		check_draft_replay('qwen35', false)!
+	}
+}
+
 fn compare_reference(name string, models string, logit_budget ?f32) ! {
 	fixture := os.join_path(@VMODROOT, 'tests', 'reference', name + '.json')
 	spec := json2.decode[ReferenceCase](os.read_file(fixture)!)!

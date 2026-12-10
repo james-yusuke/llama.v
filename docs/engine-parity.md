@@ -26,7 +26,7 @@ backend, inputs and numerical tolerance for each check. [Inference API](https://
 | State save and restore | V snapshots include the position, final logits, F32 KV cache and recurrent state. A batch context can save and restore one sequence independently. | Compare additional state types and upstream sequence operations as they are ported. |
 | Sampling and constraints | Greedy and seeded CPU distribution, Mirostat v1/v2, configurable order, logit bias, repeat/frequency/presence penalties, top-n-sigma, top-k, typical, top-p, min-p, XTC, and static and dynamic temperature. GBNF constrains generated tokens eagerly or after a token or literal trigger. Pinned comparisons check seeded selections, grammar masks and EOG. | Port the remaining sampler stages, backend sampling, regular-expression grammar triggers and JSON Schema conversion. Expand grammar parity to further vocabularies and grammars. |
 | Adapters and embeddings | GGUF LoRA with token embedding, dense and routed expert weights, adapter switching with a populated cache, and aLoRA invocation matching. Reference tests cover scales, combinations, switching, activation and a model that uses two of its eight experts. Token embeddings support mean, CLS and last-token pooling. | Check aLoRA across more model vocabularies and port control vectors, encoder architectures and reranker pooling. |
-| Speculative decoding | Pending | Compare verified continuations, accepted tokens and target state after draft rollback. |
+| Speculative decoding | The V target verifier evaluates a supplied draft, commits matching tokens and samples a replacement or bonus token. Tests compare accepted tokens, EOG, sampler state and continuation after KV or recurrent rollback. | Add draft proposal sources, draft-model state synchronization, probability-ratio rejection sampling and CLI integration. |
 | Image and audio inference | Pending | Compare preprocessing, projected inputs, text token IDs and logits for the pinned multimodal architectures. [Multimodal support](https://github.com/ggml-org/llama.cpp/blob/v1.1.1/docs/multimodal.md) |
 
 ## Backend verification
@@ -126,6 +126,13 @@ the pinned graph aborted when applying the token embedding adapter directly.
 Using the same update merged into the F32 weight as the reference gave a
 maximum absolute logit difference of `0.00000334` on the V CPU path.
 [Pinned LoRA loader](https://github.com/ggml-org/llama.cpp/blob/1579b02545274244eb159d204218d8dfab37baf0/src/llama-adapter.cpp)
+
+The `Context.verify_draft` API verifies caller-supplied token IDs using the
+target sampler after prompt prefill. It needs one free context position
+beyond the proposed draft. The tests replay draft acceptance and rejection
+with the bundled and optional Qwen3.5 fixtures, and compare subsequent
+logits against ordinary decoding. Target batch evaluation still projects
+the tokens one at a time. [Pinned speculative example](https://github.com/ggml-org/llama.cpp/blob/1579b02545274244eb159d204218d8dfab37baf0/examples/speculative-simple/speculative-simple.cpp)
 
 ## Baseline observations
 
