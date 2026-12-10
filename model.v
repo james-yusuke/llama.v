@@ -1,6 +1,7 @@
 module main
 
 import math
+import vsl.float.float32
 
 enum RopeLayout {
 	interleaved
@@ -272,6 +273,7 @@ fn new_cache(c Config, positions int) !KvCache {
 	}
 }
 
+@[direct_array_access]
 fn rms_scale(x []f32, epsilon f32) f32 {
 	mut squares := f64(0)
 	for value in x {
@@ -280,6 +282,7 @@ fn rms_scale(x []f32, epsilon f32) f32 {
 	return f32(1.0 / math.sqrt(squares / x.len + epsilon))
 }
 
+@[direct_array_access]
 fn rms_norm(x []f32, weight []f32, epsilon f32) []f32 {
 	scale := rms_scale(x, epsilon)
 	mut out := []f32{len: x.len}
@@ -289,15 +292,17 @@ fn rms_norm(x []f32, weight []f32, epsilon f32) []f32 {
 	return out
 }
 
+@[direct_array_access]
 fn rms_norm_heads(mut x []f32, weight []f32, epsilon f32) {
 	for start := 0; start < x.len; start += weight.len {
-		scale := rms_scale(x[start..start + weight.len], epsilon)
+		scale := rms_scale(unsafe { x[start..start + weight.len] }, epsilon)
 		for i, value in weight {
 			x[start + i] = x[start + i] * scale * value
 		}
 	}
 }
 
+@[direct_array_access]
 fn rotate(mut x []f32, head_size int, layout RopeLayout, cosine []f32, sine []f32) {
 	stride, pair_offset := if layout == .split_half { 1, cosine.len } else { 2, 1 }
 	for start := 0; start < x.len; start += head_size {
@@ -311,21 +316,18 @@ fn rotate(mut x []f32, head_size int, layout RopeLayout, cosine []f32, sine []f3
 	}
 }
 
+@[direct_array_access]
 fn softmax(mut values []f32) {
-	mut maximum := values[0]
-	for value in values {
-		maximum = math.max(maximum, value)
-	}
-	mut sum := f32(0)
-	for i, value in values {
-		values[i] = f32(math.exp(f64(value) - maximum))
-		sum += values[i]
-	}
+	maximum := float32.max_unitary(values)
 	for i in 0 .. values.len {
-		values[i] /= sum
+		values[i] -= maximum
 	}
+	float32.exp_unitary_to(mut values, values)
+	sum := float32.sum_unitary(values)
+	float32.scal_unitary(1.0 / sum, mut values)
 }
 
+@[direct_array_access]
 fn attention(query []f32, keys []f32, values []f32, c Config, position int) []f32 {
 	mut result := []f32{len: c.q_size}
 	mut scores := []f32{len: position + 1}
@@ -333,21 +335,19 @@ fn attention(query []f32, keys []f32, values []f32, c Config, position int) []f3
 	group_size := c.heads / c.kv_heads
 	for head in 0 .. c.heads {
 		q_start := head * c.head_size
+		q_head := unsafe { query[q_start..q_start + c.head_size] }
 		kv_head := head / group_size * c.head_size
 		for time in 0 .. position + 1 {
 			offset := time * c.kv_size + kv_head
-			mut dot := f32(0)
-			for j in 0 .. c.head_size {
-				dot += query[q_start + j] * keys[offset + j]
-			}
-			scores[time] = dot * scale
+			k_head := unsafe { keys[offset..offset + c.head_size] }
+			scores[time] = float32.dot_unitary(q_head, k_head) * scale
 		}
 		softmax(mut scores)
+		mut out_head := unsafe { result[q_start..q_start + c.head_size] }
 		for time, weight in scores {
 			offset := time * c.kv_size + kv_head
-			for j in 0 .. c.head_size {
-				result[q_start + j] += weight * values[offset + j]
-			}
+			v_head := unsafe { values[offset..offset + c.head_size] }
+			float32.axpy_unitary(weight, v_head, mut out_head)
 		}
 	}
 	return result
@@ -366,7 +366,7 @@ fn (layer &AttentionWeights) project(normed []f32, c Config, position int, conte
 				gate[start + j] = q[2 * start + c.head_size + j]
 			}
 		}
-		q = q[..c.q_size]
+		q = unsafe { q[..c.q_size] }
 	}
 	mut k := backend.project(layer.wk, normed)!
 	mut v := backend.project(layer.wv, normed)!
@@ -390,7 +390,8 @@ fn (layer &AttentionWeights) project(normed []f32, c Config, position int, conte
 		cache.values[token_start + j] = v[j]
 	}
 	end := token_start + c.kv_size
-	mut attended := attention(q, cache.keys[layer_start..end], cache.values[layer_start..end], c, position)
+	mut attended := attention(q, unsafe { cache.keys[layer_start..end] }, unsafe { cache.values[layer_start..end] },
+		c, position)
 	for i, value in gate {
 		attended[i] *= sigmoid(value)
 	}
@@ -419,9 +420,7 @@ fn (m &Model) forward(id int, position int, context int, need_logits bool, mut c
 			attention_index++
 			value
 		}
-		for i in 0 .. c.dim {
-			x[i] += projected[i]
-		}
+		float32.axpy_unitary(1.0, projected, mut x)
 
 		ffn_input := rms_norm(x, layer.ffn_norm, c.epsilon)
 		ffn := layer.ffn
@@ -429,9 +428,7 @@ fn (m &Model) forward(id int, position int, context int, need_logits bool, mut c
 			DenseFfn { ffn.project(ffn_input, mut backend)! }
 			MoeFfn { ffn.project(ffn_input, c, mut backend)! }
 		}
-		for i in 0 .. c.dim {
-			x[i] += down[i]
-		}
+		float32.axpy_unitary(1.0, down, mut x)
 	}
 
 	if !need_logits {

@@ -3,5 +3,5 @@ Module {
 	description: 'A V inference CLI for small Llama GGUF models'
 	version: '0.1.0'
 	license: 'MIT'
-	dependencies: ['vtl@v0.2.0-beta.3']
+	dependencies: ['vtl@v0.2.0-beta.6']
 }

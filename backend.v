@@ -1,7 +1,6 @@
 module main
 
-import vtl
-import vtl.la
+import vsl.blas
 
 interface Projector {
 mut:
@@ -48,16 +47,13 @@ fn (mut backend CpuProjector) project(weight &WeightMatrix, input []f32) ![]f32 
 	weight.check_input(input)!
 	if weight.kind.is_quantized() {
 		mut output := []f32{len: weight.rows}
-		match weight.kind {
-			.q4_0 { project_q4_0(weight.packed, input, mut output) }
-			.q8_0 { project_q8_0(weight.packed, input, mut output) }
-			else { project_quant_blocks(weight.packed, weight.kind, input, mut output) }
-		}
+		project_quantized(weight.packed, weight.kind, input, mut output)!
 		return output
 	}
-	x := vtl.from_array(input, [input.len, 1])!
-	y := la.matmul(weight.dense, x)!
-	return y.data.data
+	mut output := []f32{len: weight.rows}
+	blas.sgemv(.no_trans, weight.rows, weight.cols, 1.0, weight.dense.data.data, weight.cols,
+		input, 1, 0.0, mut output, 1)
+	return output
 }
 
 fn (mut backend CpuProjector) close() {}

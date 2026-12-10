@@ -22,8 +22,10 @@ fn test_projection_matches_known_product() ! {
 	}
 	dense := vtl.from_array([f32(1), 2, 3, 4, 5, 6], [2, 3])!
 	weight := &WeightMatrix{ rows: 2, cols: 3, dense: dense }
-	assert backend.project(weight, [f32(7), 8, 9])! == [f32(50), 122]
-	assert backend.project(weight, [f32(1), 0, -1])! == [f32(-2), -2]
+	first := backend.project(weight, [f32(7), 8, 9])!
+	assert first == [f32(50), 122]
+	second := backend.project(weight, [f32(1), 0, -1])!
+	assert second == [f32(-2), -2]
 }
 
 fn test_packed_projections_match_f32() ! {
@@ -61,7 +63,8 @@ fn test_packed_projections_match_f32() ! {
 		assert weight.row(rows - 1) == dense.row(rows - 1)
 		for vector in [input, other_input] {
 			expected := reference.project(dense, vector)!
-			assert backend.project(weight, vector)! == expected
+			actual := backend.project(weight, vector)!
+			assert actual == expected
 		}
 	}
 }
@@ -99,6 +102,35 @@ fn test_mixed_ggml_formats_match_known_values() ! {
 		input := []f32{len: cols, init: f32(index % 11 - 5)}
 		mut sum := f32(0)
 		for i, value in expected { sum += value * input[i] }
-		assert backend.project(weight, input)! == [sum]
+		actual := backend.project(weight, input)!
+		assert actual == [sum]
+	}
+}
+
+fn test_parallel_quantized_projections_match_serial_bit_for_bit() ! {
+	rows := 256
+	cols := 256
+	input := []f32{len: cols, init: f32((index % 17) - 8) * 0.125}
+	for kind in [WeightKind.q4_0, .q8_0, .q4_1, .q4_k, .q5_k, .q6_k] {
+		blocks := (rows * cols) / kind.block_elements()
+		stride := kind.block_bytes()
+		mut packed := []u8{len: blocks * stride}
+		for b in 0 .. blocks {
+			base := b * stride
+			packed[base + 1] = 0x38
+			if kind in [.q4_1, .q4_k, .q5_k] {
+				packed[base + 3] = 0x34
+			} else if kind == .q6_k {
+				packed[base + 209] = 0x38
+			}
+			for j in 4 .. stride - 2 {
+				packed[base + j] = u8((b * 13 + j * 7) & 255)
+			}
+		}
+		mut serial := []f32{len: rows}
+		project_quantized_range(packed, kind, input, unsafe { &f32(serial.data) }, 0, rows)
+		mut parallel := []f32{len: rows}
+		project_quantized_with_workers(packed, kind, input, mut parallel, 4)!
+		assert parallel == serial
 	}
 }

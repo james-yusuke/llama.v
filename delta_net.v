@@ -84,7 +84,7 @@ fn sigmoid(value f32) f32 {
 
 fn l2_norm_heads(mut values []f32, width int, epsilon f32, scale f32) {
 	for start := 0; start < values.len; start += width {
-		factor := rms_scale(values[start..start + width], epsilon / f32(width)) * scale
+		factor := rms_scale(unsafe { values[start..start + width] }, epsilon / f32(width)) * scale
 		for i in start .. start + width {
 			values[i] *= factor
 		}
@@ -159,8 +159,9 @@ fn (layer &DeltaLayer) project(input []f32, c DeltaConfig, epsilon f32, mut stat
 		decay := f32(math.exp(f64(layer.a[head]) * softplus))
 		mut memory := unsafe { state.memory[mem_start..mem_start + width * width] }
 		mut out_head := unsafe { output[start..start + width] }
-		delta_step(query[q_index..q_index + width], key[q_index..q_index + width], value[start..start + width],
-			decay, sigmoid(beta[head]), mut memory, mut out_head)
+		delta_step(unsafe { query[q_index..q_index + width] }, unsafe { key[q_index..q_index + width] },
+			unsafe { value[start..start + width] }, decay, sigmoid(beta[head]), mut memory,
+			mut out_head)
 	}
 	rms_norm_heads(mut output, layer.norm, epsilon)
 	for i, value_gate in gate {

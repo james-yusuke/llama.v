@@ -6,7 +6,7 @@
 
 ## CPU で実行
 
-V 0.5.2 のリビジョン `ba41fa1` で動作確認しています。`v install --locked` で VTL とその推移依存を固定バージョンで取得します。約 1.2 MB の `stories260K.gguf` を同梱しています。
+V 0.5.3 のリビジョン `ed03b9e` で動作確認しています。`v install --locked` で VTL とその推移依存を固定バージョンで取得します。約 1.2 MB の `stories260K.gguf` を同梱しています。
 
 ```sh
 v install --locked
@@ -86,7 +86,7 @@ v -prod -cc msvc -d use_bundled_libgc -d cuda_driver -o llama-v.exe .
 
 ### VSL を使っている箇所
 
-VTL はテンソルの保持と CPU・Vulkan の密行列射影を担当します。`vsl.vulkan` を直接インポートする箇所は Vulkan の量子化射影です。バッファーの確保と GGUF 用シェーダーの実行に使います。VSL は固定している VTL の依存ライブラリでもあります。CUDA はホスト側で VTL のテンソルを使い、GPU は NVIDIA ドライバーから操作します。 [Vulkan の量子化実装](gpu_quantized_d_vulkan.v) · [依存関係のロックファイル](v.mod.lock)
+VTL はテンソルの保持と Vulkan の密行列射影を担当します。CPU パスは密行列射影（`sgemv`）に `vsl.blas`、アテンション・softmax・活性化・残差加算のベクトル化演算に `vsl.float.float32` を直接インポートします。`vsl.vulkan` は Vulkan の量子化射影でバッファーの確保と GGUF 用シェーダーの実行に使います。VSL は固定している VTL の依存ライブラリでもあります。CUDA はホスト側で VTL のテンソルを使い、GPU は NVIDIA ドライバーから操作します。 [CPU バックエンド](backend.v) · [Vulkan の量子化実装](gpu_quantized_d_vulkan.v) · [依存関係のロックファイル](v.mod.lock)
 
 ## CI とリリース
 
@@ -108,6 +108,6 @@ GitHub Actions はプルリクエスト、`main` への push、手動実行で�
 
 llama.v のソースコードは MIT です。[llama.v の LICENSE](LICENSE) · [モデルの出典とライセンス](models/README-ja.md#出典とライセンス)
 
-依存する VTL と VSL は MIT、macOS の Vulkan 実行手順で使う MoltenVK は Apache-2.0 です。[VTL](https://github.com/vlang/vtl/blob/v0.2.0-beta.3/LICENSE)、[VSL](https://github.com/vlang/vsl/blob/v0.2.0-beta.3/LICENSE)、[MoltenVK](https://github.com/KhronosGroup/MoltenVK/blob/v1.4.2/LICENSE)
+依存する VTL と VSL は MIT、macOS の Vulkan 実行手順で使う MoltenVK は Apache-2.0 です。[VTL](https://github.com/vlang-science/vtl/blob/v0.2.0-beta.6/LICENSE)、[VSL](https://github.com/vlang-science/vsl/blob/v0.2.0-beta.6/LICENSE)、[MoltenVK](https://github.com/KhronosGroup/MoltenVK/blob/v1.4.2/LICENSE)
 
 モデルファイルの形式は [GGUF 仕様](https://github.com/ggml-org/ggml/blob/master/docs/gguf.md) を参照してください。
