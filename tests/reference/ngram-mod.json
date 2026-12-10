@@ -6,8 +6,10 @@
       "n_match": 2,
       "n_max": 4,
       "n_min": 1,
+      "sequences": 1,
       "steps": [
         {
+          "sequence": 0,
           "begin": true,
           "accept": 0,
           "history": [
@@ -29,6 +31,7 @@
           ]
         },
         {
+          "sequence": 0,
           "begin": false,
           "accept": 0,
           "history": [
@@ -50,6 +53,7 @@
           ]
         },
         {
+          "sequence": 0,
           "begin": false,
           "accept": 0,
           "history": [
@@ -71,6 +75,7 @@
           ]
         },
         {
+          "sequence": 0,
           "begin": false,
           "accept": 0,
           "history": [
@@ -92,6 +97,7 @@
           ]
         },
         {
+          "sequence": 0,
           "begin": false,
           "accept": 0,
           "history": [
@@ -113,6 +119,7 @@
           ]
         },
         {
+          "sequence": 0,
           "begin": false,
           "accept": 0,
           "history": [
@@ -129,6 +136,7 @@
           "draft": []
         },
         {
+          "sequence": 0,
           "begin": true,
           "accept": 4,
           "history": [
@@ -156,8 +164,10 @@
       "n_match": 2,
       "n_max": 3,
       "n_min": 1,
+      "sequences": 1,
       "steps": [
         {
+          "sequence": 0,
           "begin": true,
           "accept": -1,
           "history": [
@@ -167,6 +177,7 @@
           "draft": []
         },
         {
+          "sequence": 0,
           "begin": false,
           "accept": 3,
           "history": [
@@ -225,8 +236,10 @@
       "n_match": 2,
       "n_max": 6,
       "n_min": 4,
+      "sequences": 1,
       "steps": [
         {
+          "sequence": 0,
           "begin": true,
           "accept": -1,
           "history": [
@@ -246,8 +259,10 @@
       "n_match": 1,
       "n_max": 1,
       "n_min": 1,
+      "sequences": 1,
       "steps": [
         {
+          "sequence": 0,
           "begin": true,
           "accept": 1,
           "history": [
@@ -260,6 +275,238 @@
           ],
           "draft": [
             41
+          ]
+        }
+      ]
+    },
+    {
+      "name": "shared-index-independent-feedback",
+      "n_match": 2,
+      "n_max": 4,
+      "n_min": 1,
+      "sequences": 2,
+      "steps": [
+        {
+          "sequence": 0,
+          "begin": true,
+          "accept": 0,
+          "history": [
+            99,
+            1,
+            2,
+            3,
+            1,
+            2,
+            3,
+            1,
+            2
+          ],
+          "draft": [
+            3,
+            1,
+            2,
+            3
+          ]
+        },
+        {
+          "sequence": 1,
+          "begin": true,
+          "accept": 0,
+          "history": [
+            77,
+            1,
+            2
+          ],
+          "draft": [
+            3,
+            1,
+            2,
+            3
+          ]
+        },
+        {
+          "sequence": 0,
+          "begin": false,
+          "accept": 0,
+          "history": [
+            99,
+            1,
+            2,
+            3,
+            1,
+            2,
+            3,
+            1,
+            2
+          ],
+          "draft": [
+            3,
+            1,
+            2,
+            3
+          ]
+        },
+        {
+          "sequence": 1,
+          "begin": false,
+          "accept": 0,
+          "history": [
+            77,
+            1,
+            2
+          ],
+          "draft": [
+            3,
+            1,
+            2,
+            3
+          ]
+        },
+        {
+          "sequence": 0,
+          "begin": false,
+          "accept": 0,
+          "history": [
+            99,
+            1,
+            2,
+            3,
+            1,
+            2,
+            3,
+            1,
+            2
+          ],
+          "draft": [
+            3,
+            1,
+            2,
+            3
+          ]
+        },
+        {
+          "sequence": 1,
+          "begin": false,
+          "accept": 0,
+          "history": [
+            77,
+            1,
+            2
+          ],
+          "draft": [
+            3,
+            1,
+            2,
+            3
+          ]
+        },
+        {
+          "sequence": 0,
+          "begin": false,
+          "accept": 0,
+          "history": [
+            99,
+            1,
+            2,
+            3,
+            1,
+            2,
+            3,
+            1,
+            2
+          ],
+          "draft": [
+            3,
+            1,
+            2,
+            3
+          ]
+        },
+        {
+          "sequence": 1,
+          "begin": false,
+          "accept": 0,
+          "history": [
+            77,
+            1,
+            2
+          ],
+          "draft": [
+            3,
+            1,
+            2,
+            3
+          ]
+        },
+        {
+          "sequence": 0,
+          "begin": false,
+          "accept": 0,
+          "history": [
+            99,
+            1,
+            2,
+            3,
+            1,
+            2,
+            3,
+            1,
+            2
+          ],
+          "draft": [
+            3,
+            1,
+            2,
+            3
+          ]
+        },
+        {
+          "sequence": 1,
+          "begin": false,
+          "accept": -1,
+          "history": [
+            77,
+            1,
+            2
+          ],
+          "draft": []
+        },
+        {
+          "sequence": 0,
+          "begin": true,
+          "accept": 4,
+          "history": [
+            99,
+            1,
+            2,
+            3,
+            1,
+            2,
+            3,
+            1,
+            2
+          ],
+          "draft": [
+            3,
+            1,
+            2,
+            3
+          ]
+        },
+        {
+          "sequence": 1,
+          "begin": false,
+          "accept": 4,
+          "history": [
+            77,
+            1,
+            2
+          ],
+          "draft": [
+            3,
+            1,
+            2,
+            3
           ]
         }
       ]

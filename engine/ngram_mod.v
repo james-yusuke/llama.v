@@ -1,5 +1,7 @@
 module engine
 
+import sync
+
 const ngram_mod_slots = 4 * 1024 * 1024
 const ngram_mod_empty = -1
 
@@ -11,13 +13,20 @@ pub mut:
 	n_min   int = 48
 }
 
-// NgramMod drafts from a fixed-size index of tokens after matching n-grams.
 @[heap]
-pub struct NgramMod {
+struct NgramModIndex {
 	options NgramModOptions
 mut:
-	tokens        []int
-	used          int
+	guard  &sync.Mutex = sync.new_mutex()
+	tokens []int
+	used   int
+}
+
+// NgramMod keeps one sequence's cursor and feedback in a shared token index.
+@[heap]
+pub struct NgramMod {
+mut:
+	index         &NgramModIndex
 	indexed       int
 	last_draft    int
 	reject_streak int
@@ -29,18 +38,25 @@ pub fn new_ngram_mod(options NgramModOptions) !&NgramMod {
 		return error('n-gram match length must be 1 to 1024 and continuation lengths 0 to 1024')
 	}
 	mut state := &NgramMod{
-		options: options
-		tokens:  []int{len: ngram_mod_slots}
+		index: &NgramModIndex{
+			options: options
+			tokens:  []int{len: ngram_mod_slots}
+		}
 	}
-	state.clear_tokens()
+	state.index.clear_tokens()
 	return state
 }
 
-fn (mut state NgramMod) clear_tokens() {
-	for i in 0 .. state.tokens.len {
-		state.tokens[i] = ngram_mod_empty
+// new_sequence creates independent feedback state over the same index.
+pub fn (mut state NgramMod) new_sequence() &NgramMod {
+	return &NgramMod{ index: state.index }
+}
+
+fn (mut index NgramModIndex) clear_tokens() {
+	for i in 0 .. index.tokens.len {
+		index.tokens[i] = ngram_mod_empty
 	}
-	state.used = 0
+	index.used = 0
 }
 
 fn ngram_mod_slot(tokens []int) int {
@@ -52,14 +68,14 @@ fn ngram_mod_slot(tokens []int) int {
 }
 
 fn (mut state NgramMod) update(prefix []int) {
-	n := state.options.n_match
+	n := state.index.options.n_match
 	end := prefix.len - n
 	for start in state.indexed .. end {
 		slot := ngram_mod_slot(prefix[start..start + n])
-		if state.tokens[slot] == ngram_mod_empty {
-			state.used++
+		if state.index.tokens[slot] == ngram_mod_empty {
+			state.index.used++
 		}
-		state.tokens[slot] = prefix[start + n]
+		state.index.tokens[slot] = prefix[start + n]
 	}
 	state.indexed = end
 }
@@ -67,24 +83,29 @@ fn (mut state NgramMod) update(prefix []int) {
 // begin ingests a turn's prompt up to its last token, which is passed in history
 // when proposing. The index can carry useful continuations across turns.
 pub fn (mut state NgramMod) begin(prefix []int) {
+	state.index.guard.lock()
+	defer { state.index.guard.unlock() }
 	state.indexed = 0
 	state.last_draft = 0
-	if prefix.len < state.options.n_match {
+	if prefix.len < state.index.options.n_match {
 		return
 	}
 	state.update(prefix)
-	if state.used > ngram_mod_slots / 4 {
-		state.clear_tokens()
+	if state.index.used > ngram_mod_slots / 4 {
+		state.index.clear_tokens()
 	}
 }
 
 // propose follows the indexed continuation of the current suffix, including
 // the last token already committed to the target sequence.
 pub fn (mut state NgramMod) propose(history []int) ![]int {
+	state.index.guard.lock()
+	defer { state.index.guard.unlock() }
 	state.last_draft = 0
-	n := state.options.n_match
+	opts := state.index.options
+	n := opts.n_match
 	previous := history.len - 1
-	if previous < n || state.options.n_max == 0 {
+	if previous < n || opts.n_max == 0 {
 		return []
 	}
 	if previous - n < state.indexed {
@@ -94,12 +115,12 @@ pub fn (mut state NgramMod) propose(history []int) ![]int {
 	if previous > state.indexed + 32 {
 		state.update(history[..previous])
 	}
-	mut chain := []int{cap: n + state.options.n_max}
+	mut chain := []int{cap: n + opts.n_max}
 	chain << history[history.len - n..]
-	for i in 0 .. state.options.n_max {
-		token := state.tokens[ngram_mod_slot(chain[i..i + n])]
+	for i in 0 .. opts.n_max {
+		token := state.index.tokens[ngram_mod_slot(chain[i..i + n])]
 		if token == ngram_mod_empty {
-			if i < state.options.n_min {
+			if i < opts.n_min {
 				return []
 			}
 			break
@@ -113,6 +134,8 @@ pub fn (mut state NgramMod) propose(history []int) ![]int {
 // accept resets the index after five consecutive drafts with fewer than a
 // quarter of their proposed tokens accepted.
 pub fn (mut state NgramMod) accept(count int) {
+	state.index.guard.lock()
+	defer { state.index.guard.unlock() }
 	if state.last_draft == 0 {
 		return
 	}
@@ -122,7 +145,7 @@ pub fn (mut state NgramMod) accept(count int) {
 	}
 	state.reject_streak++
 	if state.reject_streak >= 5 {
-		state.clear_tokens()
+		state.index.clear_tokens()
 		state.reject_streak = 0
 		state.indexed = 0
 	}

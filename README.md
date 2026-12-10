@@ -59,7 +59,7 @@ Add `--spec-draft-sampling probabilistic` to sample proposals and verify them by
 
 `ngram-map-k` indexes the token history and adjusts proposal length using the last accepted prefix for each key. `ngram-map-k4v` tracks up to four continuations per key and uses their frequencies to decide whether to draft. Each mode has its own `--spec-ngram-map-…-size-n` and `--spec-ngram-map-…-size-m` flags. Use `--spec-ngram-map-k4v-min-hits` to set the minimum number of key hits before drafting.
 
-`ngram-mod` chains continuations from a fixed-size hash table. Its default lookup length is 24 tokens. Set the length with `--spec-ngram-mod-n-match` and the proposal limits with `--spec-ngram-mod-n-min` and `--spec-ngram-mod-n-max`.
+`ngram-mod` chains continuations from a fixed-size hash table. Its default lookup length is 24 tokens. Set the length with `--spec-ngram-mod-n-match` and the proposal limits with `--spec-ngram-mod-n-min` and `--spec-ngram-mod-n-max`. In V, call `NgramMod.new_sequence()` to share the index while tracking each sequence's accepted tokens separately.
 
 `--spec-type ngram-cache` proposes up to eight tokens from the current history, a saved dynamic cache, or a static corpus cache. Use `--lookup-cache-dynamic PATH` to reuse and update counts across runs. Use `--lookup-cache-static PATH` to read a corpus cache. Both accept the pinned llama.cpp lookup file format and use token IDs from the model's tokenizer.
 
