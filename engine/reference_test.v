@@ -62,10 +62,7 @@ fn compare_reference(name string, models string, strict bool) ! {
 			eog << id
 		}
 	}
-	assert model.tokenizer.eos in spec.eog
-	if strict {
-		assert eog == spec.eog
-	}
+	assert eog == spec.eog
 	mut context := model.new_context(spec.context)!
 	defer { context.close() }
 	mut logits := context.decode(prompt)!
@@ -90,7 +87,7 @@ fn compare_reference(name string, models string, strict bool) ! {
 	if strict {
 		assert mismatches == 0
 	} else {
-		eprintln('${name}: EOG ${eog} (reference ${spec.eog}), max logit error ${max_error}, top-token mismatches ${mismatches}/${spec.frames.len}')
+		eprintln('${name}: max logit error ${max_error}, top-token mismatches ${mismatches}/${spec.frames.len}')
 	}
 }
 

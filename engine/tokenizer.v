@@ -13,7 +13,7 @@ struct Tokenizer {
 	vocab        map[string]int
 	bytes        []int
 	bos          int
-	eos          int
+	end_tokens   map[int]bool
 	add_bos      bool
 	space_prefix bool
 	bpe          ?BpeVocabulary
@@ -75,7 +75,7 @@ fn new_tokenizer(g &Gguf) !Tokenizer {
 		vocab:        vocab
 		bytes:        bytes
 		bos:          int(bos)
-		eos:          int(eos)
+		end_tokens:   end_token_ids(g, tokens, int(eos))!
 		add_bos:      g.optional[bool]('tokenizer.ggml.add_bos_token', true)!
 		space_prefix: g.optional[bool]('tokenizer.ggml.add_space_prefix', true)!
 	}
@@ -194,8 +194,7 @@ fn (t &Tokenizer) append_merged(text string, context int, mut ids []int) ! {
 }
 
 fn (t &Tokenizer) is_end(id int) bool {
-	return id == t.eos || (t.bpe != none && t.types[id] == 3
-		&& t.tokens[id] in ['<|endoftext|>', '<|im_end|>'])
+	return id in t.end_tokens
 }
 
 fn (t &Tokenizer) piece(id int) string {

@@ -84,13 +84,13 @@ fn new_bpe_tokenizer(g &Gguf, tokens []string, types []i32) !Tokenizer {
 	}
 
 	return Tokenizer{
-		tokens:  tokens
-		types:   types
-		vocab:   vocab
-		bos:     int(bos)
-		eos:     int(eos)
-		add_bos: add_bos
-		bpe:     BpeVocabulary{ pre: pre, ranks: ranks, alphabet: alphabet, bytes: bytes, special: special }
+		tokens:     tokens
+		types:      types
+		vocab:      vocab
+		bos:        int(bos)
+		end_tokens: end_token_ids(g, tokens, int(eos))!
+		add_bos:    add_bos
+		bpe:        BpeVocabulary{ pre: pre, ranks: ranks, alphabet: alphabet, bytes: bytes, special: special }
 	}
 }
 

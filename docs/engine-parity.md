@@ -10,7 +10,7 @@ while the shipped engine uses V, VTL/VSL and the platform GPU drivers.
 | Model loading | Little-endian GGUF v2/v3 with 64-bit tensor offsets and sharded files. Tests check missing shards, metadata mismatches, duplicate names, range errors and offsets above 4 GiB. Mapped files, decoded weights, GPU weights and caches have configurable byte budgets. |
 | Model architectures | Llama, Qwen2, Qwen3, Qwen3 MoE, and Qwen3.5 text. |
 | Weights | F32, F16, Q4_0, Q4_1, Q8_0, Q4_K, Q5_K and Q6_K. |
-| Tokenization | SentencePiece-style Llama and byte-level BPE for the supported checkpoints. Additional end-of-generation tokens remain to be matched. |
+| Tokenization | SentencePiece-style Llama and byte-level BPE for the supported checkpoints. End-of-generation IDs match the three reference fixtures. |
 | Inference state | The V `engine` module exposes independent single-sequence contexts with a dense F32 KV cache and Qwen3.5 recurrent state. |
 | CPU | Local reference fixtures on Apple Silicon. The bundled F32 case is checked by CPU jobs on Linux and macOS, and by the Windows CUDA build in CPU mode. |
 | Vulkan | Packed projection kernels and local Apple M4 inference. Hosted CI verifies build and package startup. |
@@ -50,10 +50,9 @@ in `models/`. [Model sources and licenses](../models/README.md)
 | Model | Prompt IDs | Greedy IDs on the fixed sequence | Remaining differences on Apple M4 CPU |
 | --- | --- | --- | --- |
 | stories260K F32 | Exact | 8/8 | EOG exact. All sampled top logits pass `0.001 + 0.001 × abs(reference)`. |
-| Qwen3.5-0.8B Q4_0 | Exact | 4/4 | Missing EOG IDs 248063–248065. Maximum observed logit error 2.315. |
-| Loggenix MoE Q8_0 | Exact | 4/4 | Missing EOG IDs 128247 and 151662–151664. Maximum observed logit error 0.0983. |
+| Qwen3.5-0.8B Q4_0 | Exact | 4/4 | EOG exact. Maximum observed logit error 2.315. |
+| Loggenix MoE Q8_0 | Exact | 4/4 | EOG exact. Maximum observed logit error 0.0983. |
 
-The bundled case gates CI. The extended cases assert prompt identity and
-report the current EOG and numerical differences. These finite checks cover
-the recorded sequences. The source revision and license travel with any
-substantial upstream code reused in the port. [Upstream license](https://github.com/ggml-org/llama.cpp/blob/v1.1.1/LICENSE)
+The bundled case gates CI. The extended cases assert prompt and EOG identity
+and report the remaining numerical differences. The checks cover the recorded
+sequences. [Upstream license](../licenses/llama.cpp.txt)

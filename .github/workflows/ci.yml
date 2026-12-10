@@ -135,6 +135,7 @@ jobs:
           package="$BUILD_TEMP/$name"
           mkdir -p "$package/models" "$package/licenses" dist
           cp LICENSE "$package/"
+          cp licenses/llama.cpp.txt "$package/licenses/llama.cpp.txt"
           cp "$VMODULES/vtl/LICENSE" "$package/licenses/VTL.txt"
           cp "$VMODULES/vsl/LICENSE" "$package/licenses/VSL.txt"
           cp "$BUILD_TEMP/v/LICENSE" "$package/licenses/V.txt"
