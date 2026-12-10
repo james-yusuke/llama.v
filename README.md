@@ -24,6 +24,8 @@ For example, add `--top-k 40 --top-p 0.95 --min-p 0.05` to a seeded run to narro
 
 Use `--mirostat 1` or `--mirostat 2` with a positive `--temp` for adaptive sampling. Set the target surprise with `--mirostat-tau` and the learning rate with `--mirostat-eta`.
 
+Use `--dry-multiplier 1.5` to penalize continuations that repeat a recent token sequence. `--dry-allowed-length` sets the unpenalized repeat length, and `--dry-penalty-last-n` sets the history window. Repeat `--dry-sequence-breaker TEXT` to replace the default boundaries. Use `--dry-sequence-breaker none` to clear them.
+
 Use `--grammar` or `--grammar-file` to constrain the generated continuation with GBNF. The start rule defaults to `root` and can be selected with `--grammar-root`. The V API exposes the same constraint through `model.new_grammar`.
 
 ```sh

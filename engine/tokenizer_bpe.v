@@ -101,13 +101,16 @@ fn (bpe &BpeVocabulary) decode(token string) string {
 	return raw.bytestr()
 }
 
-fn (t &Tokenizer) append_bpe(prompt string, bpe &BpeVocabulary, context int, mut ids []int) ! {
+fn (t &Tokenizer) append_bpe(prompt string, bpe &BpeVocabulary, context int, parse_special bool, mut ids []int) ! {
 	mut start := 0
 	for i := 0; i < prompt.len; i++ {
 		candidates := bpe.special[prompt[i]] or { continue }
 		mut match_id := -1
 		mut length := 0
 		for id in candidates {
+			if !parse_special && t.types[id] != 4 {
+				continue
+			}
 			token := t.tokens[id]
 			if token.len > length && token.len <= prompt.len - i && prompt[i..i + token.len] == token {
 				match_id = id

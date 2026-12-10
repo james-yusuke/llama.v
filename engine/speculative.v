@@ -85,9 +85,10 @@ fn (mut context Context) retain_draft_prefix(checkpoint DraftCheckpoint, prefix 
 fn (sampler &Sampler) draft_trial() &Sampler {
 	return &Sampler{
 		...sampler
-		history:    sampler.history.clone()
-		counts:     sampler.counts.clone()
-		candidates: []SampleCandidate{cap: sampler.candidates.len}
+		history:     sampler.history.clone()
+		dry_history: sampler.dry_history.clone()
+		counts:      sampler.counts.clone()
+		candidates:  []SampleCandidate{cap: sampler.candidates.len}
 	}
 }
 

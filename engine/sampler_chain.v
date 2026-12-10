@@ -12,9 +12,10 @@ pub enum SamplerStage {
 	min_p
 	xtc
 	temperature
+	dry
 }
 
-const sampler_order = [SamplerStage.penalties, .top_n_sigma, .top_k, .typical, .top_p, .min_p,
+const sampler_order = [SamplerStage.penalties, .dry, .top_n_sigma, .top_k, .typical, .top_p, .min_p,
 	.xtc, .temperature]
 
 @[params]
@@ -41,6 +42,7 @@ pub mut:
 	mirostat          int
 	mirostat_tau      f32 = 5
 	mirostat_eta      f32 = 0.1
+	dry               DryOptions
 }
 
 pub struct SampleCandidate {
@@ -53,9 +55,11 @@ pub mut:
 
 @[heap; noinit]
 pub struct Sampler {
-	options SamplerOptions
-	stages  []SamplerStage
-	seed    u32
+	options             SamplerOptions
+	stages              []SamplerStage
+	seed                u32
+	dry_breakers        map[int][][]int
+	dry_single_breakers map[int]bool
 mut:
 	candidates  []SampleCandidate
 	has_sample  bool
@@ -67,6 +71,8 @@ mut:
 	xtc_draw    SamplerRng
 	reject_draw SamplerRng
 	mirostat_mu f32
+	dry_history []int
+	dry_oldest  int
 }
 
 // new_sampler creates a CPU sampler with independent distribution and XTC RNG state.
@@ -96,6 +102,11 @@ pub fn new_sampler(options SamplerOptions) !&Sampler {
 	if options.repeat_penalty <= 0 || options.repeat_last_n < 0 || options.min_keep < 0 {
 		return error('invalid sampler penalty or candidate count')
 	}
+	cfg := options.dry
+	if !finite_logit(cfg.multiplier) || !finite_logit(cfg.base) || cfg.base < 1
+		|| cfg.allowed_length < 0 || cfg.last_n < 0 {
+		return error('invalid DRY penalty multiplier, base, or history length')
+	}
 	if options.mirostat !in [0, 1, 2] || !finite_logit(2 * options.mirostat_tau)
 		|| !finite_logit(options.mirostat_eta) || options.mirostat_tau < 0
 		|| options.mirostat_eta < 0 {
@@ -117,13 +128,29 @@ pub fn new_sampler(options SamplerOptions) !&Sampler {
 		stages << stage
 	}
 	seed := options.seed or { rand.u32() }
+	mut dry_breakers := map[int][][]int{}
+	mut dry_single_breakers := map[int]bool{}
+	if cfg.enabled() && .dry in stages {
+		for sequence in cfg.breakers {
+			if sequence.len == 0 {
+				continue
+			}
+			head := sequence[0]
+			dry_breakers[head] << sequence[1..].clone()
+			if sequence.len == 1 {
+				dry_single_breakers[head] = true
+			}
+		}
+	}
 	mut sampler := &Sampler{
-		options: SamplerOptions{
+		options:             SamplerOptions{
 			...options
 			logit_bias: options.logit_bias.clone()
 		}
-		stages:  stages
-		seed:    seed
+		stages:              stages
+		seed:                seed
+		dry_breakers:        dry_breakers
+		dry_single_breakers: dry_single_breakers
 	}
 	sampler.reset()
 	return sampler
@@ -138,6 +165,8 @@ pub fn (mut sampler Sampler) reset() {
 	sampler.has_sample = false
 	sampler.candidates.clear()
 	sampler.history.clear()
+	sampler.dry_history.clear()
+	sampler.dry_oldest = 0
 	sampler.counts.clear()
 	sampler.oldest = 0
 	sampler.mirostat_mu = 2 * sampler.options.mirostat_tau
@@ -154,6 +183,9 @@ fn (sampler &Sampler) penalties_enabled() bool {
 
 // accept adds a prompt or generated token to the history used for penalties.
 pub fn (mut sampler Sampler) accept(token int) {
+	if sampler.options.dry.enabled() && .dry in sampler.stages {
+		sampler.accept_dry(token)
+	}
 	if !sampler.penalties_enabled() || .penalties !in sampler.stages {
 		return
 	}
@@ -207,6 +239,12 @@ pub fn (mut sampler Sampler) sample(logits []f32) !int {
 			.penalties {
 				if sampler.counts.len > 0 {
 					sampler.apply_penalties()
+					sampler.best_candidate()!
+				}
+			}
+			.dry {
+				if sampler.dry_history.len > 0 {
+					sampler.apply_dry()
 					sampler.best_candidate()!
 				}
 			}

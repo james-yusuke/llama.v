@@ -213,6 +213,10 @@ jobs:
             test "$ordinary" = "$ngram"
             test -s lookup.bin
           done
+          dry_args=("${ngram_args[@]}" --dry-multiplier 1.5 --dry-sequence-breaker ':one')
+          dry=$(./"$executable" "${dry_args[@]}")
+          with_draft=$(./"$executable" "${dry_args[@]}" --model-draft models/stories260K.gguf)
+          test "$dry" = "$with_draft"
           actual=$(./"$executable" -m models/stories260K.gguf -p 'Output: ' -n auto \
             --model-draft models/stories260K.gguf --grammar 'root ::= "{\"ok\":true}"' | tr -d '\r')
           test "$actual" = 'Output: {"ok":true}'

@@ -24,6 +24,8 @@ Once upon a time, there was a little girl named Lily. She loved to play outside 
 
 `--mirostat 1` または `--mirostat 2` と正の `--temp` を組み合わせると、候補数を生成中に調整できます。`--mirostat-tau` で目標のサプライザル、`--mirostat-eta` で学習率を設定します。
 
+`--dry-multiplier 1.5` を指定すると、直近のトークン列の繰り返しを延長する候補が選ばれにくくなります。`--dry-allowed-length` で許容する繰り返し長、`--dry-penalty-last-n` で調べる履歴の長さを指定できます。`--dry-sequence-breaker TEXT` を繰り返すと既定の境界を置き換えられ、`--dry-sequence-breaker none` で境界を空にできます。
+
 `--grammar` または `--grammar-file` を指定すると、生成部分に GBNF 文法を適用できます。開始ルールは既定で `root` です。`--grammar-root` で変更できます。V API からは `model.new_grammar` で利用できます。
 
 ```sh

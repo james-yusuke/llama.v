@@ -1,0 +1,132 @@
+{
+  "reference": "1579b02545274244eb159d204218d8dfab37baf0",
+  "file": "Qwen3.5-0.8B-Q4_0.gguf",
+  "sha256": "444406ddd926550c724ec18d5120a9d40ded44908a063b0e66e9a7e5464c652c",
+  "cases": [
+    {
+      "name": "repeated-suffix",
+      "history": [
+        5,
+        6,
+        7,
+        5,
+        6,
+        7,
+        5,
+        6
+      ],
+      "multiplier": 1.5,
+      "base": 1.75,
+      "allowed_length": 2,
+      "last_n": 64,
+      "preferred": 7,
+      "selected": 16,
+      "breaker": "",
+      "penalties": [
+        {
+          "id": 7,
+          "logit": 0.9609375
+        }
+      ]
+    },
+    {
+      "name": "history-window",
+      "history": [
+        5,
+        6,
+        7,
+        5,
+        6,
+        7,
+        5,
+        6
+      ],
+      "multiplier": 1.5,
+      "base": 1.75,
+      "allowed_length": 2,
+      "last_n": 4,
+      "preferred": 7,
+      "selected": 7,
+      "breaker": "",
+      "penalties": []
+    },
+    {
+      "name": "single-token-breaker",
+      "history": [
+        5,
+        6,
+        25,
+        5,
+        6
+      ],
+      "multiplier": 1.5,
+      "base": 1.75,
+      "allowed_length": 2,
+      "last_n": 64,
+      "preferred": 25,
+      "selected": 25,
+      "breaker": ":",
+      "penalties": []
+    },
+    {
+      "name": "before-multi-token-breaker",
+      "history": [
+        5,
+        6,
+        7,
+        25,
+        588,
+        5,
+        6,
+        7,
+        25,
+        588,
+        5,
+        6
+      ],
+      "multiplier": 1.5,
+      "base": 1.75,
+      "allowed_length": 2,
+      "last_n": 64,
+      "preferred": 7,
+      "selected": 16,
+      "breaker": "",
+      "penalties": [
+        {
+          "id": 7,
+          "logit": -15.6196289
+        }
+      ]
+    },
+    {
+      "name": "multi-token-breaker",
+      "history": [
+        5,
+        6,
+        7,
+        25,
+        588,
+        5,
+        6,
+        7,
+        25,
+        588,
+        5,
+        6
+      ],
+      "multiplier": 1.5,
+      "base": 1.75,
+      "allowed_length": 2,
+      "last_n": 64,
+      "preferred": 7,
+      "selected": 7,
+      "breaker": ":one",
+      "penalties": [
+        {
+          "id": 7,
+          "logit": 7.5
+        }
+      ]
+    }
+  ]
+}

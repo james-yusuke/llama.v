@@ -89,6 +89,7 @@ mut:
 	ngram_mod      engine.NgramModOptions
 	lookup_static  string
 	lookup_dynamic string
+	dry_breakers   ?[]string
 }
 
 interface HistoryDrafter {
@@ -126,6 +127,8 @@ fn parse_options(args []string) !Options {
 			'--dynatemp-exp', '--repeat-last-n', '--repeat-penalty', '--frequency-penalty',
 			'--presence-penalty', '--samplers', '--logit-bias', '--mirostat', '--mirostat-tau',
 			'--mirostat-eta',
+			'--dry-multiplier', '--dry-base', '--dry-allowed-length', '--dry-penalty-last-n',
+			'--dry-sequence-breaker',
 			'--grammar', '--grammar-file', '--grammar-root', '--grammar-trigger-token',
 			'--grammar-trigger-word',
 			'--pooling', '--embd-normalize', '--lora', '--lora-scaled',
@@ -369,6 +372,17 @@ fn run(opts Options) ! {
 	mut sampling := opts.sampling
 	if sampling.repeat_last_n == -1 {
 		sampling.repeat_last_n = context
+	}
+	if sampling.dry.multiplier != 0 && sampling.dry.last_n > 0 {
+		use_dry := if stages := sampling.order {
+			engine.SamplerStage.dry in stages
+		} else {
+			sampling.mirostat == 0
+		}
+		if use_dry {
+			breakers := opts.dry_breakers or { ['\n', ':', '"', '*'] }
+			sampling.dry.breakers = model.dry_breakers(breakers)!
+		}
 	}
 	mut sampler := engine.new_sampler(sampling)!
 	for id in prompt {

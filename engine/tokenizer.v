@@ -127,6 +127,10 @@ fn (t &Tokenizer) encode(prompt string, context int) ![]int {
 }
 
 fn (t &Tokenizer) encode_with_bos(prompt string, context int, add_bos bool) ![]int {
+	return t.encode_text(prompt, context, add_bos, true)
+}
+
+fn (t &Tokenizer) encode_text(prompt string, context int, add_bos bool, parse_special bool) ![]int {
 	if context < 0 {
 		return error('token limit must be non-negative')
 	}
@@ -138,7 +142,7 @@ fn (t &Tokenizer) encode_with_bos(prompt string, context int, add_bos bool) ![]i
 		ids << t.bos
 	}
 	if bpe := t.bpe {
-		t.append_bpe(prompt, &bpe, context, mut ids)!
+		t.append_bpe(prompt, &bpe, context, parse_special, mut ids)!
 	} else if prompt.len > 0 {
 		text := (if t.space_prefix { space_marker } else { '' }) + prompt.replace(' ', space_marker)
 		t.append_merged(text, context, mut ids)!

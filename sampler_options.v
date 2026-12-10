@@ -9,6 +9,8 @@ const sampler_usage = '      --top-k N, --top-p P, --min-p P, --typical P
       --repeat-last-n N, --repeat-penalty P, --frequency-penalty P, --presence-penalty P
       --xtc-probability P, --xtc-threshold P, --dynatemp-range N, --dynatemp-exp N
       --mirostat 0|1|2, --mirostat-tau N, --mirostat-eta N
+      --dry-multiplier N, --dry-base N, --dry-allowed-length N, --dry-penalty-last-n N
+      --dry-sequence-breaker TEXT   Set a DRY boundary (repeatable, none clears them)
       --samplers LIST   Semicolon-delimited sampler stage order
       --logit-bias ID+N Add N to a token logit (negative values accepted)'
 
@@ -17,6 +19,7 @@ fn parse_sampler_order(value string) ![]engine.SamplerStage {
 	for name in value.split(';') {
 		order << match name {
 			'penalties' { engine.SamplerStage.penalties }
+			'dry' { engine.SamplerStage.dry }
 			'top_n_sigma', 'top-n-sigma' { engine.SamplerStage.top_n_sigma }
 			'top_k', 'top-k' { engine.SamplerStage.top_k }
 			'typ_p', 'typical_p', 'typical' { engine.SamplerStage.typical }
@@ -46,6 +49,21 @@ fn parse_sampler_option(mut opts Options, flag string, value string) ! {
 		}
 		'--samplers' {
 			opts.sampling.order = parse_sampler_order(value)!
+		}
+		'--dry-allowed-length' {
+			opts.sampling.dry.allowed_length = int(strconv.parse_uint(value, 10, 31)!)
+		}
+		'--dry-penalty-last-n' {
+			opts.sampling.dry.last_n = int(strconv.parse_uint(value, 10, 31)!)
+		}
+		'--dry-sequence-breaker' {
+			mut breakers := opts.dry_breakers or { []string{} }
+			if value == 'none' {
+				breakers.clear()
+			} else {
+				breakers << value
+			}
+			opts.dry_breakers = breakers
 		}
 		'--logit-bias' {
 			sign := value.index_any('+-')
@@ -80,6 +98,12 @@ fn parse_sampler_option(mut opts Options, flag string, value string) ! {
 				'--repeat-penalty' { opts.sampling.repeat_penalty = number }
 				'--frequency-penalty' { opts.sampling.frequency_penalty = number }
 				'--presence-penalty' { opts.sampling.presence_penalty = number }
+				'--dry-multiplier' { opts.sampling.dry.multiplier = number }
+				'--dry-base' {
+					if number >= 1 {
+						opts.sampling.dry.base = number
+					}
+				}
 				'--mirostat-tau' { opts.sampling.mirostat_tau = number }
 				'--mirostat-eta' { opts.sampling.mirostat_eta = number }
 				else { return error('unknown sampler option ${flag}') }

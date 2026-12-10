@@ -61,7 +61,7 @@ def main():
     parser.add_argument("--case", choices=[case[0] for case in CASES] + ["samplers", "grammar", "embeddings",
                                                                       "lora", "lora-moe", "draft-rejection",
                                                                       "ngram-simple", "ngram-map", "ngram-mod",
-                                                                      "ngram-cache"],
+                                                                      "ngram-cache", "dry", "dry-bpe"],
                         action="append")
     args = parser.parse_args()
     sha = subprocess.check_output(["git", "-C", args.checkout, "rev-parse", "HEAD"], text=True).strip()
@@ -158,6 +158,18 @@ def main():
             build_probe(args.checkout, libraries, "ngram_cache_probe.cpp", cache_probe)
             payload = dict(reference=REFERENCE, **json.loads(subprocess.check_output([cache_probe, directory])))
             (HERE / "ngram-cache.json").write_text(json.dumps(payload, indent=2) + "\n", encoding="utf-8")
+        dry_cases = [name for name in ("dry", "dry-bpe") if not args.case or name in args.case]
+        if dry_cases:
+            dry_probe = Path(directory) / "dry_probe"
+            build_probe(args.checkout, libraries, "dry_probe.c", dry_probe)
+            for name in dry_cases:
+                _, file, sha256, _, _ = CASES[0 if name == "dry" else 1]
+                model = args.models / file
+                if digest(model) != sha256:
+                    parser.error(f"unexpected SHA-256 for {model}")
+                payload = dict(reference=REFERENCE, file=file, sha256=sha256,
+                               **json.loads(subprocess.check_output([dry_probe, model])))
+                (HERE / (name + ".json")).write_text(json.dumps(payload, indent=2) + "\n", encoding="utf-8")
         model_cases = [case for case in CASES if not args.case or case[0] in args.case]
         if not model_cases:
             return
