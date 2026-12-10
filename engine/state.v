@@ -13,17 +13,36 @@ fn (mut model Model) snapshot_digest() ![]u8 {
 	model.lifecycle.lock()
 	defer { model.lifecycle.unlock() }
 	if model.state_digest.len == 0 {
-		mut digest := sha256.new()
-		for mapping in model.mappings {
-			digest.write(binary.little_endian_get_u64(mapping.size))!
-			for start := u64(0); start < mapping.size; start += state_hash_chunk {
-				size := int(math.min(state_hash_chunk, mapping.size - start))
-				digest.write(unsafe { (mapping.data + start).vbytes(size) })!
-			}
-		}
-		model.state_digest = digest.sum([]u8{})
+		model.state_digest = digest_mappings(model.mappings)!
 	}
 	return model.state_digest
+}
+
+fn digest_mappings(mappings []ModelMapping) ![]u8 {
+	mut digest := sha256.new()
+	for mapping in mappings {
+		digest.write(binary.little_endian_get_u64(mapping.size))!
+		for start := u64(0); start < mapping.size; start += state_hash_chunk {
+			size := int(math.min(state_hash_chunk, mapping.size - start))
+			digest.write(unsafe { (mapping.data + start).vbytes(size) })!
+		}
+	}
+	return digest.sum([]u8{})
+}
+
+fn (mut context Context) snapshot_digest() ![]u8 {
+	base := context.model.snapshot_digest()!
+	if context.backend.loras.len == 0 {
+		return base
+	}
+	mut digest := sha256.new()
+	digest.write('LVST LoRA'.bytes())!
+	digest.write(base)!
+	for selection in context.backend.loras {
+		digest.write(selection.adapter.digest)!
+		digest.write(binary.little_endian_get_u32(math.f32_bits(selection.scale)))!
+	}
+	return digest.sum([]u8{})
 }
 
 fn (context &Context) snapshot_size(position int) !int {
@@ -62,7 +81,7 @@ pub fn (mut context Context) save_state() ![]u8 {
 		return error('cannot save a closed or failed context')
 	}
 	size := context.snapshot_size(context.position)!
-	model_digest := context.model.snapshot_digest()!
+	model_digest := context.snapshot_digest()!
 	mut data := []u8{len: size}
 	for i, value in state_magic.bytes() {
 		data[i] = value
@@ -107,9 +126,9 @@ pub fn (mut context Context) restore_state(data []u8) ! {
 	if sha256.sum(data[..footer]) != data[footer..] {
 		return error('invalid context snapshot checksum')
 	}
-	model_digest := context.model.snapshot_digest()!
+	model_digest := context.snapshot_digest()!
 	if data[12..state_header_size] != model_digest {
-		return error('context snapshot belongs to a different GGUF model')
+		return error('context snapshot belongs to a different GGUF model or LoRA selection')
 	}
 	mut arrays := context.snapshot_cache(int(position))
 	logit_count := if position > 0 { context.model.tokenizer.tokens.len } else { 0 }

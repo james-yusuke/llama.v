@@ -28,6 +28,8 @@ const usage = 'Usage: llama-v -m MODEL.gguf [options]
       --grammar-trigger-word TEXT  Apply the grammar from this literal text
       --backend NAME    Use cpu (default), vulkan, or cuda for matrix-vector products
       --gpu             Use the built-in GPU backend (Vulkan takes priority)
+      --lora PATH       Apply a LoRA adapter at scale 1
+      --lora-scaled PATH:SCALE Apply an adapter at the given scale
       --model-budget-mib N       Total mapped GGUF size (default: 12288)
       --host-weight-budget-mib N Decoded host weights (default: 768)
       --gpu-budget-mib N         GPU weights (default: 12288)
@@ -35,6 +37,11 @@ const usage = 'Usage: llama-v -m MODEL.gguf [options]
   -h, --help            Show usage'
 
 const automatic_tokens = -1
+
+struct LoraFile {
+	path  string
+	scale f32 = 1
+}
 
 struct Options {
 mut:
@@ -53,6 +60,7 @@ mut:
 	triggers      engine.GrammarOptions
 	embedding     bool
 	embed_options engine.EmbeddingOptions = engine.EmbeddingOptions{ normalization: 2 }
+	lora_files    []LoraFile
 }
 
 fn budget_bytes(flag string, value string) !u64 {
@@ -86,7 +94,7 @@ fn parse_options(args []string) !Options {
 			'--mirostat-eta',
 			'--grammar', '--grammar-file', '--grammar-root', '--grammar-trigger-token',
 			'--grammar-trigger-word',
-			'--pooling', '--embd-normalize',
+			'--pooling', '--embd-normalize', '--lora', '--lora-scaled',
 			'--backend', '--model-budget-mib', '--host-weight-budget-mib',
 			'--gpu-budget-mib', '--cache-budget-mib' {
 				i++
@@ -111,6 +119,11 @@ fn parse_options(args []string) !Options {
 						}
 					}
 					'--backend' { opts.engine.backend = engine.parse_backend(value)! }
+					'--lora', '--lora-scaled' {
+						for item in value.split(',') {
+							opts.lora_files << parse_lora_file(item, arg == '--lora-scaled')!
+						}
+					}
 					'--grammar' { opts.grammar = value }
 					'--grammar-file' { opts.grammar_file = value }
 					'--grammar-root' { opts.grammar_root = value }
@@ -155,6 +168,24 @@ fn parse_options(args []string) !Options {
 	return opts
 }
 
+fn parse_lora_file(value string, scaled bool) !LoraFile {
+	if value == '' {
+		return error('LoRA path must not be empty')
+	}
+	if !scaled {
+		return LoraFile{ path: value }
+	}
+	split := value.last_index(':') or { return error('--lora-scaled expects PATH:SCALE') }
+	if split == 0 || split == value.len - 1 {
+		return error('--lora-scaled expects PATH:SCALE')
+	}
+	scale := f32(strconv.atof64(value[split + 1..])!)
+	if math.is_nan(scale) || math.is_inf(scale, 0) {
+		return error('LoRA scale must be finite')
+	}
+	return LoraFile{ path: value[..split], scale: scale }
+}
+
 fn run(opts Options) ! {
 	mut model := engine.open_model(opts.model, opts.engine)!
 	defer {
@@ -164,9 +195,14 @@ fn run(opts Options) ! {
 	if context > model.context_limit() {
 		return error('--ctx-size exceeds the model context (${model.context_limit()})')
 	}
+	mut loras := []engine.LoraSelection{cap: opts.lora_files.len}
+	for entry in opts.lora_files {
+		adapter := model.load_lora(entry.path)!
+		loras << engine.LoraSelection{ adapter: adapter, scale: entry.scale }
+	}
 	if opts.embedding {
 		tokens := model.tokenize(opts.prompt, context)!
-		rows := model.embed(tokens, opts.embed_options)!
+		rows := model.embed(tokens, engine.EmbeddingOptions{ ...opts.embed_options, loras: loras })!
 		println(json2.encode(rows))
 		return
 	}
@@ -209,7 +245,7 @@ fn run(opts Options) ! {
 		sampler.accept(id)
 	}
 	cache_positions := prompt.len + steps - 1
-	mut session := model.new_context(cache_positions)!
+	mut session := model.new_context(cache_positions, loras: loras)!
 	defer {
 		session.close()
 	}

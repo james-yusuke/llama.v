@@ -56,6 +56,9 @@ struct WeightMatrix {
 	kind   WeightKind
 	dense  &vtl.Tensor[f32] = unsafe { nil }
 	packed []u8
+mut:
+	name   string
+	expert int
 }
 
 fn matrix_from_weights(data []u8, kind WeightKind, rows int, cols int) &WeightMatrix {

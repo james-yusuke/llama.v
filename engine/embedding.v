@@ -15,6 +15,7 @@ pub struct EmbeddingOptions {
 pub mut:
 	pooling       EmbeddingPooling
 	normalization int = -1
+	loras         []LoraSelection
 }
 
 pub fn parse_embedding_pooling(name string) !EmbeddingPooling {
@@ -62,14 +63,14 @@ pub fn (mut model Model) embed(tokens []int, options EmbeddingOptions) ![][]f32 
 	if tokens.len > model.config.context {
 		return error('embedding tokens exceed the model context')
 	}
-	mut context := model.new_context(positions)!
+	mut context := model.new_context(positions, loras: options.loras)!
 	defer { context.close() }
 	mut rows := [][]f32{}
 	mut sum := []f64{len: if pooling == .mean { model.config.dim } else { 0 }}
 	for position in 0 .. positions {
 		output := pooling != .last || position == positions - 1
 		mut row := model.forward_embedding(tokens[position], position, positions, output,
-			mut context.cache, mut context.backend.projector)!
+			mut context.cache, mut context.backend)!
 		if pooling == .mean {
 			for i, value in row {
 				sum[i] += value

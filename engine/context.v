@@ -16,6 +16,12 @@ pub:
 	add_bos bool = true
 }
 
+@[params]
+pub struct ContextOptions {
+pub:
+	loras []LoraSelection
+}
+
 // A Model owns its read-only GGUF mappings. It must outlive its contexts.
 pub fn open_model(path string, options ModelOptions) !&Model {
 	g, mut mappings := read_model_files(path, options.max_model_bytes)!
@@ -24,6 +30,9 @@ pub fn open_model(path string, options ModelOptions) !&Model {
 		return err
 	}
 	model.mappings = mappings
+	for mapping in mappings {
+		model.lora_budget.max_model_bytes -= mapping.size
+	}
 	return &model
 }
 
@@ -80,6 +89,11 @@ pub fn (mut model Model) close() ! {
 		return error('close the model contexts before closing the model')
 	}
 	if !model.closed {
+		for mut adapter in model.lora_adapters {
+			close_mappings(mut adapter.mappings)
+			adapter.weights.clear()
+		}
+		model.lora_adapters.clear()
 		close_mappings(mut model.mappings)
 		model.closed = true
 	}
@@ -100,7 +114,7 @@ mut:
 	closed       bool
 }
 
-pub fn (mut model Model) new_context(positions int) !&Context {
+pub fn (mut model Model) new_context(positions int, options ContextOptions) !&Context {
 	model.lifecycle.lock()
 	defer { model.lifecycle.unlock() }
 	if model.closed {
@@ -110,7 +124,7 @@ pub fn (mut model Model) new_context(positions int) !&Context {
 		return error('context positions must be between 1 and ${model.config.context}')
 	}
 	cache := new_cache(model.config, positions, model.options.max_cache_bytes)!
-	backend := &ProjectorHandle{ projector: new_projector(model.options.backend)! }
+	backend := model.new_projector_handle(options)!
 	model.live_contexts++
 	return &Context{ capacity: positions, model: model, cache: cache, backend: backend, owns_backend: true }
 }
@@ -166,7 +180,7 @@ fn (mut context Context) decode_tokens(tokens []int, output_mask []bool) ![]Batc
 
 fn (mut context Context) decode_token(id int, output bool, remember bool) ![]f32 {
 	logits := context.model.forward(id, context.position, context.capacity, output || remember,
-		mut context.cache, mut context.backend.projector) or {
+		mut context.cache, mut context.backend) or {
 		context.failed = true
 		return err
 	}
@@ -209,7 +223,7 @@ pub fn (mut context Context) close() {
 		return
 	}
 	if context.owns_backend {
-		context.backend.projector.close()
+		context.backend.close()
 	}
 	context.cache = KvCache{}
 	context.last_logits = []f32{}

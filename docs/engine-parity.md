@@ -25,7 +25,7 @@ backend, inputs and numerical tolerance for each check. [Inference API](https://
 | Batches and sequences | Selected logit positions, interleaved sequences with independent caches, and whole-prefix copy between sequence slots. Tests compare with standalone contexts. | Verify range removal, position shifts and cache sharing for common prefixes where upstream supports them. |
 | State save and restore | V snapshots include the position, final logits, F32 KV cache and recurrent state. A batch context can save and restore one sequence independently. | Compare additional state types and upstream sequence operations as they are ported. |
 | Sampling and constraints | Greedy and seeded CPU distribution, Mirostat v1/v2, configurable order, logit bias, repeat/frequency/presence penalties, top-n-sigma, top-k, typical, top-p, min-p, XTC, and static and dynamic temperature. GBNF constrains generated tokens eagerly or after a token or literal trigger. Pinned comparisons check seeded selections, grammar masks and EOG. | Port the remaining sampler stages, backend sampling, regular-expression grammar triggers and JSON Schema conversion. Expand grammar parity to further vocabularies and grammars. |
-| Adapters and embeddings | Token embeddings and mean, CLS, and last-token pooling on supported causal models. `stories260K` embeddings are checked component by component against the pinned CPU reference. Normalization modes have numeric unit checks. | Compare LoRA scaling, adapter combinations, encoder architectures, reranker pooling and more decoder embeddings. |
+| Adapters and embeddings | GGUF LoRA combinations on a context, including token embedding, dense and routed expert weights. Reference tests cover positive and negative scales, zero or nonzero alpha, and a model that uses two of its eight experts. Token embeddings support mean, CLS and last-token pooling. | Compare adapter switching across populated caches, activated LoRA, control vectors, encoder architectures, reranker pooling and more decoder embeddings. |
 | Speculative decoding | Pending | Compare verified continuations, accepted tokens and target state after draft rollback. |
 | Image and audio inference | Pending | Compare preprocessing, projected inputs, text token IDs and logits for the pinned multimodal architectures. [Multimodal support](https://github.com/ggml-org/llama.cpp/blob/v1.1.1/docs/multimodal.md) |
 
@@ -70,6 +70,8 @@ LLAMA_V_LFM2_PARITY=1 v -prod engine/reference_test.v
 v -prod engine/sampler_reference_test.v
 v -prod engine/grammar_reference_test.v
 v -prod engine/embedding_reference_test.v
+v -prod engine/lora_reference_test.v
+LLAMA_V_EXTENDED_PARITY=1 v -prod engine/lora_reference_test.v
 ```
 
 Use `--case stories` when regenerating the bundled fixture alone. For the
@@ -105,6 +107,20 @@ pinned Q4_0 reference by up to `5.8462`, with cosine similarity `0.9892`
 across the recorded rows. Using identical dequantized F32 weights in both
 engines reduced the maximum difference to `0.000124`. All 4,096 components
 in that run met the bundled model's comparison tolerance.
+
+Use `--case lora` and `--case lora-moe` to regenerate the synthetic adapters and
+their reference logits. The tests replay fixed tokens through the bundled
+`stories260K` F32 model and the optional Loggenix Q8_0 MoE. The bundled case
+compares the full vocabulary with a maximum absolute error of `0.003`; the
+MoE case samples every 149th logit with a maximum absolute error of `0.20`.
+Both cases can run on Apple Silicon Vulkan using `LLAMA_V_LORA_VULKAN=1`
+and a Vulkan build. The tests also check that snapshots require the original
+adapter selection and scales.
+For a `stories260K` variant with tied token embeddings and output weights,
+the pinned graph aborted when applying the token embedding adapter directly.
+Using the same update merged into the F32 weight as the reference gave a
+maximum absolute logit difference of `0.00000334` on the V CPU path.
+[Pinned LoRA loader](https://github.com/ggml-org/llama.cpp/blob/1579b02545274244eb159d204218d8dfab37baf0/src/llama-adapter.cpp)
 
 ## Baseline observations
 

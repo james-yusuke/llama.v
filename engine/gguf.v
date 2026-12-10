@@ -256,7 +256,7 @@ fn read_gguf_region(data &u8, size u64) !Gguf {
 	return Gguf{ meta: meta, tensors: tensors }
 }
 
-fn (g &Gguf) check_weight_budget(options ModelOptions) ! {
+fn (g &Gguf) check_weight_budget(options ModelOptions) !ModelOptions {
 	mut decoded_bytes := u64(0)
 	mut gpu_bytes := u64(0)
 	for _, info in g.tensors {
@@ -274,6 +274,11 @@ fn (g &Gguf) check_weight_budget(options ModelOptions) ! {
 			}
 			gpu_bytes += device_bytes
 		}
+	}
+	return ModelOptions{
+		...options
+		max_decoded_weight_bytes: options.max_decoded_weight_bytes - decoded_bytes
+		max_gpu_weight_bytes:     options.max_gpu_weight_bytes - gpu_bytes
 	}
 }
 
@@ -303,7 +308,9 @@ fn (g &Gguf) vector(name string, cols int) ![]f32 {
 
 fn (g &Gguf) matrix(name string, rows int, cols int) !&WeightMatrix {
 	info := g.tensor_info(name, [cols, rows])!
-	return load_matrix(info, 0, info.size, rows, cols)
+	mut matrix := load_matrix(info, 0, info.size, rows, cols)!
+	matrix.name = name
+	return matrix
 }
 
 fn (g &Gguf) expert_matrices(name string, rows int, cols int, count int) ![]&WeightMatrix {
@@ -311,7 +318,10 @@ fn (g &Gguf) expert_matrices(name string, rows int, cols int, count int) ![]&Wei
 	stride := info.size / u64(count)
 	mut matrices := []&WeightMatrix{cap: count}
 	for i in 0 .. count {
-		matrices << load_matrix(info, u64(i) * stride, stride, rows, cols)!
+		mut matrix := load_matrix(info, u64(i) * stride, stride, rows, cols)!
+		matrix.name = name
+		matrix.expert = i
+		matrices << matrix
 	}
 	return matrices
 }

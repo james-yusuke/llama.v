@@ -94,7 +94,7 @@ fn test_bundled_model_matches_llama_cpp_greedy_generation() ! {
 	steps := 8
 	context := prompt.len + steps - 1
 	mut cache := new_cache(model.config, context, cache_byte_limit)!
-	mut backend := Projector(CpuProjector{})
+	mut backend := ProjectorHandle{ projector: CpuProjector{} }
 	mut logits := []f32{}
 	for position, id in prompt {
 		logits = model.forward(id, position, context, position == prompt.len - 1, mut cache, mut backend)!

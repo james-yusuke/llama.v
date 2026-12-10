@@ -7,6 +7,7 @@ from pathlib import Path
 import re
 import subprocess
 import tempfile
+from lora_fixture import write_lora_fixtures
 
 REFERENCE = "1579b02545274244eb159d204218d8dfab37baf0"
 HERE = Path(__file__).resolve().parent
@@ -54,7 +55,8 @@ def main():
     parser.add_argument("checkout", type=Path)
     parser.add_argument("build", type=Path)
     parser.add_argument("--models", type=Path, default=HERE.parent.parent / "models")
-    parser.add_argument("--case", choices=[case[0] for case in CASES] + ["samplers", "grammar", "embeddings"],
+    parser.add_argument("--case", choices=[case[0] for case in CASES] + ["samplers", "grammar", "embeddings",
+                                                                      "lora", "lora-moe"],
                         action="append")
     args = parser.parse_args()
     sha = subprocess.check_output(["git", "-C", args.checkout, "rev-parse", "HEAD"], text=True).strip()
@@ -99,6 +101,27 @@ def main():
             result = json.loads(subprocess.check_output([embedding_probe, model, prompt]))
             payload = dict(reference=REFERENCE, file=file, sha256=sha256, prompt=prompt, **result)
             (HERE / "embeddings.json").write_text(json.dumps(payload, indent=2) + "\n", encoding="utf-8")
+        lora_cases = [name for name in ["lora", "lora-moe"] if not args.case or name in args.case]
+        if lora_cases:
+            lora_probe = Path(directory) / "lora_probe"
+            build_probe(args.checkout, libraries, "lora_probe.c", lora_probe)
+            for name in lora_cases:
+                moe = name == "lora-moe"
+                base_case, file, sha256, prompt, context = CASES[2 if moe else 0]
+                model = args.models / file
+                if digest(model) != sha256:
+                    parser.error(f"unexpected SHA-256 for {model}")
+                adapters = write_lora_fixtures(HERE / "adapters", moe)
+                baseline = json.loads((HERE / f"{base_case}.json").read_text(encoding="utf-8"))
+                replay = [frame["next"] for frame in baseline["frames"][:2]]
+                command = [lora_probe, model, prompt, str(context), adapters[0], adapters[1] if len(adapters) == 2 else "",
+                           *map(str, replay)]
+                result = json.loads(subprocess.check_output(command))
+                payload = dict(reference=REFERENCE, file=file, sha256=sha256, prompt=prompt,
+                               replay=replay, adapters=[dict(file=p.name, sha256=digest(p)) for p in adapters],
+                               **result)
+                (HERE / f"{name}.json").write_text(json.dumps(payload, ensure_ascii=False, separators=(",", ":")) + "\n",
+                                                   encoding="utf-8")
         model_cases = [case for case in CASES if not args.case or case[0] in args.case]
         if not model_cases:
             return

@@ -71,8 +71,11 @@ pub struct Model {
 	layers     []Layer
 	rope_freq  []f64
 	options    ModelOptions
+	shapes     map[string][]int
 mut:
 	mappings      []ModelMapping
+	lora_budget   ModelOptions
+	lora_adapters []&LoraAdapter
 	state_digest  []u8
 	lifecycle     &sync.Mutex = sync.new_mutex()
 	live_contexts int
@@ -170,7 +173,7 @@ fn load_model(g &Gguf, options ModelOptions) !Model {
 	if architecture !in ['llama', 'qwen2', 'qwen3', 'qwen3moe', 'qwen35', 'lfm2'] {
 		return error('unsupported model architecture: ${architecture}')
 	}
-	g.check_weight_budget(options)!
+	lora_budget := g.check_weight_budget(options)!
 	c := read_config(g, architecture)!
 	tokenizer := new_tokenizer(g)!
 	vocab_size := tokenizer.tokens.len
@@ -241,16 +244,22 @@ fn load_model(g &Gguf, options ModelOptions) !Model {
 	if g.tensors.len != expected_count {
 		return error('model contains tensors outside the supported ${architecture} layout')
 	}
+	mut shapes := map[string][]int{}
+	for name, tensor in g.tensors {
+		shapes[name] = tensor.shape
+	}
 	return Model{
-		arch:       architecture
-		config:     c
-		tokenizer:  tokenizer
-		embedding:  embedding
-		norm:       norm
-		classifier: classifier
-		layers:     layers
-		rope_freq:  rope_freq
-		options:    options
+		arch:        architecture
+		config:      c
+		tokenizer:   tokenizer
+		embedding:   embedding
+		norm:        norm
+		classifier:  classifier
+		layers:      layers
+		rope_freq:   rope_freq
+		options:     options
+		shapes:      shapes
+		lora_budget: lora_budget
 	}
 }
 
@@ -466,7 +475,7 @@ fn (layer &AttentionWeights) project(normed []f32, c Config, position int, conte
 	return backend.project(layer.wo, attended)
 }
 
-fn (m &Model) forward(id int, position int, context int, need_logits bool, mut cache KvCache, mut backend Projector) ![]f32 {
+fn (m &Model) forward(id int, position int, context int, need_logits bool, mut cache KvCache, mut backend ProjectorHandle) ![]f32 {
 	embedding := m.forward_embedding(id, position, context, need_logits, mut cache, mut backend)!
 	if !need_logits {
 		return []f32{}
@@ -474,9 +483,9 @@ fn (m &Model) forward(id int, position int, context int, need_logits bool, mut c
 	return backend.project(m.classifier, embedding)
 }
 
-fn (m &Model) forward_embedding(id int, position int, context int, need_output bool, mut cache KvCache, mut backend Projector) ![]f32 {
+fn (m &Model) forward_embedding(id int, position int, context int, need_output bool, mut cache KvCache, mut backend ProjectorHandle) ![]f32 {
 	c := m.config
-	mut x := m.embedding.row(id)
+	mut x := backend.embedding(m.embedding, id)!
 	mut cosine := []f32{len: m.rope_freq.len}
 	mut sine := []f32{len: m.rope_freq.len}
 	for i, freq in m.rope_freq {

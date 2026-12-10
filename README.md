@@ -43,6 +43,16 @@ For Qwen3-family models, `--thinking` formats a plain question as a thinking tur
 
 `--embedding` prints JSON vectors for the input. `--pooling none` returns one vector per token. `mean`, `cls`, and `last` return one vector per input. The CLI uses L2 normalization by default. Use `--embd-normalize -1` for raw vectors. V callers can pass token IDs to `model.embed`.
 
+## LoRA adapters
+
+Use `--lora adapter.gguf` at scale 1 or `--lora-scaled adapter.gguf:0.6` for a custom scale. Repeat the flags to combine multiple GGUF adapters for the base model.
+
+```sh
+./llama-v -m base.gguf --lora-scaled adapter.gguf:0.6 -p 'Once upon a time'
+```
+
+V callers can load adapters with `model.load_lora` and pass `LoraSelection` values to a context or to `model.embed`. An adapter belongs to the model that loaded it. Context snapshots use the same adapter selection and scales when restored.
+
 ## Run on GPU
 
 Select Vulkan with `--backend vulkan` or CUDA with `--backend cuda`. The `--gpu` shortcut selects the built-in GPU backend and prefers Vulkan when both are built in.

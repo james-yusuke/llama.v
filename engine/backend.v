@@ -1,6 +1,7 @@
 module engine
 
 import vsl.blas
+import vsl.float.float32
 
 interface Projector {
 mut:
@@ -10,8 +11,58 @@ mut:
 
 @[heap]
 struct ProjectorHandle {
+	loras []LoraSelection
 mut:
 	projector Projector
+}
+
+fn (model &Model) new_projector_handle(options ContextOptions) !&ProjectorHandle {
+	loras := model.resolve_loras(options.loras)!
+	return &ProjectorHandle{ projector: new_projector(model.options.backend)!, loras: loras }
+}
+
+fn (mut handle ProjectorHandle) project(weight &WeightMatrix, input []f32) ![]f32 {
+	mut output := handle.projector.project(weight, input)!
+	for selection in handle.loras {
+		pair := selection.adapter.weights[weight.name] or { continue }
+		delta := if weight.name == 'token_embd.weight' {
+			// The tied classifier uses the transpose of the embedding update.
+			latent := transpose_projection(pair.b[0], input)
+			handle.projector.project(pair.a[0], latent)!
+		} else {
+			latent := handle.projector.project(pair.a[weight.expert], input)!
+			handle.projector.project(pair.b[weight.expert], latent)!
+		}
+		float32.axpy_unitary(selection.weight_scale(pair.rank), delta, mut output)
+	}
+	return output
+}
+
+fn (mut handle ProjectorHandle) embedding(weight &WeightMatrix, token int) ![]f32 {
+	mut output := weight.row(token)
+	for selection in handle.loras {
+		pair := selection.adapter.weights[weight.name] or { continue }
+		delta := handle.projector.project(pair.b[0], pair.a[0].row(token))!
+		float32.axpy_unitary(selection.weight_scale(pair.rank), delta, mut output)
+	}
+	return output
+}
+
+fn (mut handle ProjectorHandle) close() {
+	handle.projector.close()
+}
+
+fn transpose_projection(weight &WeightMatrix, input []f32) []f32 {
+	mut output := []f32{len: weight.cols}
+	if weight.kind.is_quantized() {
+		for i, value in input {
+			float32.axpy_unitary(value, weight.row(i), mut output)
+		}
+	} else {
+		blas.sgemv(.trans, weight.rows, weight.cols, 1, weight.dense.data.data, weight.cols,
+			input, 1, 0, mut output, 1)
+	}
+	return output
 }
 
 pub enum Backend {

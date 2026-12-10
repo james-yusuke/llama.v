@@ -23,7 +23,7 @@ mut:
 	closed    bool
 }
 
-pub fn (mut model Model) new_batch_context(sequence_positions map[int]int) !&BatchContext {
+pub fn (mut model Model) new_batch_context(sequence_positions map[int]int, options ContextOptions) !&BatchContext {
 	model.lifecycle.lock()
 	defer { model.lifecycle.unlock() }
 	if model.closed {
@@ -44,11 +44,11 @@ pub fn (mut model Model) new_batch_context(sequence_positions map[int]int) !&Bat
 		}
 		remaining -= bytes
 	}
-	mut backend := &ProjectorHandle{ projector: new_projector(model.options.backend)! }
+	mut backend := model.new_projector_handle(options)!
 	mut sequences := map[int]&Context{}
 	for sequence, positions in sequence_positions {
 		cache := new_cache(model.config, positions, model.options.max_cache_bytes) or {
-			backend.projector.close()
+			backend.close()
 			return err
 		}
 		sequences[sequence] = &Context{
@@ -148,7 +148,7 @@ pub fn (mut batch BatchContext) close() {
 	if batch.closed {
 		return
 	}
-	batch.backend.projector.close()
+	batch.backend.close()
 	for _, mut sequence in batch.sequences {
 		sequence.close()
 	}

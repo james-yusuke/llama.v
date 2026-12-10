@@ -2,4 +2,5 @@
 /llama-v.exe
 *.gguf
 !/models/stories260K.gguf
+!/tests/reference/adapters/*.gguf
 /.build/
