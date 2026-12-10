@@ -105,6 +105,7 @@ CLI は V の `engine` モジュールを経由します。`engine.open_model` �
 - 既定の上限は、GGUF 全体で 12 GiB、ホストで展開する重みで 768 MiB、GPU 重みで 12 GiB、コンテキストごとの KV キャッシュと再帰状態で 128 MiB です。CLI の `--model-budget-mib`、`--host-weight-budget-mib`、`--gpu-budget-mib`、`--cache-budget-mib` で MiB 単位、V の `engine.ModelOptions` でバイト単位の上限を指定できます。Qwen3.5 を短いプロンプトで試す場合は `-c 256` を指定できます。
 - Qwen3.5 の 0.8B、2B、4B、9B、Qwen3 0.6B、DeepSeek-R1-Distill-Qwen 1.5B は、CPU と Apple M4 の Vulkan で動作確認済みです。 [モデル一覧](models/README-ja.md)
 - `stories260K`、`stories15M` の 4 形式、`stories42M`・`SmolLM2-135M`・`SmolLM2-135M-Instruct` の Q8_0 で、CPU と Apple M4 GPU の生成出力を llama.cpp と照合しました。
+- Llama 3.2 1B Instruct Q4_0 は CPU と Apple M4 の Vulkan で動作確認済みです。 [モデルの取得と実行例](models/README-ja.md#取得と実行)
 - `Qwen2.5-0.5B-Instruct` 公式 Q4_0 と `Tiny-Moe` の Q8_0 は、CPU と Apple M4 の Vulkan で動作確認済みです。 [モデルの取得と実行例](models/README-ja.md)
 - `Loggenix MoE 0.12B-A0.08B` v2 の Q8_0 は、CPU と Apple M4 の Vulkan で動作確認済みです。公開設定でトークンごとに8個中2個のエキスパートを選びます。 [Loggenix の取得と実行例](models/README-ja.md#取得と実行)
 

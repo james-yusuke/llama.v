@@ -102,3 +102,9 @@ fn test_extended_llama_cpp_reference() ! {
 		compare_reference('moe', models, f32(0.15))!
 	}
 }
+
+fn test_llama32_reference() ! {
+	if os.getenv('LLAMA_V_LLAMA32_PARITY') == '1' {
+		compare_reference('llama32', os.join_path(@VMODROOT, 'models'), f32(0.3))!
+	}
+}

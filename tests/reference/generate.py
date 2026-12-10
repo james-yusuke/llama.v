@@ -16,6 +16,8 @@ CASES = [
      "<|im_start|>user\nこんにちは<|im_end|>\n<|im_start|>assistant\n<think>\n", 256),
     ("moe", "loggenix-moe-0.12B-A0.08B-v2.Q8_0.gguf", "3da69512d5b11ac8842a1393ef1db7e9172e2e5b6b8a0cb1eb5e977f9f44c1b4",
      "<|im_start|>user\nWhat is 2 + 2?<|im_end|>\n<|im_start|>assistant\n<think>\n\n</think>\n\n", 256),
+    ("llama32", "Llama-3.2-1B-Instruct-Q4_0.gguf", "fa0390e7c043f89ae1847bd6682d748041a99d4ef3de0e0b27d33b6af97a8be8",
+     "Write 123456 in English. 日本語は？\n", 64),
 ]
 
 
@@ -51,7 +53,7 @@ def main():
             model = args.models / file
             if digest(model) != sha256:
                 parser.error(f"unexpected SHA-256 for {model}")
-            frames = 8 if name == "stories" else 4
+            frames = {"stories": 8, "llama32": 6}.get(name, 4)
             result = json.loads(subprocess.check_output([probe, model, prompt, str(context), str(frames)]))
             payload = dict(reference=REFERENCE, file=file, sha256=sha256, prompt=prompt, context=context, **result)
             (HERE / f"{name}.json").write_text(json.dumps(payload, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")

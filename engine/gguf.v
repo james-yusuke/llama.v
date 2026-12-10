@@ -82,7 +82,8 @@ fn (mut r Reader) metadata(key string) !Metadata {
 			}
 			match key {
 				'tokenizer.ggml.tokens', 'tokenizer.ggml.merges' {
-					if item_kind != 8 || count > 262144 {
+					limit := if key == 'tokenizer.ggml.merges' { u64(1048576) } else { u64(262144) }
+					if item_kind != 8 || count > limit {
 						return error('invalid GGUF array: ${key}')
 					}
 					mut tokens := []string{cap: int(count)}

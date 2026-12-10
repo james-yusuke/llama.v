@@ -4,12 +4,23 @@ fn test_qwen35_keeps_combining_marks_with_letters() {
 	text := 'é_ภาษา 42'
 	mut pieces := []string{}
 	for start := 0; start < text.len; {
-		end := qwen_chunk_end(text, start, true)
+		end := bpe_chunk_end(text, start, true, 1)
 		pieces << text[start..end]
 		start = end
 	}
 	assert pieces == ['é', '_ภาษา', ' ', '4', '2']
 	assert qwen2_chunk_end(text, 0) == 1
+}
+
+fn test_llama3_groups_up_to_three_unicode_numbers() {
+	text := "I'LL write １２34567. 日本語\n"
+	mut chunks := []string{}
+	for start := 0; start < text.len; {
+		end := bpe_chunk_end(text, start, false, 3)
+		chunks << text[start..end]
+		start = end
+	}
+	assert chunks == ['I', "'LL", ' write', ' ', '１２3', '456', '7', '.', ' 日本語', '\n']
 }
 
 fn test_smollm_pretokenization_boundaries() {

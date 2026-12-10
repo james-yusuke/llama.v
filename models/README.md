@@ -11,7 +11,7 @@ flowchart LR
     choose -->|"Quick start"| tiny["stories260K (bundled)"]
     choose -->|"Story completion"| stories["stories15M or stories42M"]
     choose -->|"Text completion"| base["SmolLM2-135M"]
-    choose -->|"Answer a prompt"| chat["SmolLM2-135M-Instruct<br/>Qwen2.5-0.5B-Instruct"]
+    choose -->|"Answer a prompt"| chat["SmolLM2-135M-Instruct<br/>Qwen2.5-0.5B-Instruct<br/>Llama 3.2 1B Instruct"]
     choose -->|"Try MoE inference"| moe["Loggenix MoE (2 of 8)<br/>Tiny-Moe (2 of 2)"]
     choose -->|"Try Qwen or DeepSeek distill"| modern["Qwen3.5 0.8B–9B<br/>Qwen3 0.6B<br/>DeepSeek-R1-Distill-Qwen 1.5B"]
 ```
@@ -26,6 +26,7 @@ flowchart LR
 | `SmolLM2-135M.Q8_0.gguf` | Q8_0 | 144.8 MB |
 | `SmolLM2-135M-Instruct-Q8_0.gguf` | Q8_0 | 144.8 MB |
 | `qwen2.5-0.5b-instruct-q4_0.gguf` | Q4_0 | 428.7 MB |
+| `Llama-3.2-1B-Instruct-Q4_0.gguf` | Q4_0 | 773 MB |
 | `Tiny-Moe.Q8_0.gguf` | Q8_0 | 157.3 MB |
 | `loggenix-moe-0.12B-A0.08B-v2.Q8_0.gguf` | Q8_0 | 147.8 MB |
 | `Qwen3.5-0.8B-Q4_0.gguf` | Q4_0 | 507.2 MB |
@@ -38,6 +39,19 @@ flowchart LR
 ## Download and run
 
 Run these commands from the repository root after building `llama-v`. The quick start uses the bundled `stories260K`. [Build and quick start](../README.md#run-on-cpu)
+
+<details>
+<summary>Llama 3.2 1B Instruct</summary>
+
+```bash
+file=Llama-3.2-1B-Instruct-Q4_0.gguf
+curl -fL "https://huggingface.co/bartowski/Llama-3.2-1B-Instruct-GGUF/resolve/067b946/$file" \
+  -o "models/$file"
+./llama-v -m "models/$file" -c 128 -n 24 \
+  -p $'<|start_header_id|>user<|end_header_id|>\n\nWhat is the capital of France?<|eot_id|><|start_header_id|>assistant<|end_header_id|>\n\n'
+```
+
+</details>
 
 <details>
 <summary>stories15M</summary>
@@ -200,6 +214,8 @@ curl -fL "https://huggingface.co/bartowski/DeepSeek-R1-Distill-Qwen-1.5B-GGUF/re
 </details>
 
 ## Sources and licenses
+
+- **Llama 3.2 1B Instruct** uses the Llama 3.2 Community License. The Q4_0 GGUF is available from its converter. The verified SHA-256 is `fa0390e7c043f89ae1847bd6682d748041a99d4ef3de0e0b27d33b6af97a8be8`. [GGUF](https://huggingface.co/bartowski/Llama-3.2-1B-Instruct-GGUF/blob/067b946/Llama-3.2-1B-Instruct-Q4_0.gguf) · [License](https://huggingface.co/meta-llama/Llama-3.2-1B-Instruct/blob/main/LICENSE.txt)
 
 - **stories260K** — The original model and its custom 512-token SentencePiece vocabulary are listed as MIT. The bundled little-endian conversion from ggml-org-dev matches the original `tok512.bin` vocabulary and scores. SHA-256 `270cba1bd5109f42d03350f60406024560464db173c0e387d91f0426d3bd256d`. [Original model](https://huggingface.co/karpathy/tinyllamas/tree/0bd21da7698eaf29a0d7de3992de8a46ef624add/stories260K) · [Training and vocabulary](https://huggingface.co/karpathy/tinyllamas/blob/0bd21da7698eaf29a0d7de3992de8a46ef624add/stories260K/readme.md) · [GGUF revision](https://huggingface.co/ggml-org-dev/stories260K/tree/4fb9893521c60d5a5aea336c7d60e1c09dd39d4c) · [MIT License](licenses/karpathy-MIT.txt)
 - **stories15M and stories42M** — The original checkpoints are listed as MIT. The GGUF cards identify their sources and leave the file-wide license unspecified. The converted files include Meta's 32,000-token Llama 2 vocabulary. Section 1 of the Llama 2 Community License requires a license copy and attribution when redistributing it. Download the GGUF files from their distributors. [stories15M original](https://huggingface.co/karpathy/tinyllamas/blob/0bd21da7698eaf29a0d7de3992de8a46ef624add/stories15M.bin) · [stories15M GGUF](https://huggingface.co/ggml-org-dev/stories15M) · [stories42M original](https://huggingface.co/karpathy/tinyllamas/blob/main/stories42M.bin) · [stories42M GGUF](https://huggingface.co/mradermacher/llama2.c-stories42M-GGUF) · [Tokenizer provenance](https://github.com/karpathy/llama2.c#custom-tokenizers) · [Meta download terms](https://github.com/meta-llama/llama#download) · [License](licenses/llama2-community.txt) · [Attribution notice](licenses/NOTICE.stories15M)

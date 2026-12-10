@@ -178,6 +178,17 @@ fn load_model(g &Gguf, options ModelOptions) !Model {
 	has_qk_norm := architecture in ['qwen3', 'qwen3moe', 'qwen35']
 	dense_attention_count := 4 + 3 * int(has_attention_bias) + 2 * int(has_qk_norm)
 	mut expected_count := 2 + int(has_output)
+	mut rope_freq := c.rope_frequencies()
+	if architecture == 'llama' && 'rope_freqs.weight' in g.tensors {
+		factors := g.vector('rope_freqs.weight', rope_freq.len)!
+		for i, factor in factors {
+			if factor <= 0 || math.is_nan(factor) || math.is_inf(factor, 0) {
+				return error('invalid RoPE frequency factor at index ${i}')
+			}
+			rope_freq[i] /= f64(factor)
+		}
+		expected_count++
+	}
 	mut layers := []Layer{cap: c.layers}
 	for i in 0 .. c.layers {
 		prefix := 'blk.${i}.'
@@ -211,7 +222,7 @@ fn load_model(g &Gguf, options ModelOptions) !Model {
 		norm:       norm
 		classifier: classifier
 		layers:     layers
-		rope_freq:  c.rope_frequencies()
+		rope_freq:  rope_freq
 		options:    options
 	}
 }

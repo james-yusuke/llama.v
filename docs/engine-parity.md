@@ -10,7 +10,7 @@ while the shipped engine uses V, VTL/VSL and the platform GPU drivers.
 | Model loading | Little-endian GGUF v2/v3 with 64-bit tensor offsets and sharded files. Tests check missing shards, metadata mismatches, duplicate names, range errors and offsets above 4 GiB. Mapped files, decoded weights, GPU weights and caches have configurable byte budgets. |
 | Model architectures | Llama, Qwen2, Qwen3, Qwen3 MoE, and Qwen3.5 text. |
 | Weights | F32, F16, BF16, Q4_0, Q4_1, Q5_0, Q5_1, Q8_0, Q4_K, Q5_K and Q6_K. F16 and BF16 weights use F32 projection storage. |
-| Tokenization | SentencePiece-style Llama and byte-level BPE for the supported checkpoints. End-of-generation IDs match the three reference fixtures. |
+| Tokenization | SentencePiece-style Llama and byte-level BPE, including Llama 3. End-of-generation IDs match the four reference fixtures. |
 | Inference state | The V `engine` module exposes independent single-sequence contexts with a dense F32 KV cache and Qwen3.5 recurrent state. |
 | CPU | Local reference fixtures on Apple Silicon. The bundled F32 case is checked by CPU jobs on Linux and macOS, and by the Windows CUDA build in CPU mode. |
 | Vulkan | Packed projection kernels and local Apple M4 inference. Hosted CI verifies build and package startup. |
@@ -39,11 +39,13 @@ cmake --build .build/port-reference/build --target llama --parallel
 python3 tests/reference/generate.py .build/port-reference/upstream .build/port-reference/build
 v -prod engine/reference_test.v
 LLAMA_V_EXTENDED_PARITY=1 v -prod engine/reference_test.v
+LLAMA_V_LLAMA32_PARITY=1 v -prod engine/reference_test.v
 ```
 
 Use `--case stories` when regenerating the bundled fixture alone. For the
 extended run, put the checksummed Qwen3.5-0.8B Q4_0 and Loggenix 0.12B Q8_0 GGUFs
-in `models/`. [Model sources and licenses](../models/README.md)
+in `models/`. The Llama 3.2 run uses the checksummed 1B Instruct Q4_0 GGUF.
+[Model sources and licenses](../models/README.md)
 
 ## Baseline observations
 
@@ -52,6 +54,7 @@ in `models/`. [Model sources and licenses](../models/README.md)
 | stories260K F32 | Exact | 8/8 | EOG exact. All sampled top logits pass `0.001 + 0.001 × abs(reference)`. |
 | Qwen3.5-0.8B Q4_0 | Exact | 4/4 | EOG exact. Maximum observed logit error 1.046 after correcting partial RoPE. |
 | Loggenix MoE Q8_0 | Exact | 4/4 | EOG exact. Maximum observed logit error 0.0983. |
+| Llama 3.2 1B Instruct Q4_0 | Exact | 6/6 | EOG exact. Maximum observed logit error 0.2014. |
 
 `stories260K` converted to BF16 with the pinned `llama-quantize` matched all
 eight reference greedy IDs on Apple M4 CPU. The maximum observed logit error
@@ -64,4 +67,5 @@ maximum observed error from 2.797 to 0.0000343 after the partial RoPE correction
 
 The bundled case gates CI. The extended cases require exact prompt, EOG and
 greedy IDs for the recorded sequences. Their maximum logit error limits are
-1.25 for Qwen3.5 Q4_0 and 0.15 for Loggenix Q8_0. [Upstream license](../licenses/llama.cpp.txt)
+1.25 for Qwen3.5 Q4_0, 0.15 for Loggenix Q8_0, and 0.30 for Llama 3.2 Q4_0.
+[Upstream license](../licenses/llama.cpp.txt)
