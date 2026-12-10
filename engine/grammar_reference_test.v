@@ -28,6 +28,20 @@ struct GrammarReference {
 	cases     []GrammarReferenceCase
 }
 
+struct JsonSchemaReferenceCase {
+	name   string
+	schema string
+	replay string
+	frames []GrammarReferenceFrame
+}
+
+struct JsonSchemaReference {
+	reference string
+	file      string
+	sha256    string
+	cases     []JsonSchemaReferenceCase
+}
+
 fn allowed_tokens(mut grammar Grammar, size int) ![]int {
 	mut logits := []f32{len: size, init: f32(1)}
 	grammar.apply(mut logits)!
@@ -85,6 +99,64 @@ fn test_grammar_candidate_masks_match_pinned_reference() ! {
 		} else {
 			assert initial == test.frames[0].allowed
 		}
+	}
+}
+
+fn test_json_schema_candidate_masks_match_pinned_reference() ! {
+	fixture := os.join_path(@VMODROOT, 'tests', 'reference', 'json-schema.json')
+	spec := json2.decode[JsonSchemaReference](os.read_file(fixture)!)!
+	assert spec.reference == '1579b02545274244eb159d204218d8dfab37baf0'
+	assert spec.cases.len == 9
+	path := os.join_path(@VMODROOT, 'models', spec.file)
+	assert sha256.sum(os.read_bytes(path)!).hex() == spec.sha256
+	mut model := open_model(path)!
+	defer { model.close() or { panic(err) } }
+	size := model.tokenizer.tokens.len
+	for test in spec.cases {
+		mut grammar := model.new_json_schema_grammar(test.schema, GrammarOptions{})!
+		mut replay := []string{}
+		for step, frame in test.frames {
+			allowed := allowed_tokens(mut grammar, size)!
+			// See the GBNF fixture above for the upstream UTF-8 difference.
+			expected := frame.allowed.filter(it < 248 || it > 258)
+			assert allowed == expected, '${test.name} mask ${step} differs'
+			can_end := allowed.any(model.is_end(it))
+			if frame.next < 0 {
+				assert can_end
+			} else {
+				assert !can_end, '${test.name} accepted EOG before completing the replay'
+				replay << model.tokenizer.piece(frame.next)
+				grammar.accept(frame.next)!
+			}
+		}
+		assert replay.join('') == test.replay
+	}
+}
+
+fn test_json_schema_rejects_unrepresentable_or_invalid_constraints() {
+	for source in [
+		'false',
+		'null',
+		'{"properties":[]}',
+		'{"enum":[]}',
+		'{"type":"string","minLength":1.0}',
+		'{"type":"string","maxLength":2001}',
+		'{"type":"integer","minimum":1,"maximum":0}',
+		'{"items":{"type":"null"},"minItems":1,"maxItems":0}',
+		'{"pattern":"^(ab$"}',
+		r'{"$ref":"#/$defs/missing"}',
+		r'{"$ref":"https://example.com/schema"}',
+	] {
+		if _ := json_schema_to_grammar(source) {
+			assert false, 'accepted invalid schema ${source}'
+		}
+	}
+}
+
+fn test_json_schema_reference_cannot_recurse_before_consuming_input() ! {
+	source := json_schema_to_grammar(r'{"$ref":"#/$defs/cycle","$defs":{"cycle":{"$ref":"#/$defs/cycle"}}}')!
+	if _ := parse_grammar(source, 'root', none) {
+		assert false, 'accepted a left-recursive JSON Schema'
 	}
 }
 

@@ -47,6 +47,36 @@ LAZY_GRAMMARS = [
     ("lazy-token", 'root ::= <s> "X"', "root", "token", 1, ["!", "<s>", "X"]),
     ("lazy-word", 'root ::= "he!" [0-9]', "root", "word", "he!", ["a", " the", "!", "5"]),
 ]
+JSON_SCHEMAS = [
+    ("ordered-object", {
+        "properties": {"optional": {"type": "null"}, "id": {"type": "integer", "minimum": -12, "maximum": 21},
+                       "ok": {"const": True}},
+        "required": ["ok", "id"],
+    }, '{"id":-12,"ok":true,"optional":null}'),
+    ("optional-and-additional", {
+        "properties": {"kind": {"enum": ["a", "b"]}, "tag": {"type": "string", "maxLength": 2}},
+        "additionalProperties": {"type": "boolean"},
+    }, '{"tag":"J","other":false,"more":true}'),
+    ("recursive-reference", {
+        "$ref": "#/$defs/node", "$defs": {
+            "node": {"anyOf": [{"type": "null"}, {"type": "array", "items": {"$ref": "#/$defs/node"},
+                                                "minItems": 1, "maxItems": 2}]},
+        },
+    }, '[[null],null]'),
+    ("tuple-and-union", {
+        "prefixItems": [{"type": ["number", "null"]}, {"type": "string", "pattern": r"^(?:a|b)[0-9]{2}\.$"},
+                        {"type": "string", "format": "date"}],
+    }, '[1.2e-3,"a12.","2026-12-11"]'),
+    ("object-intersection", {
+        "allOf": [{"properties": {"x": {"const": 9007199254740993}}},
+                  {"anyOf": [{"properties": {"y": {"const": False}}}, {"properties": {"z": {"type": "boolean"}}}]}],
+    }, '{"x":9007199254740993,"z":true}'),
+    ("enum-intersection", {"allOf": [{"enum": ["a", "b", None]}, {"enum": ["b", "c", None]}]}, 'null'),
+    ("numeric-intersection", {"allOf": [{"type": "integer", "exclusiveMinimum": 9.8},
+                                       {"type": "integer", "exclusiveMaximum": 12}]}, '10'),
+    ("compound-constant", {"const": {"z": 1.0, "a": [None, False, '"']}}, '{"z":1.0,"a":[null,false,"\\""]}'),
+    ("unanchored-pattern", {"type": "string", "pattern": "123"}, '"abc"'),
+]
 
 
 def digest(path):
@@ -84,7 +114,7 @@ def main():
                                                                       "ngram-simple", "ngram-map", "ngram-mod",
                                                                       "ngram-cache", "dry", "dry-bpe", "adaptive",
                                                                       "infill", "infill-bpe", "infill-coder", "k-quants",
-                                                                      "iq4"],
+                                                                      "iq4", "json-schema"],
                         action="append")
     args = parser.parse_args()
     verify_checkout(args.checkout, parser)
@@ -105,13 +135,27 @@ def main():
             build_probe(args.checkout, libraries, "sampler_probe.c", sampler_probe)
             payload = dict(reference=REFERENCE, **json.loads(subprocess.check_output([sampler_probe])))
             (HERE / "samplers.json").write_text(json.dumps(payload, indent=2) + "\n", encoding="utf-8")
-        if not args.case or "grammar" in args.case:
+        if not args.case or {"grammar", "json-schema"}.intersection(args.case):
             grammar_probe = Path(directory) / "grammar_probe"
             build_probe(args.checkout, libraries, "grammar_probe.c", grammar_probe)
             _, file, sha256, _, _ = CASES[0]
             model = args.models / file
             if digest(model) != sha256:
                 parser.error(f"unexpected SHA-256 for {model}")
+        if not args.case or "json-schema" in args.case:
+            schema_probe = Path(directory) / "json_schema_probe"
+            build_probe(args.checkout, libraries, "json_schema_probe.cpp", schema_probe)
+            schema_cases = []
+            for name, source, replay in JSON_SCHEMAS:
+                schema = json.dumps(source, ensure_ascii=False, separators=(",", ":"))
+                grammar = subprocess.check_output([schema_probe, schema], text=True)
+                command = [grammar_probe, model, grammar, "root", "eager", "", *replay]
+                frames = json.loads(subprocess.check_output(command))
+                schema_cases.append(dict(name=name, schema=schema, replay=replay, frames=frames))
+            payload = dict(reference=REFERENCE, file=file, sha256=sha256, cases=schema_cases)
+            (HERE / "json-schema.json").write_text(json.dumps(payload, ensure_ascii=False, separators=(",", ":")) + "\n",
+                                                   encoding="utf-8")
+        if not args.case or "grammar" in args.case:
             grammar_cases = []
             for name, grammar, root, pieces in GRAMMARS:
                 frames = json.loads(subprocess.check_output([grammar_probe, model, grammar, root, "eager", "", *pieces]))

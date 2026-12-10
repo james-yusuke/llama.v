@@ -39,6 +39,13 @@ Once upon a time, there was a little girl named Lily. She loved to play outside 
 
 `--grammar-trigger-word TEXT` または `--grammar-trigger-token ID` を加えると、指定した文字列やトークンが生成されるまで文法の適用を待ちます。トリガー自体も文法に含めます。V API では `GrammarOptions` で指定できます。
 
+`--json-schema` または `--json-schema-file` は JSON Schema を GBNF に変換します。V では `model.new_json_schema_grammar` でサンプリングに制約を適用でき、`engine.json_schema_to_grammar` で GBNF のソースを取得できます。[対応している制約](docs/engine-parity.md#reproduce-the-reference)
+
+```sh
+./llama-v -m models/stories260K.gguf -n auto -p 'Output: ' \
+  --json-schema '{"properties":{"ok":{"const":true}},"required":["ok"]}'
+```
+
 Qwen3 系で `--thinking` を指定すると、`-p` の質問文から思考用のプロンプトを組み立てます。`--until-answer` は思考を有効にし、回答用の枠を確保します。`--until-answer` のデフォルトの生成モードは `auto` です。 [Qwen3.5 の実行例](models/README-ja.md#取得と実行)
 
 ## 埋め込み

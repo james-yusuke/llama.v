@@ -241,6 +241,13 @@ jobs:
           actual=$(./"$executable" -m models/stories260K.gguf -p 'Output: ' -n auto \
             --model-draft models/stories260K.gguf --grammar 'root ::= "{\"ok\":true}"' | tr -d '\r')
           test "$actual" = 'Output: {"ok":true}'
+          schema='{"type":"object","properties":{"ok":{"const":true}},"required":["ok"]}'
+          printf '%s\n' "$schema" > output-schema.json
+          schema_args=(-m models/stories260K.gguf -p 'Output: ' -n auto)
+          inline=$(./"$executable" "${schema_args[@]}" -j "$schema" | tr -d '\r')
+          from_file=$(./"$executable" "${schema_args[@]}" --json-schema-file output-schema.json | tr -d '\r')
+          test "$inline" = "$from_file"
+          jq -e '. == {"ok":true}' <<< "${inline#Output: }"
           actual=$(./"$executable" -m models/stories260K.gguf -p 'Once upon a time' -n auto \
             --grammar 'root ::= " girl!"' --grammar-trigger-word ' girl' | tr -d '\r')
           test "$actual" = 'Once upon a time, there was a little girl!'

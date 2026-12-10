@@ -23,6 +23,8 @@ const usage = 'Usage: llama-v -m MODEL.gguf [options]
 ' + sampler_usage + '
       --grammar GBNF    Constrain generated tokens with a GBNF grammar
       --grammar-file PATH Read the grammar from a file
+  -j, --json-schema JSON Constrain generation with a JSON Schema
+ -jf, --json-schema-file PATH Read the JSON Schema from a file
       --grammar-root RULE Start rule (default: root)
       --grammar-trigger-token ID   Apply the grammar from this token
       --grammar-trigger-word TEXT  Apply the grammar from this literal text
@@ -78,6 +80,8 @@ mut:
 	until_answer   bool
 	grammar        ?string
 	grammar_file   ?string
+	schema         ?string
+	schema_file    ?string
 	grammar_root   string = 'root'
 	triggers       engine.GrammarOptions
 	embedding      bool
@@ -149,6 +153,7 @@ fn parse_options(args []string) !Options {
 			'--adaptive-target', '--adaptive-decay',
 			'--grammar', '--grammar-file', '--grammar-root', '--grammar-trigger-token',
 			'--grammar-trigger-word',
+			'-j', '--json-schema', '-jf', '--json-schema-file',
 			'--pooling', '--embd-normalize', '--lora', '--lora-scaled', '--control-vector',
 			'--control-vector-scaled',
 			'--backend', '--model-draft', '-md', '--spec-draft-model', '--spec-draft-n-max',
@@ -278,6 +283,8 @@ fn parse_options(args []string) !Options {
 					}
 					'--grammar' { opts.grammar = value }
 					'--grammar-file' { opts.grammar_file = value }
+					'-j', '--json-schema' { opts.schema = value }
+					'-jf', '--json-schema-file' { opts.schema_file = value }
 					'--grammar-root' { opts.grammar_root = value }
 					'--grammar-trigger-token' {
 						opts.triggers.trigger_tokens << int(strconv.parse_uint(value, 10, 31)!)
@@ -316,12 +323,13 @@ fn parse_options(args []string) !Options {
 	if (opts.lookup_static != '' || opts.lookup_dynamic != '') && 'ngram-cache' !in opts.spec_types {
 		return error('lookup cache paths require --spec-type ngram-cache')
 	}
-	if opts.grammar != none && opts.grammar_file != none {
-		return error('use only one of --grammar and --grammar-file')
+	constraints := [opts.grammar, opts.grammar_file, opts.schema, opts.schema_file].filter(it != none).len
+	if constraints > 1 {
+		return error('use only one of --grammar, --grammar-file, --json-schema and --json-schema-file')
 	}
-	if opts.grammar == none && opts.grammar_file == none
+	if constraints == 0
 		&& (opts.triggers.trigger_tokens.len > 0 || opts.triggers.trigger_words.len > 0) {
-		return error('grammar triggers require --grammar or --grammar-file')
+		return error('grammar triggers require a grammar or JSON Schema')
 	}
 	return opts
 }
@@ -373,6 +381,11 @@ fn run(opts Options) ! {
 		model.new_grammar(source, opts.grammar_root, opts.triggers)!
 	} else if path := opts.grammar_file {
 		model.new_grammar(os.read_file(path)!, opts.grammar_root, opts.triggers)!
+	} else if schema := opts.schema {
+		model.new_grammar(engine.json_schema_to_grammar(schema)!, opts.grammar_root, opts.triggers)!
+	} else if path := opts.schema_file {
+		model.new_grammar(engine.json_schema_to_grammar(os.read_file(path)!)!, opts.grammar_root,
+			opts.triggers)!
 	} else {
 		&engine.Grammar(unsafe { nil })
 	}

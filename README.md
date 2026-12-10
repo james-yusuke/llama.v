@@ -39,6 +39,13 @@ Use `--grammar` or `--grammar-file` to constrain the generated continuation with
 
 Add `--grammar-trigger-word TEXT` or `--grammar-trigger-token ID` to defer the constraint until a literal string or token occurs in the generated continuation. The grammar starts at the trigger itself. The V API accepts the same triggers through `GrammarOptions`.
 
+The `--json-schema` and `--json-schema-file` options convert a JSON Schema to GBNF. In V, use `model.new_json_schema_grammar` to constrain sampling or `engine.json_schema_to_grammar` to get the GBNF source. [Supported schema constraints](docs/engine-parity.md#reproduce-the-reference)
+
+```sh
+./llama-v -m models/stories260K.gguf -n auto -p 'Output: ' \
+  --json-schema '{"properties":{"ok":{"const":true}},"required":["ok"]}'
+```
+
 For Qwen3-family models, `--thinking` formats a plain question as a thinking turn. `--until-answer` enables thinking, reserves room for the answer, and defaults to automatic generation. [Qwen3.5 example](models/README.md#download-and-run)
 
 ## Embeddings

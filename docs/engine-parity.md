@@ -29,7 +29,7 @@ to compare the inventory with a clean checkout of the baseline revision.
 | Model loading and inference | Supported text models and weights listed above | Exercise the pinned GGUF versions, tensor kinds, tokenizer families and inference architectures. Compare token IDs, end conditions, tensor operations and fixed-sequence logits. |
 | Batches and sequences | Selected logit positions, interleaved sequences with independent caches, and whole-prefix copy between sequence slots. Tests compare with standalone contexts. | Verify range removal, position shifts and cache sharing for common prefixes where upstream supports them. |
 | State save and restore | V snapshots include the position, final logits, F32 KV cache and recurrent state. A batch context can save and restore one sequence independently. | Compare additional state types and upstream sequence operations as they are ported. |
-| Sampling and constraints | Greedy and seeded CPU distribution, Mirostat v1/v2, adaptive-p, configurable order, logit bias, repeat/frequency/presence and DRY penalties, top-n-sigma, top-k, typical, top-p, min-p, XTC, infill, and static and dynamic temperature. GBNF constrains generated tokens eagerly or after a token or literal trigger. Pinned comparisons check seeded selections, adaptive-p feedback, DRY logits, infill candidates, grammar masks and EOG. | Port backend sampling, regular-expression grammar triggers and JSON Schema conversion. Expand grammar parity to further vocabularies and grammars. |
+| Sampling and constraints | Greedy and seeded CPU distribution, Mirostat v1/v2, adaptive-p, configurable order, logit bias, repeat/frequency/presence and DRY penalties, top-n-sigma, top-k, typical, top-p, min-p, XTC, infill, and static and dynamic temperature. GBNF constrains generated tokens eagerly or after a token or literal trigger. JSON Schema converts to the same GBNF engine. Pinned comparisons check sampler traces, grammar and schema masks, and EOG. | Port backend sampling and regular-expression grammar triggers. Expand schema comparison to regex edge cases, one-sided integer limits, numeric constant spellings, overlapping `allOf` properties and further vocabularies. |
 | Adapters and embeddings | GGUF LoRA with token embedding, dense and routed expert weights, adapter switching with a populated cache, and aLoRA invocation matching. GGUF control vectors support scales, inclusive layer ranges and switching on an existing cache. Token embeddings support mean, CLS and last-token pooling. | Check adapters across more model architectures and port encoders and reranker pooling. |
 | Speculative decoding | Separate GGUF models propose greedy or probabilistic tokens. Token history proposals support `ngram-simple`, `ngram-map-k`, `ngram-map-k4v`, shared-index `ngram-mod`, and `ngram-cache` with pinned-format file persistence. Tests compare proposals, rejection, EOG, grammar and continuation after cache rollback. | Port model-specific draft architectures and compare their acceptance, rollback, and logits. |
 | Image and audio inference | Pending | Compare preprocessing, projected inputs, text token IDs and logits for the pinned multimodal architectures. [Multimodal support](https://github.com/ggml-org/llama.cpp/blob/v1.1.1/docs/multimodal.md) |
@@ -120,6 +120,16 @@ malformed UTF-8 prefixes including leading bytes F5–FF, which the pinned
 grammar can allow in negated character ranges.
 The CLI applies eager GBNF before the other sampler stages.
 [Pinned GBNF reference](https://github.com/ggml-org/llama.cpp/blob/v1.1.1/grammars/README.md)
+
+Use `--case json-schema` to regenerate the schema fixture on `stories260K`.
+It compares candidate masks and EOG for ordered objects, typed extra
+properties, recursive local references, tuples, unions, anchored patterns,
+string formats, constants and supported intersections. Object output lists
+required properties in schema declaration order, followed by optional
+properties and then extra properties. Declaring `properties` closes the
+object by default. The converter warns when a pattern falls back to an
+unconstrained JSON string. Invalid or empty ranges and counts above the V
+grammar repetition limit report an error. [Pinned schema converter](https://github.com/ggml-org/llama.cpp/blob/v1.1.1/common/json-schema-to-grammar.cpp)
 
 Use `--case embeddings` to regenerate the raw per-token and pooled embedding
 fixture for the bundled model. Each component must pass
