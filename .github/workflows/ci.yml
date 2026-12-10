@@ -79,14 +79,15 @@ jobs:
       - name: Install locked dependencies
         run: |
           # The lockfile already records the Git sources and exact revisions.
+          # Native Windows jq can emit CRLF even when invoked from Git Bash.
           jq -er '.modules | to_entries[] | [.key, .value.url, .value.revision] | @tsv' \
-            v.mod.lock > "$BUILD_TEMP/dependencies.tsv"
+            v.mod.lock | tr -d '\r' > "$BUILD_TEMP/dependencies.tsv"
           while IFS=$'\t' read -r module source revision; do
             directory="$VMODULES/$module"
             git init --quiet "$directory"
             git -C "$directory" fetch --depth=1 -- "$source" "$revision"
             git -C "$directory" checkout --quiet --detach FETCH_HEAD
-            test "$(git -C "$directory" rev-parse HEAD)" = "$revision"
+            test "$(git -C "$directory" rev-parse HEAD | tr -d '\r')" = "$revision"
             git -C "$directory" submodule update --init --recursive --depth 1
           done < "$BUILD_TEMP/dependencies.tsv"
 
