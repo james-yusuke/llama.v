@@ -177,6 +177,10 @@ jobs:
           adapter="$PWD/tests/reference/adapters/stories-lora-a.gguf"
           control_a="$PWD/tests/reference/adapters/stories-control-a.gguf"
           control_b="$PWD/tests/reference/adapters/stories-control-b.gguf"
+          if [[ "$RUNNER_OS" == Windows ]]; then
+            # Git Bash leaves a PATH:SCALE argument in Unix path syntax.
+            control_b=$(cygpath -am "$control_b")
+          fi
           mkdir -p "$BUILD_TEMP/smoke"
           tar -xzf "dist/$name.tar.gz" -C "$BUILD_TEMP/smoke"
           cd "$BUILD_TEMP/smoke/$name"
