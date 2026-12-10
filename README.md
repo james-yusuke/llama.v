@@ -22,6 +22,13 @@ Once upon a time, there was a little girl named Lily. She loved to play outside 
 
 For example, add `--top-k 40 --top-p 0.95 --min-p 0.05` to a seeded run to narrow its candidate set. Use `--samplers 'penalties;top-k;top-p;min-p;temperature'` to select the order. The default temperature is zero. The V `engine.new_sampler` API supports the same stages and keeps the seed and accepted token history per sampler.
 
+Use `--grammar` or `--grammar-file` to constrain the generated continuation with GBNF. The start rule defaults to `root` and can be selected with `--grammar-root`. The V API exposes the same constraint through `model.new_grammar`.
+
+```sh
+./llama-v -m models/stories260K.gguf -n auto -p 'Output: ' \
+  --grammar 'root ::= "{\"ok\":true}"'
+```
+
 For Qwen3-family models, `--thinking` formats a plain question as a thinking turn. `--until-answer` enables thinking, reserves room for the answer, and defaults to automatic generation. [Qwen3.5 example](models/README.md#download-and-run)
 
 ## Run on GPU

@@ -17,6 +17,9 @@ const usage = 'Usage: llama-v -m MODEL.gguf [options]
       --temp T          Sampling temperature (default: 0, greedy)
       --seed N          Sampling seed (default: random)
 ' + sampler_usage + '
+      --grammar GBNF    Constrain generated tokens with a GBNF grammar
+      --grammar-file PATH Read the grammar from a file
+      --grammar-root RULE Start rule (default: root)
       --backend NAME    Use cpu (default), vulkan, or cuda for matrix-vector products
       --gpu             Use the built-in GPU backend (Vulkan takes priority)
       --model-budget-mib N       Total mapped GGUF size (default: 12288)
@@ -38,6 +41,9 @@ mut:
 	help         bool
 	thinking     bool
 	until_answer bool
+	grammar      ?string
+	grammar_file ?string
+	grammar_root string = 'root'
 }
 
 fn budget_bytes(flag string, value string) !u64 {
@@ -67,6 +73,7 @@ fn parse_options(args []string) !Options {
 			'--dynatemp-range',
 			'--dynatemp-exp', '--repeat-last-n', '--repeat-penalty', '--frequency-penalty',
 			'--presence-penalty', '--samplers', '--logit-bias',
+			'--grammar', '--grammar-file', '--grammar-root',
 			'--backend', '--model-budget-mib', '--host-weight-budget-mib',
 			'--gpu-budget-mib', '--cache-budget-mib' {
 				i++
@@ -91,6 +98,9 @@ fn parse_options(args []string) !Options {
 						}
 					}
 					'--backend' { opts.engine.backend = engine.parse_backend(value)! }
+					'--grammar' { opts.grammar = value }
+					'--grammar-file' { opts.grammar_file = value }
+					'--grammar-root' { opts.grammar_root = value }
 					'--model-budget-mib' { opts.engine.max_model_bytes = budget_bytes(arg, value)! }
 					'--host-weight-budget-mib' {
 						opts.engine.max_decoded_weight_bytes = budget_bytes(arg, value)!
@@ -108,6 +118,9 @@ fn parse_options(args []string) !Options {
 	if opts.model == '' {
 		return error('specify a model with --model')
 	}
+	if opts.grammar != none && opts.grammar_file != none {
+		return error('use only one of --grammar and --grammar-file')
+	}
 	return opts
 }
 
@@ -115,6 +128,13 @@ fn run(opts Options) ! {
 	mut model := engine.open_model(opts.model, opts.engine)!
 	defer {
 		model.close() or { eprintln('llama-v: ${err}') }
+	}
+	mut grammar := if source := opts.grammar {
+		model.new_grammar(source, opts.grammar_root)!
+	} else if path := opts.grammar_file {
+		model.new_grammar(os.read_file(path)!, opts.grammar_root)!
+	} else {
+		&engine.Grammar(unsafe { nil })
 	}
 	prompt_text := prepare_prompt(opts.prompt, model.architecture(), opts.thinking || opts.until_answer)!
 	mut context := if opts.context == 0 { model.context_limit() } else { opts.context }
@@ -173,6 +193,9 @@ fn run(opts Options) ! {
 		mut id := if closing_index >= 0 {
 			closing[closing_index]
 		} else {
+			if !isnil(grammar) {
+				grammar.apply(mut logits)!
+			}
 			sampler.sample(logits)!
 		}
 		if closing_index == -1 && model.is_end(id) {
@@ -182,6 +205,9 @@ fn run(opts Options) ! {
 			}
 			closing_index = 0
 			id = closing[0]
+		}
+		if !isnil(grammar) {
+			grammar.accept(id)!
 		}
 		piece := model.token_piece(id)
 		mut visible := piece

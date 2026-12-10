@@ -24,7 +24,7 @@ backend, inputs and numerical tolerance for each check. [Inference API](https://
 | Model loading and inference | Supported text models and weights listed above | Exercise the pinned GGUF versions, tensor kinds, tokenizer families and inference architectures. Compare token IDs, end conditions, tensor operations and fixed-sequence logits. |
 | Batches and sequences | Selected logit positions, interleaved sequences with independent caches, and whole-prefix copy between sequence slots. Tests compare with standalone contexts. | Verify range removal, position shifts and cache sharing for common prefixes where upstream supports them. |
 | State save and restore | V snapshots include the position, final logits, F32 KV cache and recurrent state. A batch context can save and restore one sequence independently. | Compare additional state types and upstream sequence operations as they are ported. |
-| Sampling and constraints | Greedy and seeded CPU distribution, configurable order, logit bias, repeat/frequency/presence penalties, top-n-sigma, top-k, typical, top-p, min-p, XTC, and static and dynamic temperature. Pinned comparisons cover ordered candidates, probabilities, seeded selections, reset, and history eviction on synthetic logits. | Port the remaining sampler stages and backend sampling. Compare grammar acceptance, lazy triggers and end-of-generation behavior. |
+| Sampling and constraints | Greedy and seeded CPU distribution, configurable order, logit bias, repeat/frequency/presence penalties, top-n-sigma, top-k, typical, top-p, min-p, XTC, and static and dynamic temperature. Eager GBNF constrains generated tokens and controls EOG acceptance. Pinned comparisons check seeded selections and grammar masks. | Port the remaining sampler stages, backend sampling, lazy grammar triggers and JSON Schema conversion. Expand grammar parity to further vocabularies and grammars. |
 | Adapters and embeddings | Pending | Compare LoRA scaling, adapter combinations, token and pooled embeddings, and embedding normalization. |
 | Speculative decoding | Pending | Compare verified continuations, accepted tokens and target state after draft rollback. |
 | Image and audio inference | Pending | Compare preprocessing, projected inputs, text token IDs and logits for the pinned multimodal architectures. [Multimodal support](https://github.com/ggml-org/llama.cpp/blob/v1.1.1/docs/multimodal.md) |
@@ -68,6 +68,7 @@ LLAMA_V_EXTENDED_PARITY=1 v -prod engine/reference_test.v
 LLAMA_V_LLAMA32_PARITY=1 v -prod engine/reference_test.v
 LLAMA_V_LFM2_PARITY=1 v -prod engine/reference_test.v
 v -prod engine/sampler_reference_test.v
+v -prod engine/grammar_reference_test.v
 ```
 
 Use `--case stories` when regenerating the bundled fixture alone. For the
@@ -79,6 +80,14 @@ Use `--case samplers` to regenerate the sampler fixture without loading a GGUF.
 It records seven traces from the pinned CPU sampler. Equal logits use ascending
 token IDs in the V stage sorts for deterministic ties. The CLI retains its
 zero-temperature default, and seeded runs use the 32-bit MT19937 stream.
+
+Use `--case grammar` to regenerate the GBNF fixture on `stories260K`. It compares
+full vocabulary masks after each accepted token in four grammars, covering
+recursion, bounded repetition, Unicode split across tokens, whole-token rules
+and EOG. The V grammar rejects malformed UTF-8 prefixes including leading
+bytes F5–FF, which the pinned grammar can allow in negated character ranges.
+The CLI applies eager GBNF before the other sampler stages.
+[Pinned GBNF reference](https://github.com/ggml-org/llama.cpp/blob/v1.1.1/grammars/README.md)
 
 ## Baseline observations
 

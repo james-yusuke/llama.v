@@ -22,6 +22,13 @@ Once upon a time, there was a little girl named Lily. She loved to play outside 
 
 シード付き実行に `--top-k 40 --top-p 0.95 --min-p 0.05` を加えると候補を絞れます。`--samplers 'penalties;top-k;top-p;min-p;temperature'` で適用順を指定できます。温度の既定値は 0 です。V の `engine.new_sampler` でも同じ処理を使え、シードと受け入れたトークンの履歴をサンプラーごとに保持します。
 
+`--grammar` または `--grammar-file` を指定すると、生成部分に GBNF 文法を適用できます。開始ルールは既定で `root` です。`--grammar-root` で変更できます。V API からは `model.new_grammar` で利用できます。
+
+```sh
+./llama-v -m models/stories260K.gguf -n auto -p 'Output: ' \
+  --grammar 'root ::= "{\"ok\":true}"'
+```
+
 Qwen3 系で `--thinking` を指定すると、`-p` の質問文から思考用のプロンプトを組み立てます。`--until-answer` は思考を有効にし、回答用の枠を確保します。`--until-answer` のデフォルトの生成モードは `auto` です。 [Qwen3.5 の実行例](models/README-ja.md#取得と実行)
 
 ## GPU で実行

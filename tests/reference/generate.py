@@ -21,6 +21,13 @@ CASES = [
     ("lfm2", "LFM2-350M-Q4_0.gguf", "8e3ebc1c608dc8683adf8c3b3e6a40e2f4eab22aa33b908bff2ac03a1c16d796",
      "<|im_start|>user\nWhat is 2+2?<|im_end|>\n<|im_start|>assistant\n", 128),
 ]
+GRAMMARS = [
+    ("recursive", 'root ::= "[" entry ("," entry){0,2} "]"\nentry ::= root | [0-9]\n',
+     "root", ["[", "[", "2", "]", ",", "3", "]"]),
+    ("unicode", r'word ::= [\u3041-\u3096] [^x-z]?', "word", [b"\xe3", b"\x81", b"\x82", "!"]),
+    ("mixed", 'root ::= "a" <s> | <[100]> "b"\n', "root", ["a", "b"]),
+    ("token-after-character", 'root ::= "a" <s>\n', "root", ["a", "<s>"]),
+]
 
 
 def digest(path):
@@ -42,7 +49,7 @@ def main():
     parser.add_argument("checkout", type=Path)
     parser.add_argument("build", type=Path)
     parser.add_argument("--models", type=Path, default=HERE.parent.parent / "models")
-    parser.add_argument("--case", choices=[case[0] for case in CASES] + ["samplers"], action="append")
+    parser.add_argument("--case", choices=[case[0] for case in CASES] + ["samplers", "grammar"], action="append")
     args = parser.parse_args()
     sha = subprocess.check_output(["git", "-C", args.checkout, "rev-parse", "HEAD"], text=True).strip()
     if sha != REFERENCE:
@@ -56,6 +63,20 @@ def main():
             build_probe(args.checkout, libraries, "sampler_probe.c", sampler_probe)
             payload = dict(reference=REFERENCE, **json.loads(subprocess.check_output([sampler_probe])))
             (HERE / "samplers.json").write_text(json.dumps(payload, indent=2) + "\n", encoding="utf-8")
+        if not args.case or "grammar" in args.case:
+            grammar_probe = Path(directory) / "grammar_probe"
+            build_probe(args.checkout, libraries, "grammar_probe.c", grammar_probe)
+            _, file, sha256, _, _ = CASES[0]
+            model = args.models / file
+            if digest(model) != sha256:
+                parser.error(f"unexpected SHA-256 for {model}")
+            grammar_cases = []
+            for name, grammar, root, pieces in GRAMMARS:
+                frames = json.loads(subprocess.check_output([grammar_probe, model, grammar, root, *pieces]))
+                grammar_cases.append(dict(name=name, grammar=grammar, root=root, frames=frames))
+            payload = dict(reference=REFERENCE, file=file, sha256=sha256, cases=grammar_cases)
+            (HERE / "grammar.json").write_text(json.dumps(payload, ensure_ascii=False, indent=2) + "\n",
+                                               encoding="utf-8")
         model_cases = [case for case in CASES if not args.case or case[0] in args.case]
         if not model_cases:
             return

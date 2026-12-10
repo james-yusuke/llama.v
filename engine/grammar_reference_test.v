@@ -1,0 +1,114 @@
+module engine
+
+import crypto.sha256
+import json2
+import math
+import os
+
+struct GrammarReferenceFrame {
+	allowed []int
+	next    int
+}
+
+struct GrammarReferenceCase {
+	name    string
+	grammar string
+	root    string
+	frames  []GrammarReferenceFrame
+}
+
+struct GrammarReference {
+	reference string
+	file      string
+	sha256    string
+	cases     []GrammarReferenceCase
+}
+
+fn allowed_tokens(mut grammar Grammar, size int) ![]int {
+	mut logits := []f32{len: size, init: f32(1)}
+	grammar.apply(mut logits)!
+	mut allowed := []int{}
+	for id, logit in logits {
+		if logit == 1 {
+			allowed << id
+		} else {
+			assert math.is_inf(logit, -1)
+		}
+	}
+	return allowed
+}
+
+fn test_grammar_candidate_masks_match_pinned_reference() ! {
+	fixture := os.join_path(@VMODROOT, 'tests', 'reference', 'grammar.json')
+	spec := json2.decode[GrammarReference](os.read_file(fixture)!)!
+	assert spec.reference == '1579b02545274244eb159d204218d8dfab37baf0'
+	assert spec.cases.len == 4
+	path := os.join_path(@VMODROOT, 'models', spec.file)
+	bytes := os.read_bytes(path)!
+	assert sha256.sum(bytes).hex() == spec.sha256
+	mut model := open_model(path)!
+	defer { model.close() or { panic(err) } }
+	size := model.tokenizer.tokens.len
+	for test in spec.cases {
+		mut grammar := model.new_grammar(test.grammar, test.root)!
+		for step, frame in test.frames {
+			allowed := allowed_tokens(mut grammar, size)!
+			if test.name == 'unicode' && step == 3 {
+				// Upstream allows F5–FF as the start of a four-byte character.
+				// These byte fallback IDs cannot start a valid UTF-8 scalar.
+				invalid_leads := frame.allowed.filter(it >= 248 && it <= 258)
+				assert invalid_leads == [248, 249, 250, 251, 252, 253, 254, 255, 256, 257, 258]
+				assert allowed == frame.allowed.filter(it < 248 || it > 258)
+			} else {
+				assert allowed == frame.allowed, '${test.name} mask ${step} differs'
+			}
+			if frame.next >= 0 {
+				grammar.accept(frame.next)!
+			}
+		}
+		grammar.reset()
+		initial := allowed_tokens(mut grammar, size)!
+		assert initial == test.frames[0].allowed
+	}
+}
+
+fn test_gbnf_rejects_invalid_grammars() {
+	for source in ['root ::= missing', 'root ::= [z-a]', 'root ::= "a"{3,2}', 'root ::= "a"{2001}',
+		'root ::= root "a" | "x"', 'root ::= opt root | "z"\nopt ::= ""', 'root ::= "\\uD800"',
+		'root ::= "end" trailing\nnext ::= "b"', 'another ::= "x"', 'root ::= "x"\x00root ::= "y"',
+		'root ::= <[7-4]>', 'root ::= ("a"?){2000}', 'root ::= "a"{100}{100}'] {
+		if _ := parse_grammar(source, 'root', none) {
+			assert false, 'accepted invalid grammar ${source}'
+		}
+	}
+}
+
+fn test_gbnf_rejected_token_keeps_utf8_and_parse_state() ! {
+	program := parse_grammar('root ::= "😀" .', 'root', none)!
+	pieces := [[u8(0xf0), 0x9f].bytestr(), [u8(0x98), 0x80].bytestr(), '!', '😀?',
+		[u8(0x98), 0x81].bytestr(), [u8(0xf4), 0x90].bytestr(), '']
+	mut vocab := []GrammarToken{}
+	for id, piece in pieces {
+		vocab << GrammarToken{ id: id, piece: piece, end: id == pieces.len - 1 }
+	}
+	mut grammar := new_grammar(program, vocab)
+	mut allowed := allowed_tokens(mut grammar, pieces.len)!
+	assert allowed == [0, 3]
+	grammar.accept(0)!
+	if _ := grammar.accept(4) {
+		assert false, 'accepted the wrong partial character'
+	}
+	allowed = allowed_tokens(mut grammar, pieces.len)!
+	assert allowed == [1]
+	grammar.accept(1)!
+	allowed = allowed_tokens(mut grammar, pieces.len)!
+	assert allowed == [0, 2]
+	grammar.accept(2)!
+	allowed = allowed_tokens(mut grammar, pieces.len)!
+	assert allowed == [6]
+	grammar.accept(6)!
+	grammar.reset()
+	grammar.accept(3)!
+	allowed = allowed_tokens(mut grammar, pieces.len)!
+	assert allowed == [6]
+}

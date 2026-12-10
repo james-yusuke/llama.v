@@ -175,6 +175,9 @@ jobs:
             printf 'Expected: %s\nActual: %s\n' "$expected" "$actual" >&2
             exit 1
           fi
+          actual=$(./"$executable" -m models/stories260K.gguf -p 'Output: ' -n auto \
+            --grammar 'root ::= "{\"ok\":true}"' | tr -d '\r')
+          test "$actual" = 'Output: {"ok":true}'
           if [[ "$BACKEND" == cuda ]]; then
             # Validate selection even on runners without an NVIDIA driver or device.
             if actual=$(./"$executable" --backend cuda "${args[@]}" 2> cuda.log | tr -d '\r'); then
