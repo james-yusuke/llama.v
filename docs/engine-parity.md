@@ -9,8 +9,8 @@ while the shipped engine uses V, VTL/VSL and the platform GPU drivers.
 | --- | --- |
 | Model loading | Little-endian GGUF v2/v3 with 64-bit tensor offsets and sharded files. Tests check missing shards, metadata mismatches, duplicate names, range errors and offsets above 4 GiB. Mapped files, decoded weights, GPU weights and caches have configurable byte budgets. |
 | Model architectures | Llama, Qwen2, Qwen3, Qwen3 MoE, Qwen3.5 text, GPT-2, and dense causal LFM2. |
-| Weights | F32, F16, BF16, Q4_0, Q4_1, Q5_0, Q5_1, Q8_0, Q4_K, Q5_K and Q6_K. F16 and BF16 weights use F32 projection storage. Q4_K, Q5_K and Q6_K projections apply Q8_K activation rounding before dispatch. |
-| Tokenization | SentencePiece-style Llama and byte-level BPE, including Llama 3 and GPT-2. End-of-generation IDs match the six reference fixtures. |
+| Weights | F32, F16, BF16, Q4_0, Q4_1, Q5_0, Q5_1, Q8_0, Q2_K, Q3_K, Q4_K, Q5_K and Q6_K. F16 and BF16 weights use F32 projection storage. K-quant projections round activations to Q8_K. The CPU uses integer inner products for Q2_K and Q3_K. |
+| Tokenization | SentencePiece-style Llama and byte-level BPE, including Llama 3 and GPT-2. End-of-generation IDs match the recorded model fixtures. |
 | Inference state | V contexts keep a dense F32 KV cache and recurrent state for Qwen3.5 and LFM2. Batch contexts keep separate caches and positions per sequence. |
 
 ## Completion checks
@@ -43,7 +43,7 @@ it with the CPU reference. [Pinned backend list](https://github.com/ggml-org/lla
 | Backend | Build and package | Inference |
 | --- | --- | --- |
 | CPU | Linux and macOS CPU packages, plus CPU tests in the Windows CUDA build | Bundled F32 comparison on CI and extended reference fixtures on Apple Silicon |
-| Vulkan | Linux and macOS Vulkan packages | Packed and dense projections on Apple M4 with MoltenVK |
+| Vulkan | Linux and macOS Vulkan packages | Software projection and bundled-model CI on Mesa Lavapipe. Hardware projection and inference on Apple M4 with MoltenVK. |
 | CUDA | Windows CUDA package and embedded PTX | NVIDIA device verification pending |
 | Metal | Apple Silicon Metal package and embedded projection shader | Apple M4 dense and packed projections, with fixed-sequence inference fixtures for stories260K, Qwen3.5-0.8B, Loggenix MoE, Llama 3.2 1B and LFM2-350M |
 | BLAS, CANN, ET, HIP, HRX, MUSA, OpenCL, OpenVINO, RPC, SYCL, VirtGPU, WebGPU, Hexagon, zDNN, ZenDNN | Pending | Pending |
@@ -248,7 +248,9 @@ infill tokens that produce `return a + b`, and the following EOG token.
 | Loggenix MoE Q8_0 | Exact | 4/4 | EOG exact. Maximum observed logit error 0.0983. |
 | Llama 3.2 1B Instruct Q4_0 | Exact | 6/6 | EOG exact. Maximum observed logit error 0.2014. |
 | LFM2-350M Q4_0 | Exact | 4/4 | EOG exact. Maximum observed logit error 0.2366. |
-| DistilGPT2 Q4_K_S | Exact | 4/4 | EOG exact. Maximum observed logit error 0.8920. |
+| DistilGPT2 Q4_K_S | Exact | 4/4 | EOG exact. Maximum observed logit error 1.1550. |
+| DistilGPT2 Q2_K | Exact | 4/4 | EOG exact. Maximum observed logit error 0.000016. |
+| DistilGPT2 Q3_K_S | Exact | 3/4 | EOG exact. Maximum observed logit error 0.9039. |
 
 `stories260K` converted to BF16 with the pinned `llama-quantize` matched all
 eight reference greedy IDs on Apple M4 CPU. The maximum observed logit error
@@ -259,15 +261,33 @@ logit errors of 0.1303 and 0.1019, and generated the same text with Vulkan.
 Using the same dequantized F32 Qwen3.5 weights in both engines reduced the
 maximum observed error from 2.797 to 0.0000343 after the partial RoPE correction.
 
-Use `--case gpt2` and `LLAMA_V_GPT2_PARITY=1` to regenerate and replay the
-DistilGPT2 fixture. It exercises learned position embeddings, LayerNorm,
-fused QKV and approximate GELU. On Apple M4, the maximum sampled logit error
-was 0.8671 with Vulkan and 0.8746 with Metal. Both backends matched all four
-greedy IDs. Before Q8_K activation rounding, the CPU matched two out of
-four IDs on the same input. [Pinned GPT-2 graph](https://github.com/ggml-org/llama.cpp/blob/1579b02545274244eb159d204218d8dfab37baf0/src/models/gpt2.cpp)
+Use `--case gpt2` and `LLAMA_V_GPT2_PARITY=1` for the Q4_K_S DistilGPT2
+fixture. It exercises learned position embeddings, LayerNorm, fused QKV and
+GELU. The pinned CPU GELU rounds inputs and outputs to binary16 inside
+the range from -10 to 10. The V implementation applies the same rounding.
+[Pinned GPT-2 graph](https://github.com/ggml-org/llama.cpp/blob/1579b02545274244eb159d204218d8dfab37baf0/src/models/gpt2.cpp) · [Pinned GELU kernel](https://github.com/ggml-org/llama.cpp/blob/1579b02545274244eb159d204218d8dfab37baf0/ggml/src/ggml-cpu/vec.h#L1029)
 
-The bundled case gates CI. The extended cases require exact prompt, EOG and
-greedy IDs for the recorded sequences. Their maximum logit error limits are
-1.25 for Qwen3.5 Q4_0, 0.15 for Loggenix Q8_0, 0.30 for Llama 3.2 Q4_0, and
-0.35 for LFM2 Q4_0, and 1.0 for DistilGPT2 Q4_K_S.
+Use `--case k-quants --case gpt2-q2-k --case gpt2-q3-k` to regenerate the
+tensor fixture and the two DistilGPT2 replays. The tensor fixture compares
+dequantization and 9 × 768 projections against the pinned GGML CPU library,
+including its Q8_K activation dot product. Run the model comparisons with
+`LLAMA_V_K_QUANT_PARITY=1`. On Apple M4 the fixed token sequences produced
+these maximum sampled logit errors and greedy ID matches.
+
+| Weights | CPU error and IDs | Vulkan error and IDs | Metal error and IDs |
+| --- | --- | --- | --- |
+| Q4_K_S | 1.1550 · 4/4 | 1.0774 · 4/4 | 1.1586 · 4/4 |
+| Q2_K | 0.000016 · 4/4 | 0.000012 · 4/4 | 0.000010 · 4/4 |
+| Q3_K_S | 0.9039 · 3/4 | 0.000031 · 4/4 | 0.9230 · 2/4 |
+
+Q3_K_S still changes near-tied greedy selections on CPU and Metal. The
+regression fixture checks their logits on the fixed upstream token sequence
+and records how many greedy choices differ. CUDA device verification remains
+pending.
+
+The bundled case gates CI. The extended cases require exact prompt and EOG
+IDs. They also require exact greedy IDs outside the known Q3_K_S differences.
+The maximum logit error limits are 1.25 for Qwen3.5 Q4_0, 0.15 for Loggenix Q8_0,
+0.30 for Llama 3.2 Q4_0, and 0.35 for LFM2 Q4_0. The limits for DistilGPT2
+Q4_K_S, Q2_K and Q3_K_S are 1.25, 0.01 and 1.1 respectively.
 [Upstream license](../licenses/llama.cpp.txt)

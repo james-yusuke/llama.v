@@ -49,13 +49,79 @@ fn (block LinearQuantBlock) weight(data []u8, lane int) f32 {
 	return block.scale * f32(value) + block.bias
 }
 
-// K-quants store eight groups of 32 values in each 256-value block.
+// Q2_K and Q3_K apply per-group scales over 16 consecutive values.
+struct SmallKGroup {
+	scale     int
+	minimum   int
+	quants    int
+	shift     int
+	signs     int
+	sign_mask u8
+}
+
+@[direct_array_access; inline]
+fn small_k_group(data []u8, start int, kind WeightKind, group int) SmallKGroup {
+	lane := group % 2 * 16
+	plane := group / 2
+	quants := start + group / 8 * 32 + lane
+	shift := 2 * (plane % 4)
+	if kind == .q2_k {
+		scales := data[start + group]
+		return SmallKGroup{
+			scale:   int(scales & 15)
+			minimum: int(scales >> 4)
+			quants:  quants + 16
+			shift:   shift
+		}
+	}
+	// Four low bits and two high bits encode the signed scale with bias 32.
+	low_scale := (data[start + 96 + group % 8] >> (4 * (group / 8))) & 15
+	high_scale := (data[start + 104 + group % 4] >> (2 * (group / 4))) & 3
+	return SmallKGroup{
+		scale:     int(low_scale | (high_scale << 4)) - 32
+		quants:    quants + 32
+		shift:     shift
+		signs:     start + lane
+		sign_mask: u8(1 << plane)
+	}
+}
+
+@[direct_array_access; inline]
+fn (group SmallKGroup) quant(data []u8, lane int) int {
+	mut value := int((data[group.quants + lane] >> group.shift) & 3)
+	if group.sign_mask != 0 && (data[group.signs + lane] & group.sign_mask) == 0 {
+		value -= 4
+	}
+	return value
+}
+
+@[direct_array_access; inline]
+fn small_k_scales(data []u8, start int, kind WeightKind) (f32, f32) {
+	if kind == .q2_k {
+		return half_to_float(binary.little_endian_u16_at(data, start + 80)), half_to_float(binary.little_endian_u16_at(data, start +
+			82))
+	}
+	return half_to_float(binary.little_endian_u16_at(data, start + 108)), 0
+}
+
 @[direct_array_access]
 fn decode_quant_block(data []u8, start int, kind WeightKind, mut output []f32, dest int) {
 	if kind.block_elements() == quant_block_size {
 		block := linear_quant_block(data, start, kind)
 		for lane in 0 .. quant_block_size {
 			output[dest + lane] = block.weight(data, lane)
+		}
+		return
+	}
+	if kind in [.q2_k, .q3_k] {
+		scale, minimum := small_k_scales(data, start, kind)
+		for group in 0 .. 16 {
+			packed := small_k_group(data, start, kind, group)
+			d := scale * f32(packed.scale)
+			m := minimum * f32(packed.minimum)
+			for lane in 0 .. 16 {
+				output[dest + group * 16 + lane] = d * f32(packed.quant(data, lane)) - m
+			}
 		}
 		return
 	}
@@ -105,6 +171,18 @@ fn dot_quant_block(data []u8, start int, kind WeightKind, input []f32, col int) 
 		block := linear_quant_block(data, start, kind)
 		for lane in 0 .. quant_block_size {
 			sum += block.weight(data, lane) * input[col + lane]
+		}
+		return sum
+	}
+	if kind in [.q2_k, .q3_k] {
+		scale, minimum := small_k_scales(data, start, kind)
+		for group in 0 .. 16 {
+			packed := small_k_group(data, start, kind, group)
+			d := scale * f32(packed.scale)
+			m := minimum * f32(packed.minimum)
+			for lane in 0 .. 16 {
+				sum += (d * f32(packed.quant(data, lane)) - m) * input[col + group * 16 + lane]
+			}
 		}
 		return sum
 	}
@@ -255,46 +333,54 @@ fn project_quantized(data []u8, kind WeightKind, input []f32, mut output []f32) 
 }
 
 fn project_quantized_with_workers(data []u8, kind WeightKind, input []f32, mut output []f32, requested_workers int) ! {
-	rows := output.len
+	out_ptr := unsafe { &f32(output.data) }
+	project_row_stripes(output.len, requested_workers, fn [data, kind, input, out_ptr] (start int, end int) {
+		project_quantized_range(data, kind, input, out_ptr, start, end)
+	})!
+}
+
+fn project_row_stripes(rows int, requested_workers int, project fn (int, int)) ! {
 	if rows == 0 {
 		return
 	}
-	out_ptr := unsafe { &f32(output.data) }
 	workers := math.min(requested_workers, rows)
 	if workers <= 1 {
-		project_quantized_range(data, kind, input, out_ptr, 0, rows)
+		project(0, rows)
 		return
 	}
 	// Each worker owns a disjoint row stripe and writes only to out_ptr[row_start..row_end].
-	sync.with_task_group[bool](fn [data, kind, input, out_ptr, rows, workers] (mut group sync.TaskGroup[bool]) ! {
+	sync.with_task_group[bool](fn [project, rows, workers] (mut group sync.TaskGroup[bool]) ! {
 		for worker in 0 .. workers {
 			row_start := worker * rows / workers
 			row_end := (worker + 1) * rows / workers
-			if row_start == row_end {
-				continue
-			}
-			group.spawn(fn [data, kind, input, out_ptr, row_start, row_end] () !bool {
-				project_quantized_range(data, kind, input, out_ptr, row_start, row_end)
+			group.spawn(fn [project, row_start, row_end] () !bool {
+				project(row_start, row_end)
 				return true
 			})!
 		}
 	})!
 }
 
-// The pinned CPU K-quantized matvec rounds activations to Q8_K. Expand the
-// rounded values for the shared F32-input CPU and GPU kernels.
-fn projection_activations(kind WeightKind, input []f32) []f32 {
-	if kind !in [.q4_k, .q5_k, .q6_k] || input.len % kind.block_elements() != 0 {
-		return input
+struct Q8KActivations {
+	quants []i8
+	scales []f32
+	sums   []int
+}
+
+fn quantize_k_activations(input []f32) ?Q8KActivations {
+	width := 256
+	if input.len % width != 0 {
+		return none
 	}
-	width := kind.block_elements()
-	mut rounded := []f32{len: input.len}
+	mut quants := []i8{len: input.len}
+	mut scales := []f32{len: input.len / width}
+	mut sums := []int{len: input.len / 16}
 	for start := 0; start < input.len; start += width {
 		mut peak := f32(0)
 		for i in start .. start + width {
 			value := input[i]
 			if math.is_nan(value) || math.is_inf(value, 0) {
-				return input
+				return none
 			}
 			if math.abs(value) > math.abs(peak) {
 				peak = value
@@ -305,13 +391,64 @@ fn projection_activations(kind WeightKind, input []f32) []f32 {
 		}
 		inverse := f32(-127) / peak
 		if math.is_inf(inverse, 0) {
-			return input
+			return none
 		}
-		scale := 1 / inverse
+		scales[start / width] = 1 / inverse
 		for i in start .. start + width {
 			quant := math.round_to_even(f32(inverse * input[i]))
-			rounded[i] = f32(math.min(127, quant)) * scale
+			quants[i] = i8(math.min(127, quant))
+			sums[i / 16] += int(quants[i])
 		}
 	}
-	return rounded
+	return Q8KActivations{ quants: quants, scales: scales, sums: sums }
+}
+
+// Expand Q8_K activations for the shared F32-input kernels.
+fn projection_activations(kind WeightKind, input []f32) []f32 {
+	if kind !in [.q2_k, .q3_k, .q4_k, .q5_k, .q6_k] {
+		return input
+	}
+	quantized := quantize_k_activations(input) or { return input }
+	return []f32{len: input.len, init: f32(quantized.quants[index]) * quantized.scales[index / 256]}
+}
+
+@[direct_array_access]
+fn project_small_k_range(data []u8, kind WeightKind, input Q8KActivations, out_ptr &f32, start int, end int) {
+	stride := kind.block_bytes()
+	blocks := input.scales.len
+	mut offset := start * blocks * stride
+	for row in start .. end {
+		mut sum := f32(0)
+		for i, input_scale in input.scales {
+			scale, minimum := small_k_scales(data, offset, kind)
+			mut main := 0
+			mut mins := 0
+			for group in 0 .. 16 {
+				packed := small_k_group(data, offset, kind, group)
+				mut dot := 0
+				group_start := (i * 16 + group) * 16
+				for lane in 0 .. 16 {
+					value := int(input.quants[group_start + lane])
+					dot += packed.quant(data, lane) * value
+				}
+				main += packed.scale * dot
+				mins += packed.minimum * input.sums[i * 16 + group]
+			}
+			sum -= (minimum * input_scale) * f32(mins)
+			sum += (scale * input_scale) * f32(main)
+			offset += stride
+		}
+		unsafe {
+			out_ptr[row] = sum
+		}
+	}
+}
+
+fn project_small_k(weight &WeightMatrix, input Q8KActivations) ![]f32 {
+	mut output := []f32{len: weight.rows}
+	out_ptr := unsafe { &f32(output.data) }
+	project_row_stripes(weight.rows, projection_workers(weight.rows, weight.cols), fn [weight, input, out_ptr] (start int, end int) {
+		project_small_k_range(weight.packed, weight.kind, input, out_ptr, start, end)
+	})!
+	return output
 }

@@ -21,13 +21,26 @@ fn load_gpt2_feed_forward(g &Gguf, prefix string, c Config) !FeedForward {
 fn (ffn &GeluFfn) project(input []f32, mut backend Projector) ![]f32 {
 	mut hidden := backend.project(ffn.up, input)!
 	for i, bias in ffn.up_bias {
-		x := hidden[i] + bias
-		argument := f32(0.7978845608028654) * x * (1 + f32(0.044715) * x * x)
-		hidden[i] = f32(0.5) * x * (1 + f32(math.tanh(argument)))
+		hidden[i] = gelu_with_half_rounding(hidden[i] + bias)
 	}
 	mut output := backend.project(ffn.down, hidden)!
 	add_bias(mut output, ffn.down_bias)
 	return output
+}
+
+// The pinned CPU GELU kernel indexes a binary16 input/output table between
+// -10 and 10, including when the graph tensor itself is F32.
+fn gelu_with_half_rounding(value f32) f32 {
+	if value <= -10 {
+		return 0
+	}
+	if value >= 10 {
+		return value
+	}
+	x := half_to_float(float_to_half(value))
+	argument := f32(0.7978845608028654) * x * (1 + f32(0.044715) * x * x)
+	result := f32(0.5) * x * (1 + f32(math.tanh(argument)))
+	return half_to_float(float_to_half(result))
 }
 
 fn load_gpt2_attention(g &Gguf, prefix string, c Config) !AttentionWeights {
@@ -71,7 +84,7 @@ fn normalize(x []f32, weight []f32, bias []f32, epsilon f32) []f32 {
 	for value in x {
 		sum += value
 	}
-	mean := f32(sum / x.len)
+	mean := f32(sum) / f32(x.len)
 	mut out := []f32{len: x.len}
 	mut variance := f64(0)
 	for i, value in x {
@@ -79,9 +92,10 @@ fn normalize(x []f32, weight []f32, bias []f32, epsilon f32) []f32 {
 		out[i] = delta
 		variance += f64(delta * delta)
 	}
-	scale := f32(1 / math.sqrt(f32(variance / x.len) + epsilon))
+	scale := f32(1) / f32(math.sqrt(f32(variance / x.len) + epsilon))
 	for i, value in weight {
-		out[i] = out[i] * scale * value + bias[i]
+		out[i] = out[i] * scale * value
+		out[i] += bias[i]
 	}
 	return out
 }

@@ -43,6 +43,30 @@ static __device__ float dot_block_32(const u8 *block, const float *input, u32 la
 static __device__ float dot_block_256(const u8 *block, const float *input, u32 lane,
                                       u32 block_bytes) {
     float sum = 0;
+    if (block_bytes == 84 || block_bytes == 110) {
+        const bool q3 = block_bytes == 110;
+        const float d = fp16_at(block + (q3 ? 108 : 80));
+        const float dmin = q3 ? 0.0f : fp16_at(block + 82);
+        const u8 *quants = block + (q3 ? 32 : 16);
+        for (u32 group = 0; group < 8; ++group) {
+            const u32 sub = group * 2 + lane / 16;
+            const u32 packed = quants[group / 4 * 32 + lane];
+            int value = (packed >> (2 * (group % 4))) & 3;
+            float weight;
+            if (q3) {
+                const u32 low = (block[96 + sub % 8] >> (4 * (sub / 8))) & 15;
+                const u32 high = (block[104 + sub % 4] >> (2 * (sub / 4))) & 3;
+                const int scale = int(low | (high << 4)) - 32;
+                if ((block[lane] & (1u << group)) == 0) value -= 4;
+                weight = d * scale * value;
+            } else {
+                const u32 scales = block[sub];
+                weight = d * (scales & 15) * value - dmin * (scales >> 4);
+            }
+            sum += weight * input[group * 32 + lane];
+        }
+        return sum;
+    }
     if (block_bytes == 210) {
         const float d = fp16_at(block + 208);
         for (u32 group = 0; group < 8; ++group) {
@@ -94,7 +118,7 @@ extern "C" __global__ void llamav_matvec(const u8 *weights, const float *input, 
             sum += values[col] * input[col];
         }
     } else {
-        const u32 block_values = block_bytes >= 144 ? 256 : 32;
+        const u32 block_values = block_bytes >= 84 ? 256 : 32;
         const u32 blocks = cols / block_values;
         const u8 *start = weights + u64(row) * blocks * block_bytes;
         for (u32 i = 0; i < blocks; ++i) {

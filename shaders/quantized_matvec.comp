@@ -26,7 +26,29 @@ float fp16_at(uint offset) {
 
 float dot_k_block(uint offset, uint column, uint lane) {
     float sum = 0.0;
-    if (shape.block_bytes == 210u) {
+    if (shape.block_bytes == 84u || shape.block_bytes == 110u) {
+        bool q3 = shape.block_bytes == 110u;
+        float d = fp16_at(offset + (q3 ? 108u : 80u));
+        float dmin = q3 ? 0.0 : fp16_at(offset + 82u);
+        uint quants = offset + (q3 ? 32u : 16u);
+        for (uint group = 0u; group < 8u; ++group) {
+            uint sub = group * 2u + lane / 16u;
+            uint packed = byte_at(quants + group / 4u * 32u + lane);
+            int value = int((packed >> (2u * (group % 4u))) & 3u);
+            float weight;
+            if (q3) {
+                uint low = (byte_at(offset + 96u + sub % 8u) >> (4u * (sub / 8u))) & 15u;
+                uint high = (byte_at(offset + 104u + sub % 4u) >> (2u * (sub / 4u))) & 3u;
+                int scale = int(low | (high << 4u)) - 32;
+                if ((byte_at(offset + lane) & (1u << group)) == 0u) value -= 4;
+                weight = d * float(scale) * float(value);
+            } else {
+                uint scales = byte_at(offset + sub);
+                weight = d * float(scales & 15u) * float(value) - dmin * float(scales >> 4u);
+            }
+            sum += weight * input_vector.values[column + group * 32u + lane];
+        }
+    } else if (shape.block_bytes == 210u) {
         float d = fp16_at(offset + 208u);
         for (uint group = 0u; group < 8u; ++group) {
             uint half_block = group / 4u;
@@ -74,7 +96,7 @@ void main() {
         uint start = row * shape.blocks_per_row * shape.block_bytes;
         for (uint block = 0u; block < shape.blocks_per_row; ++block) {
             uint offset = start + block * shape.block_bytes;
-            if (shape.block_bytes >= 144u) {
+            if (shape.block_bytes >= 84u) {
                 sum += dot_k_block(offset, block * 256u, lane);
             } else {
                 float d = fp16_at(offset);

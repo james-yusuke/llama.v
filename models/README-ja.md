@@ -27,6 +27,8 @@ flowchart LR
 | `llama2.c-stories42M.Q8_0.gguf` | Q8_0 | 62.5 MB |
 | `SmolLM2-135M.Q8_0.gguf` | Q8_0 | 144.8 MB |
 | `distilgpt2.Q4_K_S.gguf` | Q4_K_S | 82.4 MB |
+| `distilgpt2.Q3_K_S.gguf` | Q3_K_S | 71.7 MB |
+| `distilgpt2.Q2_K.gguf` | Q2_K | 65.2 MB |
 | `SmolLM2-135M-Instruct-Q8_0.gguf` | Q8_0 | 144.8 MB |
 | `qwen2.5-0.5b-instruct-q4_0.gguf` | Q4_0 | 428.7 MB |
 | `Qwen2.5-Coder-0.5B-Q4_0.gguf` | Q4_0 | 353.0 MB |
@@ -57,6 +59,13 @@ printf '%s  %s\n' ee814e32dc211e5327e7294980a9f42893b03e06c50ee3e3d7c1f70590b183
   | shasum -a 256 -c -
 ./llama-v -m "models/$file" -c 64 -n 16 -p 'The history of computing began'
 ```
+
+同じリビジョンの `distilgpt2.Q3_K_S.gguf` と `distilgpt2.Q2_K.gguf` も使えます。取得コマンドのファイル名と照合する SHA-256 を変更してください。
+
+| モデル | SHA-256 |
+| --- | --- |
+| Q3_K_S | `14b1f437231bac38adaf689f34b9a790befb3bfcef31945d7de4acaab9ce7350` |
+| Q2_K | `2814697719664bb69a7e6081d2d23fe0caab81afe8b7982b4220a17532579cbb` |
 
 </details>
 

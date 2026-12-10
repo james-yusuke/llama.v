@@ -16,6 +16,8 @@ enum WeightType : uint {
     Q5_0 = 6,
     Q5_1 = 7,
     Q8_0 = 8,
+    Q2_K = 10,
+    Q3_K = 11,
     Q4_K = 12,
     Q5_K = 13,
     Q6_K = 14,
@@ -48,6 +50,23 @@ static float linear_weight(device const uchar *block, uint lane, uint kind) {
 }
 
 static float k_weight(device const uchar *block, uint group, uint lane, uint kind) {
+    if (kind == Q2_K || kind == Q3_K) {
+        const uint sub = group * 2 + lane / 16;
+        const uint index = group / 4 * 32 + lane;
+        const uint shift = 2 * (group % 4);
+        if (kind == Q2_K) {
+            const uint scales = block[sub];
+            const uint value = (block[16 + index] >> shift) & 3;
+            return read_half(block + 80) * float(scales & 15) * float(value)
+                 - read_half(block + 82) * float(scales >> 4);
+        }
+        const uint low = (block[96 + sub % 8] >> (4 * (sub / 8))) & 15;
+        const uint high = (block[104 + sub % 4] >> (2 * (sub / 4))) & 3;
+        const int scale = int(low | (high << 4)) - 32;
+        const int sign = (block[lane] & (1u << group)) == 0 ? 4 : 0;
+        const int value = int((block[32 + index] >> shift) & 3) - sign;
+        return read_half(block + 108) * float(scale) * float(value);
+    }
     if (kind == Q6_K) {
         const uint half_block = group / 4;
         const uint low = (block[half_block * 64 + (group % 2) * 32 + lane]
@@ -95,7 +114,7 @@ kernel void llama_v_matvec(
             sum += values[col] * input[col];
         }
     } else {
-        const bool k_quant = projection.kind >= Q4_K;
+        const bool k_quant = projection.kind >= Q2_K;
         const uint block_items = k_quant ? 256 : 32;
         const ulong row_bytes = ulong(projection.cols / block_items) * projection.block_bytes;
         device const uchar *row_data = weights + ulong(row) * row_bytes;

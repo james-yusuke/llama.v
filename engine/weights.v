@@ -17,6 +17,8 @@ enum WeightKind {
 	q5_0 = 6
 	q5_1 = 7
 	q8_0 = 8
+	q2_k = 10
+	q3_k = 11
 	q4_k = 12
 	q5_k = 13
 	q6_k = 14
@@ -31,7 +33,7 @@ fn (kind WeightKind) block_elements() int {
 	return match kind {
 		.fp32, .fp16, .bf16 { 1 }
 		.q4_0, .q4_1, .q5_0, .q5_1, .q8_0 { quant_block_size }
-		.q4_k, .q5_k, .q6_k { 256 }
+		.q2_k, .q3_k, .q4_k, .q5_k, .q6_k { 256 }
 	}
 }
 
@@ -44,6 +46,8 @@ fn (kind WeightKind) block_bytes() int {
 		.q4_1 { 20 }
 		.q5_0 { 22 }
 		.q5_1 { 24 }
+		.q2_k { 84 }
+		.q3_k { 110 }
 		.q4_k { 144 }
 		.q5_k { 176 }
 		.q6_k { 210 }
@@ -105,6 +109,33 @@ fn half_to_float(bits u16) f32 {
 	}
 }
 
+@[inline]
+fn float_to_half(value f32) u16 {
+	bits := math.f32_bits(value)
+	sign := u16((bits >> 16) & 0x8000)
+	exponent := int((bits >> 23) & 255)
+	mantissa := bits & 0x7fffff
+	if exponent >= 143 {
+		if exponent == 255 && mantissa != 0 {
+			return sign | 0x7e00 | u16(mantissa >> 13)
+		}
+		return sign | 0x7c00
+	}
+	if exponent < 102 {
+		return sign
+	}
+	if exponent < 113 {
+		// Include the leading bit before rounding into a binary16 subnormal.
+		shift := 126 - exponent
+		fraction := mantissa | 0x800000
+		bias := ((u32(1) << (shift - 1)) - 1) + ((fraction >> shift) & 1)
+		return sign | u16((fraction + bias) >> shift)
+	}
+	// Round ties to even. An overflowing mantissa carries into the exponent.
+	rounded := (mantissa + 0x0fff + ((mantissa >> 13) & 1)) >> 13
+	return sign | u16((u32(exponent - 112) << 10) + rounded)
+}
+
 fn decode_weights(data []u8, kind WeightKind, mut out []f32) {
 	match kind {
 		.fp32 {
@@ -143,7 +174,7 @@ fn decode_weights(data []u8, kind WeightKind, mut out []f32) {
 				}
 			}
 		}
-		.q4_1, .q5_0, .q5_1, .q4_k, .q5_k, .q6_k {
+		.q4_1, .q5_0, .q5_1, .q2_k, .q3_k, .q4_k, .q5_k, .q6_k {
 			for block in 0 .. out.len / kind.block_elements() {
 				decode_quant_block(data, block * kind.block_bytes(), kind, mut out, block * kind.block_elements())
 			}

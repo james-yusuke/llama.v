@@ -2,6 +2,9 @@ module engine
 
 import os
 import encoding.binary
+import encoding.hex
+import json2
+import math
 import vtl
 
 fn projection_test_backend() !Projector {
@@ -179,11 +182,82 @@ fn test_k_quantized_projections_round_q8_k_activations() {
 	mut input := []f32{len: 3 * 256}
 	input[0], input[1], input[2], input[3] = -127, 0.5, 1.5, -2.5
 	input[256], input[257], input[258], input[259] = 254, 1, 3, -5
-	for kind in [WeightKind.q4_k, .q5_k, .q6_k] {
+	for kind in [WeightKind.q2_k, .q3_k, .q4_k, .q5_k, .q6_k] {
 		values := projection_activations(kind, input)
 		assert values[..4] == [f32(-127), 0, 2, -2]
 		assert values[256..260] == [f32(254), 0, 4, -4]
 		assert values[512..].all(it == 0)
 	}
 	assert projection_activations(.q4_0, input) == input
+}
+
+struct KQuantFixture {
+	reference   string
+	rows        int
+	cols        int
+	input       []f32
+	gelu_input  []f32
+	gelu_output []f32
+	cases       []KQuantCase
+}
+
+struct KQuantCase {
+	kind               string
+	packed             string
+	last_row           []f32
+	projection         []f32
+	rounded_projection []f32
+}
+
+fn test_low_bit_k_quants_against_pinned_ggml() {
+	path := os.join_path(@VMODROOT, 'tests', 'reference', 'k-quants.json')
+	fixture := json2.decode[KQuantFixture](os.read_file(path)!)!
+	assert fixture.reference == '1579b02545274244eb159d204218d8dfab37baf0'
+	assert fixture.cases.map(it.kind) == ['q2_K', 'q3_K']
+	assert fixture.input.len == fixture.cols
+	assert fixture.gelu_input.len == fixture.gelu_output.len
+	assert fixture.gelu_input.map(gelu_with_half_rounding(it)) == fixture.gelu_output
+	mut backend := projection_test_backend()!
+	defer { backend.close() }
+	for example in fixture.cases {
+		kind := if example.kind == 'q2_K' { WeightKind.q2_k } else { WeightKind.q3_k }
+		packed := hex.decode(example.packed)!
+		assert packed.len == fixture.rows * fixture.cols / kind.block_elements() * kind.block_bytes()
+		weight := matrix_from_weights(packed, kind, fixture.rows, fixture.cols)
+		row := weight.row(fixture.rows - 1)
+		assert row.len == example.last_row.len
+		for i, expected in example.last_row {
+			assert math.abs(row[i] - expected) <= 0.000002, '${kind} lane ${i}'
+		}
+		input := projection_activations(kind, fixture.input)
+		integer_input := quantize_k_activations(fixture.input) or {
+			panic('fixture has invalid Q8_K activations')
+		}
+		integer_dot := project_small_k(weight, integer_input)!
+		actual := backend.project(weight, fixture.input)!
+		rounded := backend.project(weight, input)!
+		assert actual.len == fixture.rows
+		assert rounded.len == fixture.rows
+		for i in 0 .. fixture.rows {
+			assert math.abs(actual[i] - example.projection[i]) <= 0.0001, '${kind} projection row ${i}'
+			assert math.abs(rounded[i] - example.rounded_projection[i]) <= 0.0001, '${kind} Q8_K projection row ${i}'
+			assert math.abs(integer_dot[i] - example.rounded_projection[i]) <= 0.0001, '${kind} integer Q8_K projection row ${i}'
+		}
+	}
+}
+
+fn test_binary16_rounding_boundaries() {
+	assert float_to_half(1.00048828125) == 0x3c00
+	assert float_to_half(1.00146484375) == 0x3c02
+	assert float_to_half(half_to_float(0x0001) / 2) == 0
+	assert float_to_half(half_to_float(0x0001) * 1.5) == 2
+	assert float_to_half(65519) == 0x7bff
+	assert float_to_half(65520) == 0x7c00
+	for bits in 0 .. 65536 {
+		value := u16(bits)
+		decoded := half_to_float(value)
+		if !math.is_nan(decoded) {
+			assert float_to_half(decoded) == value
+		}
+	}
 }
