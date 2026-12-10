@@ -1,0 +1,61 @@
+"""Regenerate checked-in reference observations from a pinned CPU build."""
+
+import argparse
+import hashlib
+import json
+from pathlib import Path
+import subprocess
+import tempfile
+
+REFERENCE = "1579b02545274244eb159d204218d8dfab37baf0"
+HERE = Path(__file__).resolve().parent
+CASES = [
+    ("stories", "stories260K.gguf", "270cba1bd5109f42d03350f60406024560464db173c0e387d91f0426d3bd256d",
+     "Once upon a time", 32),
+    ("qwen35", "Qwen3.5-0.8B-Q4_0.gguf", "444406ddd926550c724ec18d5120a9d40ded44908a063b0e66e9a7e5464c652c",
+     "<|im_start|>user\nこんにちは<|im_end|>\n<|im_start|>assistant\n<think>\n", 256),
+    ("moe", "loggenix-moe-0.12B-A0.08B-v2.Q8_0.gguf", "3da69512d5b11ac8842a1393ef1db7e9172e2e5b6b8a0cb1eb5e977f9f44c1b4",
+     "<|im_start|>user\nWhat is 2 + 2?<|im_end|>\n<|im_start|>assistant\n<think>\n\n</think>\n\n", 256),
+]
+
+
+def digest(path):
+    with path.open("rb") as stream:
+        sha = hashlib.sha256()
+        for chunk in iter(lambda: stream.read(1024 * 1024), b""):
+            sha.update(chunk)
+        return sha.hexdigest()
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("checkout", type=Path)
+    parser.add_argument("build", type=Path)
+    parser.add_argument("--models", type=Path, default=HERE.parent.parent / "models")
+    parser.add_argument("--case", choices=[case[0] for case in CASES], action="append")
+    args = parser.parse_args()
+    sha = subprocess.check_output(["git", "-C", args.checkout, "rev-parse", "HEAD"], text=True).strip()
+    if sha != REFERENCE:
+        parser.error(f"expected upstream revision {REFERENCE}, got {sha}")
+    if subprocess.check_output(["git", "-C", args.checkout, "status", "--porcelain"], text=True):
+        parser.error("the upstream checkout must be clean")
+    libraries = (args.build / "bin").resolve()
+    with tempfile.TemporaryDirectory() as directory:
+        probe = Path(directory) / "probe"
+        subprocess.run(["cc", "-O2", "-Wno-deprecated-declarations", "-I", args.checkout / "include",
+                        "-I", args.checkout / "ggml/include", HERE / "probe.c", "-L", libraries,
+                        f"-Wl,-rpath,{libraries}", "-l", "llama", "-o", probe], check=True)
+        for name, file, sha256, prompt, context in CASES:
+            if args.case and name not in args.case:
+                continue
+            model = args.models / file
+            if digest(model) != sha256:
+                parser.error(f"unexpected SHA-256 for {model}")
+            frames = 8 if name == "stories" else 4
+            result = json.loads(subprocess.check_output([probe, model, prompt, str(context), str(frames)]))
+            payload = dict(reference=REFERENCE, file=file, sha256=sha256, prompt=prompt, context=context, **result)
+            (HERE / f"{name}.json").write_text(json.dumps(payload, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+
+
+if __name__ == "__main__":
+    main()

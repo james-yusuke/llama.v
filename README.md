@@ -96,6 +96,8 @@ Pushing a version tag such as `v0.1.0` runs the same checks and publishes the ar
 
 ## Model support
 
+The V engine port tracks inference compatibility against llama.cpp v1.1.1. [Parity matrix and reference tests](docs/engine-parity.md)
+
 - Single-file, little-endian GGUF v3 with `llama`, `qwen2`, `qwen3`, `qwen3moe`, or text-only `qwen35` layers. Qwen3.5 alternates gated full attention with Gated DeltaNet. The CPU updates its recurrent state, and the selected backend runs its projections.
 - F32, F16, Q4_0, Q4_1, Q8_0, Q4_K, Q5_K, and Q6_K weights. The CPU reads quantized matrices from the memory-mapped GGUF. Vulkan and CUDA upload packed blocks and decode them during the matrix-vector product.
 - GGUF files and GPU weights each have a 12 GiB limit. Decoded CPU weights have a 768 MiB limit, and the combined attention and recurrent cache has a 128 MiB limit. Start Qwen3.5 with `-c 256` for short prompts.

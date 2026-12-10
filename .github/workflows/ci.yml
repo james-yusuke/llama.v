@@ -3,7 +3,7 @@ name: CI and release
 on:
   pull_request:
   push:
-    branches: [main]
+    branches: [main, test/llama-cpp-v-port]
     tags: ['v[0-9]+.[0-9]+.[0-9]+']
   workflow_dispatch:
 
