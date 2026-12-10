@@ -50,13 +50,16 @@ in `models/`. [Model sources and licenses](../models/README.md)
 | Model | Prompt IDs | Greedy IDs on the fixed sequence | Remaining differences on Apple M4 CPU |
 | --- | --- | --- | --- |
 | stories260K F32 | Exact | 8/8 | EOG exact. All sampled top logits pass `0.001 + 0.001 × abs(reference)`. |
-| Qwen3.5-0.8B Q4_0 | Exact | 4/4 | EOG exact. Maximum observed logit error 2.315. |
+| Qwen3.5-0.8B Q4_0 | Exact | 4/4 | EOG exact. Maximum observed logit error 1.046 after correcting partial RoPE. |
 | Loggenix MoE Q8_0 | Exact | 4/4 | EOG exact. Maximum observed logit error 0.0983. |
 
 `stories260K` converted to BF16 with the pinned `llama-quantize` matched all
 eight reference greedy IDs on Apple M4 CPU. The maximum observed logit error
 was 0.043. The same GGUF generated the same text on the Apple M4 Vulkan path.
 
-The bundled case gates CI. The extended cases assert prompt and EOG identity
-and report the remaining numerical differences. The checks cover the recorded
-sequences. [Upstream license](../licenses/llama.cpp.txt)
+Using the same dequantized F32 Qwen3.5 weights in both engines reduced the
+maximum observed error from 2.797 to 0.0000343 after the partial RoPE correction.
+
+The bundled case gates CI. The extended cases require exact prompt, EOG and
+greedy IDs for the recorded sequences. Their maximum logit error limits are
+1.25 for Qwen3.5 Q4_0 and 0.15 for Loggenix Q8_0. [Upstream license](../licenses/llama.cpp.txt)

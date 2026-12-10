@@ -1,6 +1,7 @@
 module engine
 
 import os
+import math
 
 fn test_rope_pairs_within_each_head() {
 	mut interleaved := [f32(1), 2, 3, 4, 5, 6, 7, 8]
@@ -50,6 +51,14 @@ fn test_partial_rope_leaves_the_tail_untouched() {
 	mut head := [f32(1), 2, 3, 4, 5, 6, 7, 8]
 	rotate(mut head, head.len, .split_half, [f32(0), 1], [f32(1), 0])
 	assert head == [f32(-3), 2, 1, 4, 5, 6, 7, 8]
+}
+
+fn test_partial_rope_frequencies_use_the_rotated_width() {
+	c := Config{ head_size: 8, rope_width: 4, rope_base: 100 }
+	frequencies := c.rope_frequencies()
+	assert frequencies.len == 2
+	assert frequencies[0] == 1
+	assert math.abs(frequencies[1] - 0.1) < 1e-12
 }
 
 fn test_delta_state_tracks_previous_tokens() {

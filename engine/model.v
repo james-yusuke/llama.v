@@ -29,6 +29,14 @@ struct Config {
 	delta        DeltaConfig
 }
 
+fn (c Config) rope_frequencies() []f64 {
+	mut frequencies := []f64{len: c.rope_width / 2}
+	for i in 0 .. frequencies.len {
+		frequencies[i] = math.pow(c.rope_base, -2.0 * f64(i) / c.rope_width)
+	}
+	return frequencies
+}
+
 struct AttentionWeights {
 	wq     &WeightMatrix = unsafe { nil }
 	wk     &WeightMatrix = unsafe { nil }
@@ -195,10 +203,6 @@ fn load_model(g &Gguf, options ModelOptions) !Model {
 	if g.tensors.len != expected_count {
 		return error('model contains tensors outside the supported ${architecture} layout')
 	}
-	mut rope_freq := []f64{len: c.rope_width / 2}
-	for i in 0 .. rope_freq.len {
-		rope_freq[i] = math.pow(c.rope_base, -2.0 * f64(i) / c.head_size)
-	}
 	return Model{
 		arch:       architecture
 		config:     c
@@ -207,7 +211,7 @@ fn load_model(g &Gguf, options ModelOptions) !Model {
 		norm:       norm
 		classifier: classifier
 		layers:     layers
-		rope_freq:  rope_freq
+		rope_freq:  c.rope_frequencies()
 		options:    options
 	}
 }

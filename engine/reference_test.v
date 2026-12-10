@@ -45,7 +45,7 @@ fn reference_digest(path string) !string {
 	return digest.sum([]u8{}).hex()
 }
 
-fn compare_reference(name string, models string, strict bool) ! {
+fn compare_reference(name string, models string, logit_budget ?f32) ! {
 	fixture := os.join_path(@VMODROOT, 'tests', 'reference', name + '.json')
 	spec := json2.decode[ReferenceCase](os.read_file(fixture)!)!
 	assert spec.reference == reference_revision
@@ -76,7 +76,7 @@ fn compare_reference(name string, models string, strict bool) ! {
 		for score in frame.scores {
 			delta := f32(math.abs(logits[score.id] - score.logit))
 			max_error = math.max(max_error, delta)
-			if strict {
+			if logit_budget == none {
 				assert delta <= 0.001 + 0.001 * math.abs(score.logit)
 			}
 		}
@@ -84,21 +84,21 @@ fn compare_reference(name string, models string, strict bool) ! {
 			logits = context.decode([frame.next])!
 		}
 	}
-	if strict {
-		assert mismatches == 0
-	} else {
-		eprintln('${name}: max logit error ${max_error}, top-token mismatches ${mismatches}/${spec.frames.len}')
+	assert mismatches == 0
+	if limit := logit_budget {
+		assert max_error <= limit, '${name}: max logit error ${max_error} exceeds ${limit}'
+		eprintln('${name}: max logit error ${max_error}, ${spec.frames.len} greedy IDs matched')
 	}
 }
 
 fn test_stories_matches_pinned_llama_cpp() ! {
-	compare_reference('stories', os.join_path(@VMODROOT, 'models'), true)!
+	compare_reference('stories', os.join_path(@VMODROOT, 'models'), none)!
 }
 
 fn test_extended_llama_cpp_reference() ! {
 	if os.getenv('LLAMA_V_EXTENDED_PARITY') == '1' {
 		models := os.join_path(@VMODROOT, 'models')
-		compare_reference('qwen35', models, false)!
-		compare_reference('moe', models, false)!
+		compare_reference('qwen35', models, f32(1.25))!
+		compare_reference('moe', models, f32(0.15))!
 	}
 }
