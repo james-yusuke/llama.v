@@ -122,7 +122,7 @@ fn test_vulkan_weight_budget_counts_packed_bytes_and_f16_expansion() ! {
 	g.check_weight_budget(false)!
 	mut rejected := false
 	g.check_weight_budget(true) or {
-		assert err.msg().contains('Vulkan weight data exceeds')
+		assert err.msg().contains('GPU weight data exceeds')
 		rejected = true
 	}
 	assert rejected

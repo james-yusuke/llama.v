@@ -1,21 +1,18 @@
 module main
 
-import vsl.vulkan
 import vtl
 import vtl.storage
 
-struct GpuProjector {
+struct VulkanProjector {
 	anchor &vtl.VulkanTensor[f32] = unsafe { nil }
 mut:
-	weights         map[u64]&vtl.VulkanTensor[f32]
-	packed_weights  map[u64][]&vulkan.GpuBuffer
-	packed_pipeline &vulkan.ComputePipeline = unsafe { nil }
-	packed_shape    &vulkan.GpuBuffer       = unsafe { nil }
-	inputs          map[int]&vtl.VulkanTensor[f32]
-	outputs         map[int]&vtl.VulkanTensor[f32]
+	weights map[u64]&vtl.VulkanTensor[f32]
+	packed  VulkanPackedProjection
+	inputs  map[int]&vtl.VulkanTensor[f32]
+	outputs map[int]&vtl.VulkanTensor[f32]
 }
 
-fn new_gpu_projector() !Projector {
+fn new_vulkan_projector() !Projector {
 	anchor := vtl.zeros[f32]([1]).vulkan()!
 	mut device := anchor.data.data.device
 	if device.device_type() == 'CPU' {
@@ -25,10 +22,10 @@ fn new_gpu_projector() !Projector {
 		return error('Vulkan selected a CPU device (${name}); a GPU is required')
 	}
 	eprintln('llama-v: VTL Vulkan on ${device.gpu_name()}')
-	return GpuProjector{ anchor: anchor }
+	return VulkanProjector{ anchor: anchor }
 }
 
-fn (mut backend GpuProjector) project(weight &WeightMatrix, input []f32) ![]f32 {
+fn (mut backend VulkanProjector) project(weight &WeightMatrix, input []f32) ![]f32 {
 	weight.check_input(input)!
 	device := backend.anchor.data.data.device
 	x := backend.inputs[input.len] or {
@@ -55,7 +52,7 @@ fn (mut backend GpuProjector) project(weight &WeightMatrix, input []f32) ![]f32 
 	return y.data.to_array()
 }
 
-fn (mut backend GpuProjector) output_buffer(rows int) !&vtl.VulkanTensor[f32] {
+fn (mut backend VulkanProjector) output_buffer(rows int) !&vtl.VulkanTensor[f32] {
 	if buffer := backend.outputs[rows] {
 		return buffer
 	}
@@ -64,16 +61,8 @@ fn (mut backend GpuProjector) output_buffer(rows int) !&vtl.VulkanTensor[f32] {
 	return buffer
 }
 
-fn (mut backend GpuProjector) close() {
-	if !isnil(backend.packed_pipeline) {
-		backend.packed_pipeline.release()
-		backend.packed_shape.release()
-	}
-	for _, buffers in backend.packed_weights {
-		for buffer in buffers {
-			buffer.release()
-		}
-	}
+fn (mut backend VulkanProjector) close() {
+	backend.packed.close()
 	for _, value in backend.weights {
 		value.release()
 	}

@@ -16,7 +16,8 @@ const usage = 'Usage: llama-v -m MODEL.gguf [options]
       --until-answer    Bound Qwen3-family thinking and continue the answer (default: auto)
       --temp T          Sampling temperature (default: 0, greedy)
       --seed N          Sampling seed (default: random)
-      --gpu             Use VTL Vulkan for matrix-vector products
+      --backend NAME    Use cpu (default), vulkan, or cuda for matrix-vector products
+      --gpu             Use the built-in GPU backend (Vulkan takes priority)
   -h, --help            Show usage'
 
 const automatic_tokens = -1
@@ -29,7 +30,7 @@ mut:
 	context      int
 	temperature  f64
 	seed         ?u32
-	gpu          bool
+	backend      Backend
 	help         bool
 	thinking     bool
 	until_answer bool
@@ -44,12 +45,12 @@ fn parse_options(args []string) !Options {
 				opts.help = true
 				return opts
 			}
-			'--gpu' { opts.gpu = true }
+			'--gpu' { opts.backend = .gpu }
 			'--auto' { opts.predict = automatic_tokens }
 			'--thinking' { opts.thinking = true }
 			'--until-answer' { opts.until_answer = true }
 			'-m', '--model', '-p', '--prompt', '-n', '--n-predict', '-c', '--ctx-size', '--temp',
-			'--seed' {
+			'--seed', '--backend' {
 				i++
 				if i >= args.len {
 					return error('${arg} requires a value')
@@ -79,6 +80,7 @@ fn parse_options(args []string) !Options {
 						}
 					}
 					'--seed' { opts.seed = u32(strconv.parse_uint(value, 10, 32)!) }
+					'--backend' { opts.backend = parse_backend(value)! }
 					else {}
 				}
 			}
@@ -131,7 +133,7 @@ fn run(opts Options) ! {
 	g := read_gguf_region(mapping.data, mapping.size)!
 	architecture := g.value[string]('general.architecture')!
 	prompt_text := prepare_prompt(opts.prompt, architecture, opts.thinking || opts.until_answer)!
-	model := load_model(&g, opts.gpu)!
+	model := load_model(&g, opts.backend != .cpu)!
 	mut context := if opts.context == 0 { model.config.context } else { opts.context }
 	if context > model.config.context {
 		return error('--ctx-size exceeds the model context (${model.config.context})')
@@ -160,7 +162,7 @@ fn run(opts Options) ! {
 	}
 	cache_positions := prompt.len + steps - 1
 	mut cache := new_cache(model.config, cache_positions)!
-	mut backend := if opts.gpu { new_gpu_projector()! } else { Projector(CpuProjector{}) }
+	mut backend := new_projector(opts.backend)!
 	defer {
 		backend.close()
 	}

@@ -10,8 +10,16 @@ const packed_buffer_limit = 128 * 1024 * 1024
 const packed_rows_per_group = 8
 const packed_shader = $embed_file('shaders/quantized_matvec.spv')
 
-fn (mut backend GpuProjector) init_packed_pipeline() ! {
-	device := backend.anchor.data.data.device
+// VTL handles dense Vulkan tensors. The packed GGUF shader uses VSL's raw
+// storage buffers and compute dispatch so its weights stay quantized on device.
+struct VulkanPackedProjection {
+mut:
+	weights  map[u64][]&vulkan.GpuBuffer
+	pipeline &vulkan.ComputePipeline = unsafe { nil }
+	shape    &vulkan.GpuBuffer       = unsafe { nil }
+}
+
+fn (mut packed VulkanPackedProjection) init(device &vulkan.Device) ! {
 	bytes := unsafe { packed_shader.data().vbytes(packed_shader.len) }
 	mut words := []u32{len: bytes.len / 4}
 	for i in 0 .. words.len {
@@ -22,8 +30,20 @@ fn (mut backend GpuProjector) init_packed_pipeline() ! {
 		shape.release()
 		return err
 	}
-	backend.packed_shape = shape
-	backend.packed_pipeline = pipeline
+	packed.shape = shape
+	packed.pipeline = pipeline
+}
+
+fn (packed &VulkanPackedProjection) close() {
+	if !isnil(packed.pipeline) {
+		packed.pipeline.release()
+		packed.shape.release()
+	}
+	for _, buffers in packed.weights {
+		for buffer in buffers {
+			buffer.release()
+		}
+	}
 }
 
 fn upload_packed_matrix(device &vulkan.Device, packed []u8, bytes_per_buffer int) ![]&vulkan.GpuBuffer {
@@ -55,31 +75,31 @@ fn upload_packed_matrix(device &vulkan.Device, packed []u8, bytes_per_buffer int
 	return buffers
 }
 
-fn (mut backend GpuProjector) project_packed(weight &WeightMatrix, input &vtl.VulkanTensor[f32]) ![]f32 {
-	if isnil(backend.packed_pipeline) {
-		backend.init_packed_pipeline()!
-	}
+fn (mut backend VulkanProjector) project_packed(weight &WeightMatrix, input &vtl.VulkanTensor[f32]) ![]f32 {
 	device := backend.anchor.data.data.device
+	if isnil(backend.packed.pipeline) {
+		backend.packed.init(device)!
+	}
 	block_bytes := weight.kind.block_bytes()
 	blocks_per_row := weight.cols / weight.kind.block_elements()
 	row_bytes := blocks_per_row * block_bytes
 	rows_per_buffer := math.min(packed_buffer_limit / row_bytes, weight.rows)
 	key := u64(voidptr(weight))
-	weights := backend.packed_weights[key] or {
+	weights := backend.packed.weights[key] or {
 		buffers := upload_packed_matrix(device, weight.packed, rows_per_buffer * row_bytes)!
-		backend.packed_weights[key] = buffers
+		backend.packed.weights[key] = buffers
 		buffers
 	}
-	pipeline := backend.packed_pipeline
+	pipeline := backend.packed.pipeline
 	pipeline.update_buffer(1, input.data.data)!
-	pipeline.update_buffer(3, backend.packed_shape)!
+	pipeline.update_buffer(3, backend.packed.shape)!
 	mut result := []f32{len: weight.rows}
 	for i, buffer in weights {
 		start := i * rows_per_buffer
 		rows := math.min(rows_per_buffer, weight.rows - start)
 		output := backend.output_buffer(rows)!
 		shape := [u32(rows), u32(blocks_per_row), u32(block_bytes)]
-		backend.packed_shape.load(unsafe { shape.data.vbytes(3 * int(sizeof(u32))) })!
+		backend.packed.shape.load(unsafe { shape.data.vbytes(3 * int(sizeof(u32))) })!
 		pipeline.update_buffer(0, buffer)!
 		pipeline.update_buffer(2, output.data.data)!
 		groups := (rows + packed_rows_per_group - 1) / packed_rows_per_group

@@ -2,7 +2,7 @@
 
 [English](README.md) · 日本語
 
-小型の Llama と Qwen2 の GGUF モデルで文章を生成する V 言語の CLI です。CPU と Vulkan GPU のテンソル演算に VTL を使います。
+小型の Llama と Qwen の GGUF モデルで文章を生成する V 言語の CLI です。CPU、Vulkan、NVIDIA CUDA で線形射影を実行できます。
 
 ## CPU で実行
 
@@ -24,19 +24,20 @@ Qwen3 系で `--thinking` を指定すると、`-p` の質問文から思考用�
 
 ## GPU で実行
 
-GPU 版は `-d vulkan` でビルドし、実行時に `--gpu` を指定します。
+Vulkan は `--backend vulkan`、CUDA は `--backend cuda` で選べます。`--gpu` は組み込みの GPU バックエンドを選び、両方を組み込んだ場合は Vulkan を優先します。
 
 ```mermaid
 flowchart TB
     accTitle: 文章生成時の CPU と GPU の役割
     input["プロンプトと GGUF モデル"] --> host["CPU で推論<br/>トークン化・正規化<br/>アテンション・RoPE<br/>KV キャッシュ"]
     host --> text["CPU<br/>トークンを選択・デコード"]
-    host <-->|"射影と出力ロジット"| backend["VTL の行列・ベクトル積"]
-    backend -->|"既定"| cpu["CPU"]
-    backend -->|"--gpu"| gpu["Vulkan GPU<br/>Q4_0 と Q8_0 を圧縮したまま再利用"]
+    host <-->|"射影と出力ロジット"| backend["行列とベクトルの積"]
+    backend -->|"--backend cpu"| cpu["VTL と GGUF 量子化演算"]
+    backend -->|"--backend vulkan"| vulkan["VTL テンソルと VSL のシェーダー実行"]
+    backend -->|"--backend cuda"| cuda["NVIDIA ドライバーと組み込み PTX"]
 ```
 
-### macOS
+### macOS の Vulkan
 
 Apple M4 と MoltenVK 1.4.2 で動作確認しました。VTL beta.3 向けに MoltenVK を直接リンクします。
 
@@ -55,7 +56,7 @@ moltenvk_link="$PWD/.build/moltenvk/link"
 v -prod -d vulkan -ldflags "-L$moltenvk_link -Wl,-rpath,$moltenvk_link" -o llama-v .
 ```
 
-### Linux
+### Linux の Vulkan
 
 Vulkan のヘッダーとローダー（Debian / Ubuntu では `libvulkan-dev`）、および GPU 用の Vulkan ドライバーを用意します。
 
@@ -69,17 +70,35 @@ v -prod -d vulkan -o llama-v .
 ./llama-v --gpu -m models/stories260K.gguf -p 'Once upon a time' -n 32
 ```
 
+### Windows と Linux の NVIDIA CUDA
+
+NVIDIA ドライバーと Pascal（Compute Capability 6.0）以降の GPU が必要です。射影カーネルの PTX は実行ファイルに組み込まれており、転送した重み行列は GPU 上でトークン間で再利用します。 [NVIDIA CUDA Driver API](https://docs.nvidia.com/cuda/cuda-programming-guide/03-advanced/driver-api.html)
+
+Windows x86-64 でビルドする場合は Visual Studio 2022 の開発者シェルを使います。配布パッケージは展開し、対応する NVIDIA ドライバーと Visual C++ ランタイムのある環境で実行できます。
+
+```powershell
+v install --locked
+v -prod -cc msvc -d use_bundled_libgc -d cuda_driver -o llama-v.exe .
+.\llama-v.exe --backend cuda -m models/stories260K.gguf -p 'Once upon a time' -n 32
+```
+
+64ビット Linux では `v -prod -d cuda_driver -o llama-v .` でビルドし、同じ `--backend cuda` を指定します。実 GPU で射影をテストするには、環境変数 `LLAMA_V_TEST_CUDA=1` を設定して `v -prod -d cuda_driver test .` を実行します。C コンパイラの指定はビルド時と同じものを使います。
+
+### VSL を使っている箇所
+
+VTL はテンソルの保持と CPU・Vulkan の密行列射影を担当します。`vsl.vulkan` を直接インポートする箇所は Vulkan の量子化射影です。バッファーの確保と GGUF 用シェーダーの実行に使います。VSL は固定している VTL の依存ライブラリでもあります。CUDA はホスト側で VTL のテンソルを使い、GPU は NVIDIA ドライバーから操作します。 [Vulkan の量子化実装](gpu_quantized_d_vulkan.v) · [依存関係のロックファイル](v.mod.lock)
+
 ## CI とリリース
 
-GitHub Actions はプルリクエスト、`main` への push、手動実行で動きます。依存関係は `v.mod.lock` に記録された Git リポジトリとリビジョンから直接取得します。CPU テストを実行し、Linux x86-64 と Apple Silicon Mac の CPU 版・Vulkan 版をビルドします。各パッケージを展開し、同梱の `stories260K.gguf` で CPU 推論を確認します。 [ワークフロー](.github/workflows/ci.yml)
+GitHub Actions はプルリクエスト、`main` への push、手動実行で動きます。`v.mod.lock` から依存関係を取得し、Linux x86-64 と Apple Silicon Mac の CPU 版・Vulkan 版、Windows x86-64 の CUDA 版をビルドします。各パッケージを展開し、同梱の `stories260K.gguf` で CPU 推論を確認します。Windows では CUDA の選択とドライバーの検出も確認します。CUDA 推論の検証には実 GPU が必要です。 [ワークフロー](.github/workflows/ci.yml)
 
 `v0.1.0` などのバージョンタグを push すると、同じ検証を通過したアーカイブと `SHA256SUMS` が GitHub Releases に公開されます。macOS の Vulkan 版には MoltenVK が付属します。Linux の Vulkan 版には Vulkan ローダー（Ubuntu では `libvulkan1`）が必要で、`--gpu` で実行するには GPU 用ドライバーも必要です。 [GitHub Releases](https://github.com/james-yusuke/llama.v/releases)
 
 ## 対応範囲
 
-- リトルエンディアンの単一ファイル GGUF v3 に対応します。対象は `llama`、`qwen2`、`qwen3`、`qwen3moe`、およびテキスト推論用の `qwen35` です。Qwen3.5 はゲート付き全区間アテンションと Gated DeltaNet を組み合わせます。再帰状態は CPU で更新し、射影はどちらのバックエンドでも計算できます。
-- 重み形式は F32、F16、Q4_0、Q4_1、Q8_0、Q4_K、Q5_K、Q6_K です。CPU は量子化行列をメモリマップした GGUF から読み取ります。Vulkan は圧縮したブロックを転送し、行列とベクトルの積を計算しながら展開します。
-- GGUF ファイルと Vulkan 重みの上限はそれぞれ 12 GiB、CPU で展開する重みは 768 MiB、KV キャッシュと再帰状態の合計は 128 MiB です。Qwen3.5 を短いプロンプトで試す場合は `-c 256` を指定できます。
+- リトルエンディアンの単一ファイル GGUF v3 に対応します。対象は `llama`、`qwen2`、`qwen3`、`qwen3moe`、およびテキスト推論用の `qwen35` です。Qwen3.5 はゲート付き全区間アテンションと Gated DeltaNet を組み合わせます。再帰状態は CPU で更新し、射影は選択したバックエンドで計算します。
+- 重み形式は F32、F16、Q4_0、Q4_1、Q8_0、Q4_K、Q5_K、Q6_K です。CPU は量子化行列をメモリマップした GGUF から読み取ります。Vulkan と CUDA は圧縮したブロックを転送し、行列とベクトルの積を計算しながら展開します。
+- GGUF ファイルと GPU 重みの上限はそれぞれ 12 GiB、CPU で展開する重みは 768 MiB、KV キャッシュと再帰状態の合計は 128 MiB です。Qwen3.5 を短いプロンプトで試す場合は `-c 256` を指定できます。
 - Qwen3.5 の 0.8B、2B、4B、9B、Qwen3 0.6B、DeepSeek-R1-Distill-Qwen 1.5B は、CPU と Apple M4 の Vulkan で動作確認済みです。 [モデル一覧](models/README-ja.md)
 - `stories260K`、`stories15M` の 4 形式、`stories42M`・`SmolLM2-135M`・`SmolLM2-135M-Instruct` の Q8_0 で、CPU と Apple M4 GPU の生成出力を llama.cpp と照合しました。
 - `Qwen2.5-0.5B-Instruct` 公式 Q4_0 と `Tiny-Moe` の Q8_0 は、CPU と Apple M4 の Vulkan で動作確認済みです。 [モデルの取得と実行例](models/README-ja.md)

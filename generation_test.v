@@ -19,3 +19,10 @@ fn test_select_automatic_or_fixed_generation() ! {
 	assert opts.until_answer
 	assert opts.predict? == 128
 }
+
+fn test_select_projection_backend() ! {
+	assert parse_options(['-m', 'model.gguf'])!.backend == .cpu
+	assert parse_options(['-m', 'model.gguf', '--gpu'])!.backend == .gpu
+	assert parse_options(['-m', 'model.gguf', '--backend', 'vulkan'])!.backend == .vulkan
+	assert parse_options(['-m', 'model.gguf', '--gpu', '--backend', 'cuda'])!.backend == .cuda
+}

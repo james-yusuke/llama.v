@@ -2,7 +2,7 @@
 
 English · [日本語](README-ja.md)
 
-llama.v is a command-line tool written in V that generates text with small Llama and Qwen2 GGUF models. It uses VTL for CPU and Vulkan GPU tensor operations.
+llama.v is a command-line tool written in V that generates text with small Llama and Qwen GGUF models. It supports CPU, Vulkan, and NVIDIA CUDA projections.
 
 ## Run on CPU
 
@@ -24,19 +24,20 @@ For Qwen3-family models, `--thinking` formats a plain question as a thinking tur
 
 ## Run on GPU
 
-Build with `-d vulkan` and pass `--gpu` at runtime.
+Select Vulkan with `--backend vulkan` or CUDA with `--backend cuda`. The `--gpu` shortcut selects the built-in GPU backend and prefers Vulkan when both are built in.
 
 ```mermaid
 flowchart TB
     accTitle: CPU and GPU work during text generation
     input["Prompt and GGUF model"] --> host["CPU inference<br/>Tokenize and normalize<br/>Attention and RoPE<br/>KV cache"]
     host --> text["CPU<br/>Sample and decode"]
-    host <-->|"Projections and logits"| backend["VTL matrix-vector products"]
-    backend -->|"Default"| cpu["CPU"]
-    backend -->|"--gpu"| gpu["Vulkan GPU<br/>Reuse packed Q4_0 and Q8_0"]
+    host <-->|"Projections and logits"| backend["Matrix-vector products"]
+    backend -->|"--backend cpu"| cpu["VTL and packed GGUF routines"]
+    backend -->|"--backend vulkan"| vulkan["VTL tensors and VSL shader dispatch"]
+    backend -->|"--backend cuda"| cuda["NVIDIA driver and embedded PTX"]
 ```
 
-### macOS
+### Vulkan on macOS
 
 Tested on Apple M4 with MoltenVK 1.4.2. The build links MoltenVK directly for VTL beta.3.
 
@@ -55,7 +56,7 @@ moltenvk_link="$PWD/.build/moltenvk/link"
 v -prod -d vulkan -ldflags "-L$moltenvk_link -Wl,-rpath,$moltenvk_link" -o llama-v .
 ```
 
-### Linux
+### Vulkan on Linux
 
 Install the Vulkan headers and loader (`libvulkan-dev` on Debian and Ubuntu) and a Vulkan driver for your GPU.
 
@@ -69,17 +70,35 @@ After building, run the following command. The CLI reports the selected GPU on s
 ./llama-v --gpu -m models/stories260K.gguf -p 'Once upon a time' -n 32
 ```
 
+### NVIDIA CUDA on Windows and Linux
+
+CUDA requires an NVIDIA driver and a Pascal GPU (compute capability 6.0) or newer. The executable embeds the projection kernel as PTX and keeps uploaded matrices on the GPU across tokens. [NVIDIA CUDA Driver API](https://docs.nvidia.com/cuda/cuda-programming-guide/03-advanced/driver-api.html)
+
+On Windows x86-64, build from a Visual Studio 2022 developer shell. The release package runs after extraction on a machine with the NVIDIA driver and Visual C++ runtime.
+
+```powershell
+v install --locked
+v -prod -cc msvc -d use_bundled_libgc -d cuda_driver -o llama-v.exe .
+.\llama-v.exe --backend cuda -m models/stories260K.gguf -p 'Once upon a time' -n 32
+```
+
+On 64-bit Linux, build with `v -prod -d cuda_driver -o llama-v .` and pass `--backend cuda`. To test projections on a CUDA GPU, set `LLAMA_V_TEST_CUDA=1` and run `v -prod -d cuda_driver test .` with the same C compiler flags as the build.
+
+### Where VSL is used
+
+VTL provides tensor storage and dense CPU and Vulkan projections. The application directly imports `vsl.vulkan` in the packed Vulkan path to allocate buffers and dispatch the GGUF projection shader. VSL is also a dependency of the pinned VTL release. The CUDA path uses the NVIDIA driver directly and uses VTL tensors for dense weights on the host. [Packed Vulkan implementation](gpu_quantized_d_vulkan.v) · [Dependency lockfile](v.mod.lock)
+
 ## CI and releases
 
-GitHub Actions runs on pull requests, pushes to `main`, and manual dispatches. It fetches dependencies directly from the Git repositories and revisions in `v.mod.lock`. It runs CPU tests and builds CPU and Vulkan packages for Linux x86-64 and macOS Apple Silicon. Every package is extracted and checked with a CPU inference run using the included `stories260K.gguf`. [Workflow](.github/workflows/ci.yml)
+GitHub Actions runs on pull requests, pushes to `main`, and manual dispatches. It fetches dependencies from `v.mod.lock` and builds CPU and Vulkan packages for Linux x86-64 and macOS Apple Silicon, plus a CUDA package for Windows x86-64. Hosted runners extract each package and check CPU inference with `stories260K.gguf`. The Windows job also checks CUDA backend selection and driver detection. GPU inference needs a CUDA-capable device. [Workflow](.github/workflows/ci.yml)
 
 Pushing a version tag such as `v0.1.0` runs the same checks and publishes the archives and `SHA256SUMS` to GitHub Releases. The macOS Vulkan package includes MoltenVK. The Linux Vulkan package requires a Vulkan loader (`libvulkan1` on Ubuntu) and a GPU driver for `--gpu`. [GitHub Releases](https://github.com/james-yusuke/llama.v/releases)
 
 ## Model support
 
-- Single-file, little-endian GGUF v3 with `llama`, `qwen2`, `qwen3`, `qwen3moe`, or text-only `qwen35` layers. Qwen3.5 alternates gated full attention with Gated DeltaNet. The CPU updates its recurrent state, and either backend can run the projections.
-- F32, F16, Q4_0, Q4_1, Q8_0, Q4_K, Q5_K, and Q6_K weights. The CPU reads quantized matrices from the memory-mapped GGUF. Vulkan uploads packed blocks and decodes them during the matrix-vector product.
-- GGUF files and Vulkan weights each have a 12 GiB limit. Decoded CPU weights have a 768 MiB limit, and the combined attention and recurrent cache has a 128 MiB limit. Start Qwen3.5 with `-c 256` for short prompts.
+- Single-file, little-endian GGUF v3 with `llama`, `qwen2`, `qwen3`, `qwen3moe`, or text-only `qwen35` layers. Qwen3.5 alternates gated full attention with Gated DeltaNet. The CPU updates its recurrent state, and the selected backend runs its projections.
+- F32, F16, Q4_0, Q4_1, Q8_0, Q4_K, Q5_K, and Q6_K weights. The CPU reads quantized matrices from the memory-mapped GGUF. Vulkan and CUDA upload packed blocks and decode them during the matrix-vector product.
+- GGUF files and GPU weights each have a 12 GiB limit. Decoded CPU weights have a 768 MiB limit, and the combined attention and recurrent cache has a 128 MiB limit. Start Qwen3.5 with `-c 256` for short prompts.
 - Qwen3.5 0.8B, 2B, 4B, and 9B text models, Qwen3 0.6B, and DeepSeek-R1-Distill-Qwen 1.5B were tested on CPU and on Apple M4 with Vulkan. [Model downloads and examples](models/README.md)
 - CPU and Apple M4 GPU outputs were checked against llama.cpp for `stories260K`, four variants of `stories15M`, and Q8_0 builds of `stories42M`, `SmolLM2-135M`, and `SmolLM2-135M-Instruct`.
 - The official `Qwen2.5-0.5B-Instruct` Q4_0 and the `Tiny-Moe` Q8_0 conversion were tested on CPU and on Apple M4 with Vulkan. [Model downloads and examples](models/README.md)

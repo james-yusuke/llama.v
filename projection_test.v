@@ -1,12 +1,22 @@
 module main
 
+import os
 import vtl
 
-fn test_projection_matches_known_product() ! {
-	mut backend := Projector(CpuProjector{})
-	$if vulkan ? {
-		backend = new_gpu_projector()!
+fn projection_test_backend() !Projector {
+	// CUDA tests require an explicit opt-in so the CUDA package can also be
+	// tested on Windows runners without an NVIDIA GPU.
+	if os.getenv('LLAMA_V_TEST_CUDA') == '1' {
+		return new_projector(.cuda)
 	}
+	$if vulkan ? {
+		return new_projector(.vulkan)
+	}
+	return new_projector(.cpu)
+}
+
+fn test_projection_matches_known_product() ! {
+	mut backend := projection_test_backend()!
 	defer {
 		backend.close()
 	}
@@ -18,10 +28,7 @@ fn test_projection_matches_known_product() ! {
 
 fn test_packed_projections_match_f32() ! {
 	mut reference := CpuProjector{}
-	mut backend := Projector(CpuProjector{})
-	$if vulkan ? {
-		backend = new_gpu_projector()!
-	}
+	mut backend := projection_test_backend()!
 	defer {
 		backend.close()
 	}
@@ -60,10 +67,7 @@ fn test_packed_projections_match_f32() ! {
 }
 
 fn test_mixed_ggml_formats_match_known_values() ! {
-	mut backend := Projector(CpuProjector{})
-	$if vulkan ? {
-		backend = new_gpu_projector()!
-	}
+	mut backend := projection_test_backend()!
 	defer { backend.close() }
 	for kind in [WeightKind.q4_1, .q4_k, .q5_k, .q6_k] {
 		cols := kind.block_elements()

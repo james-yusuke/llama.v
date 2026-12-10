@@ -253,7 +253,7 @@ fn (g &Gguf) check_weight_budget(gpu bool) ! {
 		return error('decoded F32 weights exceed the 768 MiB limit')
 	}
 	if gpu_bytes > model_byte_limit {
-		return error('Vulkan weight data exceeds the 12 GiB limit')
+		return error('GPU weight data exceeds the 12 GiB limit')
 	}
 }
 
