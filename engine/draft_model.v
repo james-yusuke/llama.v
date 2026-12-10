@@ -1,0 +1,200 @@
+module engine
+
+import math
+
+@[params]
+pub struct DraftModelOptions {
+pub mut:
+	max_tokens      int = 3
+	min_tokens      int
+	min_probability f32
+}
+
+@[params]
+pub struct DraftStepOptions {
+pub:
+	max_output_tokens int
+	grammar           &Grammar = unsafe { nil }
+}
+
+// DraftContext owns one draft sequence and borrows a prefilled target.
+@[heap; noinit]
+pub struct DraftContext {
+	target  &Context
+	options DraftModelOptions
+mut:
+	context &Context = unsafe { nil }
+	closed  bool
+}
+
+fn check_draft_vocabulary(target &Tokenizer, draft &Tokenizer) ! {
+	if (target.bpe == none) != (draft.bpe == none) {
+		return error('draft tokenizer type differs from the target')
+	}
+	if target.add_bos != draft.add_bos || (target.add_bos && target.bos != draft.bos) {
+		return error('draft BOS settings differ from the target')
+	}
+	if math.abs(target.tokens.len - draft.tokens.len) > 128 {
+		return error('draft vocabulary size differs from the target by more than 128 tokens')
+	}
+	// The pinned draft compatibility test permits different special IDs
+	// below five and compares the text of all remaining shared IDs.
+	for id in 5 .. math.min(target.tokens.len, draft.tokens.len) {
+		if target.tokens[id] != draft.tokens[id] {
+			return error('draft vocabulary differs from the target at token ${id}')
+		}
+	}
+}
+
+// new_draft_context starts a draft sequence from the same tokens as target.
+// These tokens must be the full prefix currently cached by the target.
+pub fn (mut model Model) new_draft_context(target &Context, prefix []int, options DraftModelOptions) !&DraftContext {
+	if target.closed || target.failed || target.position == 0 || target.position != prefix.len {
+		return error('draft prefix must match the position of a prefilled target context')
+	}
+	if options.max_tokens < 0 || options.min_tokens < 0 || math.is_nan(options.min_probability)
+		|| options.min_probability < 0 || options.min_probability > 1 {
+		return error('invalid draft length or probability threshold')
+	}
+	check_draft_vocabulary(&target.model.tokenizer, &model.tokenizer)!
+	mut draft := &DraftContext{ target: target, options: options }
+	positions := int(math.min(i64(target.capacity), model.max_cache_positions()))
+	if options.max_tokens == 0 || positions <= prefix.len
+		|| prefix.any(it < 0 || it >= model.tokenizer.tokens.len) {
+		return draft
+	}
+	mut context := model.new_context(positions)!
+	context.decode(prefix) or {
+		context.close()
+		return err
+	}
+	draft.context = context
+	return draft
+}
+
+pub fn (draft &DraftContext) active() bool {
+	return !draft.closed && !isnil(draft.context)
+}
+
+fn (mut draft DraftContext) disable() {
+	if !isnil(draft.context) {
+		draft.context.close()
+		draft.context = unsafe { nil }
+	}
+}
+
+pub fn (mut draft DraftContext) close() {
+	draft.disable()
+	draft.closed = true
+}
+
+// advance follows tokens decoded separately by the target. A target token
+// absent from the draft vocabulary ends drafting for the current sequence.
+pub fn (mut draft DraftContext) advance(tokens []int) ! {
+	if draft.closed {
+		return error('draft context is closed')
+	}
+	if !draft.active() || tokens.len == 0 {
+		return
+	}
+	if tokens.len > draft.context.capacity - draft.context.position
+		|| tokens.any(it < 0 || it >= draft.context.model.tokenizer.tokens.len) {
+		draft.disable()
+		return
+	}
+	draft.context.decode(tokens)!
+}
+
+fn draft_candidate(logits []f32, minimum f32) !(int, bool) {
+	mut values := logits.clone()
+	id := sample(mut values, 0)!
+	if minimum == 0 {
+		return id, true
+	}
+	mut candidates := []SampleCandidate{cap: values.len}
+	for i, logit in values {
+		candidates << SampleCandidate{ id: i, logit: logit }
+	}
+	mut selector := &Sampler{ options: SamplerOptions{ top_k: 10 }, candidates: candidates }
+	selector.apply_top_k()
+	selector.normalize()!
+	return id, selector.candidates[0].probability >= minimum
+}
+
+// step drafts with greedy top-10 proposals and checks them with the target
+// sampler. Both caches follow the emitted target tokens. If verification
+// fails, the target, draft, sampler and grammar stay at the previous prefix.
+pub fn (mut draft DraftContext) step(mut target Context, mut sampler Sampler, options DraftStepOptions) !DraftResult {
+	if draft.closed || voidptr(draft.target) != voidptr(target) {
+		return error('draft context does not belong to this target sequence')
+	}
+	if options.max_output_tokens < 0 {
+		return error('draft output token limit cannot be negative')
+	}
+	remaining := target.capacity - target.position
+	if remaining < 1 {
+		return error('the target context has no room for another token')
+	}
+	if !draft.active() {
+		return target.verify_draft([], mut sampler, grammar: options.grammar)
+	}
+	if draft.context.position != target.position {
+		return error('target and draft context positions differ')
+	}
+
+	target_checkpoint := target.draft_checkpoint()!
+	draft_checkpoint := draft.context.draft_checkpoint()!
+	mut grammar := options.grammar
+	grammar_checkpoint := grammar.draft_checkpoint()
+	mut committed := false
+	defer {
+		if !committed {
+			target.rewind_draft(target_checkpoint)
+			draft.context.rewind_draft(draft_checkpoint)
+			if !isnil(grammar) {
+				grammar.rewind_draft(grammar_checkpoint)
+			}
+		}
+	}
+	mut limit := math.min(draft.options.max_tokens, remaining - 1)
+	limit = math.min(limit, draft.context.capacity - draft.context.position - 1)
+	if options.max_output_tokens > 0 {
+		limit = math.min(limit, options.max_output_tokens - 1)
+	}
+	mut proposal := []int{}
+	mut post_token := [][]f32{}
+	for _ in 0 .. math.max(0, limit) {
+		logits := if post_token.len == 0 { draft_checkpoint.logits } else { post_token.last() }
+		id, confident := draft_candidate(logits, draft.options.min_probability)!
+		if !confident || id >= target.model.tokenizer.tokens.len {
+			break
+		}
+		proposal << id
+		post_token << draft.context.decode([id])!
+		if target.model.tokenizer.is_end(id) || draft.context.model.tokenizer.is_end(id) {
+			break
+		}
+	}
+	if proposal.len < draft.options.min_tokens {
+		draft.context.rewind_draft(draft_checkpoint)
+		proposal.clear()
+		post_token.clear()
+	}
+	mut trial := sampler.draft_trial()
+	result := target.verify_draft_tokens(proposal, target_checkpoint, mut trial, mut grammar)!
+	if result.accepted < proposal.len {
+		prefix_logits := if result.accepted == 0 {
+			draft_checkpoint.logits
+		} else {
+			post_token[result.accepted - 1]
+		}
+		draft.context.retain_draft_prefix(draft_checkpoint, proposal[..result.accepted],
+			prefix_logits)!
+	}
+	if !result.ended {
+		draft.advance([result.tokens.last()])!
+	}
+	sampler = *trial
+	committed = true
+	return result
+}

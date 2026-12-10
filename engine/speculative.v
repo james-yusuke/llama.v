@@ -3,14 +3,47 @@ module engine
 pub struct DraftResult {
 pub:
 	tokens   []int
+	proposed int
 	accepted int
 	ended    bool
+}
+
+@[params]
+pub struct DraftVerificationOptions {
+pub:
+	grammar &Grammar = unsafe { nil }
 }
 
 struct DraftCheckpoint {
 	position  int
 	logits    []f32
 	recurrent []LayerState
+}
+
+struct DraftGrammarCheckpoint {
+	frontier GrammarPrefix
+	triggers GrammarTriggers
+	nodes    int
+}
+
+fn (grammar &Grammar) draft_checkpoint() DraftGrammarCheckpoint {
+	if isnil(grammar) {
+		return DraftGrammarCheckpoint{}
+	}
+	return DraftGrammarCheckpoint{
+		frontier: grammar.frontier
+		triggers: GrammarTriggers{
+			...grammar.triggers
+			pieces: grammar.triggers.pieces.clone()
+		}
+		nodes:    grammar.nodes.len
+	}
+}
+
+fn (mut grammar Grammar) rewind_draft(checkpoint DraftGrammarCheckpoint) {
+	grammar.rollback(checkpoint.nodes)
+	grammar.frontier = checkpoint.frontier
+	grammar.triggers = checkpoint.triggers
 }
 
 fn (context &Context) draft_checkpoint() !DraftCheckpoint {
@@ -34,6 +67,20 @@ fn (mut context Context) rewind_draft(checkpoint DraftCheckpoint) {
 	context.failed = false
 }
 
+fn (mut context Context) retain_draft_prefix(checkpoint DraftCheckpoint, prefix []int, logits []f32) ! {
+	context.rewind_draft(checkpoint)
+	if prefix.len == 0 {
+		return
+	}
+	_, recurrent_elements := context.model.config.cache_elements()
+	if recurrent_elements > 0 {
+		context.decode(prefix)!
+	} else {
+		context.position += prefix.len
+		context.last_logits = logits
+	}
+}
+
 fn (sampler &Sampler) draft_trial() &Sampler {
 	return &Sampler{
 		...sampler
@@ -48,30 +95,51 @@ fn (sampler &Sampler) draft_trial() &Sampler {
 // token. End tokens stop verification and stay out of the KV cache.
 // Callers prefill the context and seed the sampler history before the first
 // verification. The context needs room for the draft and one extra token.
-pub fn (mut context Context) verify_draft(draft []int, mut sampler Sampler) !DraftResult {
+pub fn (mut context Context) verify_draft(draft []int, mut sampler Sampler, options DraftVerificationOptions) !DraftResult {
 	if draft.len >= context.capacity - context.position {
 		return error('draft and target token exceed the remaining context')
 	}
 	checkpoint := context.draft_checkpoint()!
+	mut grammar := options.grammar
+	grammar_checkpoint := grammar.draft_checkpoint()
 	mut committed := false
 	defer {
 		if !committed {
 			context.rewind_draft(checkpoint)
+			if !isnil(grammar) {
+				grammar.rewind_draft(grammar_checkpoint)
+			}
 		}
 	}
+	mut trial := sampler.draft_trial()
+	result := context.verify_draft_tokens(draft, checkpoint, mut trial, mut grammar)!
+	sampler = *trial
+	committed = true
+	return result
+}
+
+fn (mut context Context) verify_draft_tokens(draft []int, checkpoint DraftCheckpoint, mut sampler Sampler, mut grammar Grammar) !DraftResult {
 	frames := if draft.len == 0 {
 		[]BatchLogits{}
 	} else {
 		context.decode_batch(draft, []bool{len: draft.len, init: true})!
 	}
-	mut trial := sampler.draft_trial()
 	mut accepted := 0
 	mut ended := false
 	mut tokens := []int{cap: draft.len + 1}
 	for i in 0 .. draft.len + 1 {
 		logits := if i == 0 { checkpoint.logits } else { frames[i - 1].logits }
-		id := trial.sample(logits)!
-		trial.accept(id)
+		id := if !isnil(grammar) {
+			mut candidates := logits.clone()
+			grammar.apply(mut candidates)!
+			sampler.sample(candidates)!
+		} else {
+			sampler.sample(logits)!
+		}
+		if !isnil(grammar) {
+			grammar.accept(id)!
+		}
+		sampler.accept(id)
 		tokens << id
 		ended = context.model.tokenizer.is_end(id)
 		if ended || i == draft.len || id != draft[i] {
@@ -81,21 +149,11 @@ pub fn (mut context Context) verify_draft(draft []int, mut sampler Sampler) !Dra
 	}
 
 	if accepted < draft.len {
-		context.rewind_draft(checkpoint)
-		_, recurrent_elements := context.model.config.cache_elements()
-		if accepted > 0 {
-			if recurrent_elements > 0 {
-				context.decode(draft[..accepted])!
-			} else {
-				context.position += accepted
-				context.last_logits = frames[accepted - 1].logits
-			}
-		}
+		logits := if accepted > 0 { frames[accepted - 1].logits } else { checkpoint.logits }
+		context.retain_draft_prefix(checkpoint, draft[..accepted], logits)!
 	}
 	if !ended {
 		context.decode([tokens.last()])!
 	}
-	sampler = *trial
-	committed = true
-	return DraftResult{ tokens: tokens, accepted: accepted, ended: ended }
+	return DraftResult{ tokens: tokens, proposed: draft.len, accepted: accepted, ended: ended }
 }

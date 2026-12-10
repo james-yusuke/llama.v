@@ -28,6 +28,11 @@ const usage = 'Usage: llama-v -m MODEL.gguf [options]
       --grammar-trigger-word TEXT  Apply the grammar from this literal text
       --backend NAME    Use cpu (default), vulkan, or cuda for matrix-vector products
       --gpu             Use the built-in GPU backend (Vulkan takes priority)
+      --model-draft PATH       Draft GGUF for speculative decoding
+      --spec-type draft-simple  Select draft-model verification
+      --spec-draft-n-max N     Maximum draft tokens per verification (default: 3)
+      --spec-draft-n-min N     Minimum draft tokens to verify (default: 0)
+      --spec-draft-p-min P     Minimum top-10 draft probability (default: 0)
       --lora PATH       Apply a LoRA adapter at scale 1
       --lora-scaled PATH:SCALE Apply an adapter at the given scale
       --model-budget-mib N       Total mapped GGUF size (default: 12288)
@@ -61,6 +66,9 @@ mut:
 	embedding     bool
 	embed_options engine.EmbeddingOptions = engine.EmbeddingOptions{ normalization: 2 }
 	lora_files    []LoraFile
+	draft_model   string
+	draft_options engine.DraftModelOptions
+	spec_type     string
 }
 
 fn budget_bytes(flag string, value string) !u64 {
@@ -95,7 +103,10 @@ fn parse_options(args []string) !Options {
 			'--grammar', '--grammar-file', '--grammar-root', '--grammar-trigger-token',
 			'--grammar-trigger-word',
 			'--pooling', '--embd-normalize', '--lora', '--lora-scaled',
-			'--backend', '--model-budget-mib', '--host-weight-budget-mib',
+			'--backend', '--model-draft', '-md', '--spec-draft-model', '--spec-draft-n-max',
+			'--spec-draft-n-min', '--spec-draft-p-min', '--draft-p-min', '--spec-type',
+			'--model-budget-mib',
+			'--host-weight-budget-mib',
 			'--gpu-budget-mib', '--cache-budget-mib' {
 				i++
 				if i >= args.len {
@@ -119,6 +130,26 @@ fn parse_options(args []string) !Options {
 						}
 					}
 					'--backend' { opts.engine.backend = engine.parse_backend(value)! }
+					'--model-draft', '-md', '--spec-draft-model' { opts.draft_model = value }
+					'--spec-draft-n-max' {
+						opts.draft_options.max_tokens = int(strconv.parse_uint(value, 10, 31)!)
+					}
+					'--spec-draft-n-min' {
+						opts.draft_options.min_tokens = int(strconv.parse_uint(value, 10, 31)!)
+					}
+					'--spec-draft-p-min', '--draft-p-min' {
+						probability := strconv.atof64(value)!
+						if math.is_nan(probability) || probability < 0 || probability > 1 {
+							return error('--spec-draft-p-min must be between 0 and 1')
+						}
+						opts.draft_options.min_probability = f32(probability)
+					}
+					'--spec-type' {
+						if value != 'draft-simple' {
+							return error('unsupported speculative decoding type ${value}')
+						}
+						opts.spec_type = value
+					}
 					'--lora', '--lora-scaled' {
 						for item in value.split(',') {
 							opts.lora_files << parse_lora_file(item, arg == '--lora-scaled')!
@@ -157,6 +188,9 @@ fn parse_options(args []string) !Options {
 	}
 	if opts.model == '' {
 		return error('specify a model with --model')
+	}
+	if opts.spec_type == 'draft-simple' && opts.draft_model == '' {
+		return error('draft-simple requires --model-draft')
 	}
 	if opts.grammar != none && opts.grammar_file != none {
 		return error('use only one of --grammar and --grammar-file')
@@ -250,6 +284,20 @@ fn run(opts Options) ! {
 		session.close()
 	}
 	mut logits := session.decode_prompt(prompt, loras)!
+	mut draft_model := &engine.Model(unsafe { nil })
+	mut draft := &engine.DraftContext(unsafe { nil })
+	defer {
+		if !isnil(draft) {
+			draft.close()
+		}
+		if !isnil(draft_model) {
+			draft_model.close() or { eprintln('llama-v: ${err}') }
+		}
+	}
+	if opts.draft_model != '' && opts.draft_options.max_tokens > 0 {
+		draft_model = engine.open_model(opts.draft_model, opts.engine)!
+		draft = draft_model.new_draft_context(session, prompt, opts.draft_options)!
+	}
 	print(prompt_text)
 	flush_stdout()
 	// Leave room for the closing marker and a share of the budget for the answer.
@@ -259,11 +307,29 @@ fn run(opts Options) ! {
 	mut answered := false
 	mut ended := false
 	mut answer_output := AnswerOutput{}
+	mut verified_tokens := []int{}
+	mut verified_index := 0
 	for i in 0 .. steps {
 		if thinking && closing_index == -1 && i >= thinking_steps {
 			closing_index = 0
 		}
-		mut id := if closing_index >= 0 {
+		// The last printable token can use the current logits without another
+		// cache slot. Reserve it for the ordinary path, as with a single model.
+		if verified_index == verified_tokens.len && steps - i > 2 && closing_index < 0
+			&& !thinking && !isnil(draft) && draft.active() {
+			result := draft.step(mut session, mut sampler,
+				max_output_tokens: steps - i - 1
+				grammar:           grammar
+			)!
+			verified_tokens = result.tokens
+			verified_index = 0
+		}
+		verified := verified_index < verified_tokens.len
+		mut id := if verified {
+			token := verified_tokens[verified_index]
+			verified_index++
+			token
+		} else if closing_index >= 0 {
 			closing[closing_index]
 		} else {
 			if !isnil(grammar) {
@@ -279,7 +345,7 @@ fn run(opts Options) ! {
 			closing_index = 0
 			id = closing[0]
 		}
-		if !isnil(grammar) {
+		if !verified && !isnil(grammar) {
 			grammar.accept(id)!
 		}
 		piece := model.token_piece(id)
@@ -311,9 +377,18 @@ fn run(opts Options) ! {
 			eprintln('llama-v: stopped at a repeated answer')
 			break
 		}
-		sampler.accept(id)
-		if i + 1 < steps {
-			logits = session.decode([id])!
+		if verified {
+			if verified_index == verified_tokens.len && i + 1 < steps {
+				logits = session.logits()!
+			}
+		} else {
+			sampler.accept(id)
+			if i + 1 < steps {
+				logits = session.decode([id])!
+				if !isnil(draft) {
+					draft.advance([id])!
+				}
+			}
 		}
 	}
 	println(answer_output.tail())

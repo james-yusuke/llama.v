@@ -176,8 +176,11 @@ jobs:
             printf 'Expected: %s\nActual: %s\n' "$expected" "$actual" >&2
             exit 1
           fi
+          actual=$(./"$executable" "${args[@]}" --model-draft models/stories260K.gguf \
+            --spec-type draft-simple | tr -d '\r')
+          test "$actual" = "$expected"
           actual=$(./"$executable" -m models/stories260K.gguf -p 'Output: ' -n auto \
-            --grammar 'root ::= "{\"ok\":true}"' | tr -d '\r')
+            --model-draft models/stories260K.gguf --grammar 'root ::= "{\"ok\":true}"' | tr -d '\r')
           test "$actual" = 'Output: {"ok":true}'
           actual=$(./"$executable" -m models/stories260K.gguf -p 'Once upon a time' -n auto \
             --grammar 'root ::= " girl!"' --grammar-trigger-word ' girl' | tr -d '\r')

@@ -43,6 +43,16 @@ For Qwen3-family models, `--thinking` formats a plain question as a thinking tur
 
 `--embedding` prints JSON vectors for the input. `--pooling none` returns one vector per token. `mean`, `cls`, and `last` return one vector per input. The CLI uses L2 normalization by default. Use `--embd-normalize -1` for raw vectors. V callers can pass token IDs to `model.embed`.
 
+## Speculative decoding
+
+```sh
+./llama-v -m models/SmolLM2-135M-Instruct-Q8_0.gguf \
+  --model-draft models/SmolLM2-135M.Q8_0.gguf --spec-draft-n-max 4 \
+  -p 'Once upon a time' -n 32
+```
+
+The draft and target GGUF files must share compatible token IDs. The target sampler and grammar decide the output. With `--until-answer`, drafting starts after the thinking phase so the reserved answer budget still controls the transition.
+
 ## LoRA adapters
 
 Use `--lora adapter.gguf` at scale 1 or `--lora-scaled adapter.gguf:0.6` for a custom scale. Repeat the flags to combine multiple GGUF adapters for the base model.

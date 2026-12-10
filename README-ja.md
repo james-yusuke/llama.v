@@ -43,6 +43,16 @@ Qwen3 系で `--thinking` を指定すると、`-p` の質問文から思考用�
 
 `--embedding` は入力の埋め込みベクトルを JSON で出力します。`--pooling none` はトークンごとに1本、`mean`、`cls`、`last` は入力全体で1本返します。CLI は既定で L2 正規化を適用します。元の値を得るには `--embd-normalize -1` を指定します。V API では `model.embed` にトークン ID を渡せます。
 
+## 投機デコード
+
+```sh
+./llama-v -m models/SmolLM2-135M-Instruct-Q8_0.gguf \
+  --model-draft models/SmolLM2-135M.Q8_0.gguf --spec-draft-n-max 4 \
+  -p 'Once upon a time' -n 32
+```
+
+ドラフトとターゲットの GGUF には互換性のあるトークン ID が必要です。出力はターゲット側のサンプラーと文法で決まります。`--until-answer` では、回答用の予算を確保する既存の処理を保つため、思考が終わってからドラフトを使います。
+
 ## LoRA アダプター
 
 `--lora adapter.gguf` は倍率 1 で適用します。`--lora-scaled adapter.gguf:0.6` で倍率を指定でき、フラグを繰り返すと同じベースモデル用のアダプターを合成できます。
