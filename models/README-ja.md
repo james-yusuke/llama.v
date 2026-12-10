@@ -12,6 +12,7 @@ flowchart LR
     choose -->|"物語の続きを生成"| stories["stories15M または stories42M"]
     choose -->|"文章の続きを生成"| base["SmolLM2-135M"]
     choose -->|"質問への回答を生成"| chat["SmolLM2-135M-Instruct<br/>Qwen2.5-0.5B-Instruct<br/>Llama 3.2 1B Instruct"]
+    choose -->|"コードの穴を埋める"| coder["Qwen2.5-Coder-0.5B"]
     choose -->|"小型の畳み込みモデル"| lfm["LFM2-350M"]
     choose -->|"MoE 推論を試す"| moe["Loggenix MoE（8個中2個）<br/>Tiny-Moe（2個中2個）"]
     choose -->|"新しい Qwen と DeepSeek 蒸留版"| modern["Qwen3.5 0.8B–9B<br/>Qwen3 0.6B<br/>DeepSeek-R1-Distill-Qwen 1.5B"]
@@ -27,6 +28,7 @@ flowchart LR
 | `SmolLM2-135M.Q8_0.gguf` | Q8_0 | 144.8 MB |
 | `SmolLM2-135M-Instruct-Q8_0.gguf` | Q8_0 | 144.8 MB |
 | `qwen2.5-0.5b-instruct-q4_0.gguf` | Q4_0 | 428.7 MB |
+| `Qwen2.5-Coder-0.5B-Q4_0.gguf` | Q4_0 | 353.0 MB |
 | `Llama-3.2-1B-Instruct-Q4_0.gguf` | Q4_0 | 773 MB |
 | `LFM2-350M-Q4_0.gguf` | Q4_0 | 219.3 MB |
 | `Tiny-Moe.Q8_0.gguf` | Q8_0 | 157.3 MB |
@@ -41,6 +43,24 @@ flowchart LR
 ## 取得と実行
 
 `llama-v` をビルドしてから、プロジェクトのルートで実行します。クイックスタートでは同梱の `stories260K` を使います。[ビルドとクイックスタート](../README-ja.md#cpu-で実行)
+
+<details>
+<summary>Qwen2.5-Coder-0.5B でコードの穴を埋める</summary>
+
+```sh
+revision=01c1b8072277dfbfd0d051ec95b7a43bb23d2f6a
+file=Qwen2.5-Coder-0.5B-Q4_0.gguf
+curl -fL "https://huggingface.co/bartowski/Qwen2.5-Coder-0.5B-GGUF/resolve/$revision/$file" \
+  -o "models/$file"
+printf '%s  %s\n' 04ec983399a8d71f858d0fbe1f125aabacfe0b240dadd80bef5c11c5f3d79a42 "models/$file" \
+  | shasum -a 256 -c -
+./llama-v -m "models/$file" -c 128 -n 32 --top-k 8 --samplers 'top-k;infill;temperature' \
+  -p $'<|fim_prefix|>def add(a, b):\n    <|fim_suffix|>\n\nprint(add(2, 3))\n<|fim_middle|>'
+```
+
+末尾の区切りトークンに続いて `return a + b` が生成されます。
+
+</details>
 
 <details>
 <summary>LFM2-350M</summary>
@@ -238,6 +258,7 @@ curl -fL "https://huggingface.co/bartowski/DeepSeek-R1-Distill-Qwen-1.5B-GGUF/re
 - **stories15M と stories42M** — 原本は MIT 表記です。GGUF の配布ページには変換元が記載され、ファイル全体のライセンスは未指定です。変換版は Meta 由来の 32,000 トークンの語彙を含み、その再配布時は Llama 2 Community License の第 1 条に基づくライセンスの写しと帰属表示が必要です。GGUF は配布元から取得します。[stories15M 原本](https://huggingface.co/karpathy/tinyllamas/blob/0bd21da7698eaf29a0d7de3992de8a46ef624add/stories15M.bin) · [stories15M GGUF](https://huggingface.co/ggml-org-dev/stories15M) · [stories42M 原本](https://huggingface.co/karpathy/tinyllamas/blob/main/stories42M.bin) · [stories42M GGUF](https://huggingface.co/mradermacher/llama2.c-stories42M-GGUF) · [語彙の出典](https://github.com/karpathy/llama2.c#custom-tokenizers) · [Meta の配布案内](https://github.com/meta-llama/llama#download) · [ライセンス](licenses/llama2-community.txt) · [帰属表示](licenses/NOTICE.stories15M)
 - **SmolLM2-135M と SmolLM2-135M-Instruct** — 両モデルの原本と掲載の GGUF は Apache-2.0 表記です。[Base 原本](https://huggingface.co/HuggingFaceTB/SmolLM2-135M) · [Base GGUF](https://huggingface.co/mradermacher/SmolLM2-135M-GGUF) · [Instruct 原本](https://huggingface.co/HuggingFaceTB/SmolLM2-135M-Instruct) · [Instruct GGUF](https://huggingface.co/bartowski/SmolLM2-135M-Instruct-GGUF)
 - **Qwen2.5-0.5B-Instruct** — Qwen が公開する原本と公式 GGUF は Apache-2.0 表記です。SHA-256 は `7671c0c304e6ce5a7fc577bcb12aba01e2c155cc2efd29b2213c95b18edaf6ed` です。[原本](https://huggingface.co/Qwen/Qwen2.5-0.5B-Instruct) · [公式 GGUF](https://huggingface.co/Qwen/Qwen2.5-0.5B-Instruct-GGUF)
+- **Qwen2.5-Coder-0.5B** — Qwen の原本と bartowski の GGUF は Apache-2.0 表記です。 [原本](https://huggingface.co/Qwen/Qwen2.5-Coder-0.5B) · [GGUF の固定リビジョン](https://huggingface.co/bartowski/Qwen2.5-Coder-0.5B-GGUF/tree/01c1b8072277dfbfd0d051ec95b7a43bb23d2f6a)
 - **Tiny-Moe** — Corianas の原本と mradermacher の GGUF は CC BY-NC 4.0 表記です。SHA-256 は `dd184a47f3fdfb9af47b84519852ca13c3edd74e96af9da361246f62225046d2` です。 [原本](https://huggingface.co/Corianas/Tiny-Moe) · [GGUF](https://huggingface.co/mradermacher/Tiny-Moe-GGUF) · [ライセンス](https://creativecommons.org/licenses/by-nc/4.0/)
 - **Loggenix MoE 0.12B-A0.08B v2** — 原本と mradermacher の GGUF は Apache-2.0 表記です。SHA-256 は `3da69512d5b11ac8842a1393ef1db7e9172e2e5b6b8a0cb1eb5e977f9f44c1b4` です。 [原本](https://huggingface.co/kshitijthakkar/loggenix-moe-0.12B-A0.08B-e5-lr5e4-b16-3060-v2-finetuned) · [GGUF](https://huggingface.co/mradermacher/loggenix-moe-0.12B-A0.08B-e5-lr5e4-b16-3060-v2-finetuned-GGUF)
 - **Qwen3.5 / Qwen3 / DeepSeek-R1 蒸留版** — Qwen3.5 と Qwen3 は Apache-2.0 表記です。DeepSeek は蒸留版を MIT と表記し、ベースの Qwen2.5 が Apache-2.0 であることを記載しています。 [Qwen3.5](https://huggingface.co/Qwen/Qwen3.5-9B) · [Qwen3 GGUF](https://huggingface.co/Qwen/Qwen3-0.6B-GGUF) · [DeepSeek のライセンス](https://huggingface.co/deepseek-ai/DeepSeek-R1-Distill-Qwen-1.5B#7-license) · [DeepSeek 蒸留版 GGUF](https://huggingface.co/bartowski/DeepSeek-R1-Distill-Qwen-1.5B-GGUF)

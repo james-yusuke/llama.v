@@ -22,6 +22,7 @@ fn parse_sampler_order(value string) ![]engine.SamplerStage {
 			'penalties' { engine.SamplerStage.penalties }
 			'dry' { engine.SamplerStage.dry }
 			'adaptive-p', 'adaptive_p' { engine.SamplerStage.adaptive_p }
+			'infill' { engine.SamplerStage.infill }
 			'top_n_sigma', 'top-n-sigma' { engine.SamplerStage.top_n_sigma }
 			'top_k', 'top-k' { engine.SamplerStage.top_k }
 			'typ_p', 'typical_p', 'typical' { engine.SamplerStage.typical }

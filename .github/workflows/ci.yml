@@ -221,6 +221,8 @@ jobs:
           adaptive=$(./"$executable" "${adaptive_args[@]}")
           with_draft=$(./"$executable" "${adaptive_args[@]}" --model-draft models/stories260K.gguf)
           test "$adaptive" = "$with_draft"
+          infill=$(./"$executable" "${args[@]}" --samplers 'top-k;infill;temperature' --top-k 8 | tr -d '\r')
+          test "$infill" = "$expected"
           actual=$(./"$executable" -m models/stories260K.gguf -p 'Output: ' -n auto \
             --model-draft models/stories260K.gguf --grammar 'root ::= "{\"ok\":true}"' | tr -d '\r')
           test "$actual" = 'Output: {"ok":true}'

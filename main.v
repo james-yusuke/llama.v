@@ -374,6 +374,11 @@ fn run(opts Options) ! {
 	if sampling.repeat_last_n == -1 {
 		sampling.repeat_last_n = context
 	}
+	if stages := sampling.order {
+		if engine.SamplerStage.infill in stages {
+			sampling.infill_vocab = model.infill_vocabulary()!
+		}
+	}
 	if sampling.dry.multiplier != 0 && sampling.dry.last_n > 0 {
 		use_dry := if stages := sampling.order {
 			engine.SamplerStage.dry in stages

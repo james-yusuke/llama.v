@@ -14,6 +14,7 @@ pub enum SamplerStage {
 	temperature
 	dry
 	adaptive_p
+	infill
 }
 
 const sampler_order = [SamplerStage.penalties, .dry, .top_n_sigma, .top_k, .typical, .top_p, .min_p,
@@ -44,8 +45,9 @@ pub mut:
 	mirostat_tau      f32 = 5
 	mirostat_eta      f32 = 0.1
 	dry               DryOptions
-	adaptive_target   f32 = -1
-	adaptive_decay    f32 = 0.9
+	adaptive_target   f32               = -1
+	adaptive_decay    f32               = 0.9
+	infill_vocab      &InfillVocabulary = unsafe { nil }
 }
 
 pub struct SampleCandidate {
@@ -137,6 +139,9 @@ pub fn new_sampler(options SamplerOptions) !&Sampler {
 			return error('sampler stage ${stage} is listed twice')
 		}
 		stages << stage
+	}
+	if .infill in stages && isnil(options.infill_vocab) {
+		return error('infill requires the model vocabulary')
 	}
 	adaptive_slot := stages.index(.adaptive_p)
 	if adaptive_slot >= 0 {
@@ -276,6 +281,7 @@ pub fn (mut sampler Sampler) sample(logits []f32) !int {
 			.top_p { sampler.apply_top_p()! }
 			.min_p { sampler.apply_min_p()! }
 			.xtc { sampler.apply_xtc()! }
+			.infill { sampler.apply_infill()! }
 			.temperature {
 				if sampler.options.temperature == 0 && sampler.options.dynamic_range == 0
 					&& sampler.options.mirostat == 0 && i == sampler.stages.len - 1 {

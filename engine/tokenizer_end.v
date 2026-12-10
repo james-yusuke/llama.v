@@ -10,6 +10,22 @@ const fim_pad_markers = ['<|fim_pad|>', '<fim-pad>', '<fim_pad>', '<PAD>', '[PAD
 const fim_repo_markers = ['<|fim_repo|>', '<|repo_name|>', '<fim-repo>', '<REPO>', '<reponame>']
 const fim_separator_markers = ['<|file_sep|>', '<|plamo:file_separator|>']
 
+const infill_end_markers = ['<|eot_id|>', '<|im_end|>', '<|end|>', '<end_of_turn>', '<|endoftext|>',
+	'<|end_of_text|>', '<EOT>', '_<EOT>', '[EOT]', '<｜end▁of▁sentence｜>', '<end_of_utterance>']
+
+fn infill_end_token(g &Gguf, tokens []string, eos int) !int {
+	id := g.optional[u32]('tokenizer.ggml.eot_token_id', max_u32)!
+	if id < u32(tokens.len) {
+		return int(id)
+	}
+	for candidate, token in tokens {
+		if token in infill_end_markers {
+			return candidate
+		}
+	}
+	return eos
+}
+
 fn end_token_ids(g &Gguf, tokens []string, eos int) !map[int]bool {
 	mut ids := {
 		eos: true

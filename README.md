@@ -28,6 +28,8 @@ Use `--dry-multiplier 1.5` to penalize continuations that repeat a recent token 
 
 Use `--samplers 'min-p;adaptive-p' --min-p 0.03 --adaptive-target 0.2` to favor tokens near a target probability. `--adaptive-decay` controls how quickly the target responds to accepted tokens.
 
+For fill-in-the-middle prompts, select `--samplers 'top-k;infill;temperature' --top-k 8`. Pass the prefix, suffix and model-specific delimiters via `--prompt`. In V, set `SamplerOptions.infill_vocab` with `model.infill_vocabulary()` and include the `.infill` stage. [Qwen2.5-Coder example](models/README.md#download-and-run)
+
 Use `--grammar` or `--grammar-file` to constrain the generated continuation with GBNF. The start rule defaults to `root` and can be selected with `--grammar-root`. The V API exposes the same constraint through `model.new_grammar`.
 
 ```sh

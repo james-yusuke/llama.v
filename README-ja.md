@@ -28,6 +28,8 @@ Once upon a time, there was a little girl named Lily. She loved to play outside 
 
 `--samplers 'min-p;adaptive-p' --min-p 0.03 --adaptive-target 0.2` は目標確率に近いトークンを選びやすくします。`--adaptive-decay` で採用トークンの確率を目標へ反映する速さを調整できます。
 
+穴埋め推論には `--samplers 'top-k;infill;temperature' --top-k 8` を使います。前後のテキストとモデル固有の区切りトークンを `--prompt` に渡します。V では `model.infill_vocabulary()` の戻り値を `SamplerOptions.infill_vocab` に設定し、`.infill` ステージを指定します。 [Qwen2.5-Coder の実行例](models/README-ja.md#取得と実行)
+
 `--grammar` または `--grammar-file` を指定すると、生成部分に GBNF 文法を適用できます。開始ルールは既定で `root` です。`--grammar-root` で変更できます。V API からは `model.new_grammar` で利用できます。
 
 ```sh

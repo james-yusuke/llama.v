@@ -1,0 +1,222 @@
+{
+  "reference": "1579b02545274244eb159d204218d8dfab37baf0",
+  "file": "Qwen3.5-0.8B-Q4_0.gguf",
+  "sha256": "444406ddd926550c724ec18d5120a9d40ded44908a063b0e66e9a7e5464c652c",
+  "fallback": 248044,
+  "cases": [
+    {
+      "name": "end-token-priority",
+      "input": [
+        {
+          "id": 87,
+          "logit": 1.29999995,
+          "probability": 0,
+          "masked": false
+        },
+        {
+          "id": 248046,
+          "logit": 0.800000012,
+          "probability": 0,
+          "masked": false
+        },
+        {
+          "id": 88,
+          "logit": 0.270000011,
+          "probability": 0,
+          "masked": false
+        },
+        {
+          "id": 248044,
+          "logit": -0.300000012,
+          "probability": 0,
+          "masked": false
+        }
+      ],
+      "retained": [
+        {
+          "id": 248046,
+          "logit": 0.800000012,
+          "probability": 0.750260055,
+          "masked": false
+        },
+        {
+          "id": 248044,
+          "logit": -0.300000012,
+          "probability": 0.2497399,
+          "masked": false
+        }
+      ],
+      "selected": 248044
+    },
+    {
+      "name": "merge-into-shorter-piece",
+      "input": [
+        {
+          "id": 264,
+          "logit": 2.20000005,
+          "probability": 0,
+          "masked": false
+        },
+        {
+          "id": 88,
+          "logit": -1.29999995,
+          "probability": 0,
+          "masked": false
+        },
+        {
+          "id": 321,
+          "logit": 1.79999995,
+          "probability": 0,
+          "masked": false
+        },
+        {
+          "id": 87,
+          "logit": 1.60000002,
+          "probability": 0,
+          "masked": false
+        }
+      ],
+      "retained": [
+        {
+          "id": 264,
+          "logit": 2.20000005,
+          "probability": 1,
+          "masked": false
+        }
+      ],
+      "selected": 264
+    },
+    {
+      "name": "merge-into-longer-piece",
+      "input": [
+        {
+          "id": 264,
+          "logit": 1.79999995,
+          "probability": 0,
+          "masked": false
+        },
+        {
+          "id": 321,
+          "logit": 2.20000005,
+          "probability": 0,
+          "masked": false
+        },
+        {
+          "id": 87,
+          "logit": 1.60000002,
+          "probability": 0,
+          "masked": false
+        },
+        {
+          "id": 89,
+          "logit": 0,
+          "probability": 0,
+          "masked": true
+        }
+      ],
+      "retained": [
+        {
+          "id": 321,
+          "logit": 2.20000005,
+          "probability": 1,
+          "masked": false
+        }
+      ],
+      "selected": 321
+    },
+    {
+      "name": "fallback-when-text-is-diffuse",
+      "input": [
+        {
+          "id": 64,
+          "logit": 1,
+          "probability": 0,
+          "masked": false
+        },
+        {
+          "id": 65,
+          "logit": 0.995000005,
+          "probability": 0,
+          "masked": false
+        },
+        {
+          "id": 66,
+          "logit": 0.99000001,
+          "probability": 0,
+          "masked": false
+        },
+        {
+          "id": 67,
+          "logit": 0.985000014,
+          "probability": 0,
+          "masked": false
+        },
+        {
+          "id": 68,
+          "logit": 0.980000019,
+          "probability": 0,
+          "masked": false
+        },
+        {
+          "id": 69,
+          "logit": 0.975000024,
+          "probability": 0,
+          "masked": false
+        }
+      ],
+      "retained": [
+        {
+          "id": 248044,
+          "logit": 1,
+          "probability": 0.168756917,
+          "masked": false
+        }
+      ],
+      "selected": 248044
+    },
+    {
+      "name": "refine-retained-text",
+      "input": [
+        {
+          "id": 87,
+          "logit": -0.544727206,
+          "probability": 0,
+          "masked": false
+        },
+        {
+          "id": 88,
+          "logit": -1.56064773,
+          "probability": 0,
+          "masked": false
+        },
+        {
+          "id": 89,
+          "logit": -1.58474529,
+          "probability": 0,
+          "masked": false
+        },
+        {
+          "id": 248046,
+          "logit": -5.29831743,
+          "probability": 0,
+          "masked": false
+        }
+      ],
+      "retained": [
+        {
+          "id": 87,
+          "logit": -0.544727206,
+          "probability": 0.991452992,
+          "masked": false
+        },
+        {
+          "id": 248046,
+          "logit": -5.29831743,
+          "probability": 0.00854700897,
+          "masked": false
+        }
+      ],
+      "selected": 87
+    }
+  ]
+}

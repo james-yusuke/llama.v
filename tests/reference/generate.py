@@ -23,6 +23,10 @@ CASES = [
     ("lfm2", "LFM2-350M-Q4_0.gguf", "8e3ebc1c608dc8683adf8c3b3e6a40e2f4eab22aa33b908bff2ac03a1c16d796",
      "<|im_start|>user\nWhat is 2+2?<|im_end|>\n<|im_start|>assistant\n", 128),
 ]
+INFILL_CODER = (
+    "Qwen2.5-Coder-0.5B-Q4_0.gguf", "04ec983399a8d71f858d0fbe1f125aabacfe0b240dadd80bef5c11c5f3d79a42",
+    "<|fim_prefix|>def add(a, b):\n    <|fim_suffix|>\n\nprint(add(2, 3))\n<|fim_middle|>",
+)
 GRAMMARS = [
     ("recursive", 'root ::= "[" entry ("," entry){0,2} "]"\nentry ::= root | [0-9]\n',
      "root", ["[", "[", "2", "]", ",", "3", "]"]),
@@ -61,7 +65,8 @@ def main():
     parser.add_argument("--case", choices=[case[0] for case in CASES] + ["samplers", "grammar", "embeddings",
                                                                       "lora", "lora-moe", "draft-rejection",
                                                                       "ngram-simple", "ngram-map", "ngram-mod",
-                                                                      "ngram-cache", "dry", "dry-bpe", "adaptive"],
+                                                                      "ngram-cache", "dry", "dry-bpe", "adaptive",
+                                                                      "infill", "infill-bpe", "infill-coder"],
                         action="append")
     args = parser.parse_args()
     sha = subprocess.check_output(["git", "-C", args.checkout, "rev-parse", "HEAD"], text=True).strip()
@@ -158,18 +163,31 @@ def main():
             build_probe(args.checkout, libraries, "ngram_cache_probe.cpp", cache_probe)
             payload = dict(reference=REFERENCE, **json.loads(subprocess.check_output([cache_probe, directory])))
             (HERE / "ngram-cache.json").write_text(json.dumps(payload, indent=2) + "\n", encoding="utf-8")
-        dry_cases = [name for name in ("dry", "dry-bpe") if not args.case or name in args.case]
-        if dry_cases:
-            dry_probe = Path(directory) / "dry_probe"
-            build_probe(args.checkout, libraries, "dry_probe.c", dry_probe)
-            for name in dry_cases:
-                _, file, sha256, _, _ = CASES[0 if name == "dry" else 1]
+        for probe_name, names in (("dry_probe", ("dry", "dry-bpe")),
+                                  ("infill_probe", ("infill", "infill-bpe"))):
+            selected = [(index, name) for index, name in enumerate(names)
+                        if not args.case or name in args.case]
+            coder = probe_name == "infill_probe" and (not args.case or "infill-coder" in args.case)
+            if not selected and not coder:
+                continue
+            probe = Path(directory) / probe_name
+            build_probe(args.checkout, libraries, probe_name + ".c", probe)
+            for index, name in selected:
+                _, file, sha256, _, _ = CASES[index]
                 model = args.models / file
                 if digest(model) != sha256:
                     parser.error(f"unexpected SHA-256 for {model}")
                 payload = dict(reference=REFERENCE, file=file, sha256=sha256,
-                               **json.loads(subprocess.check_output([dry_probe, model])))
+                               **json.loads(subprocess.check_output([probe, model])))
                 (HERE / (name + ".json")).write_text(json.dumps(payload, indent=2) + "\n", encoding="utf-8")
+            if coder:
+                file, sha256, prompt = INFILL_CODER
+                model = args.models / file
+                if digest(model) != sha256:
+                    parser.error(f"unexpected SHA-256 for {model}")
+                payload = dict(reference=REFERENCE, file=file, sha256=sha256, prompt=prompt,
+                               **json.loads(subprocess.check_output([probe, model, prompt])))
+                (HERE / "infill-coder.json").write_text(json.dumps(payload, indent=2) + "\n", encoding="utf-8")
         if not args.case or "adaptive" in args.case:
             adaptive_probe = Path(directory) / "adaptive_probe"
             build_probe(args.checkout, libraries, "adaptive_probe.c", adaptive_probe)

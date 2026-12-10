@@ -13,6 +13,7 @@ struct Tokenizer {
 	vocab        map[string]int
 	bytes        []int
 	bos          int
+	infill_end   int = -1
 	end_tokens   map[int]bool
 	add_bos      bool
 	space_prefix bool
@@ -75,6 +76,7 @@ fn new_tokenizer(g &Gguf) !Tokenizer {
 		vocab:        vocab
 		bytes:        bytes
 		bos:          int(bos)
+		infill_end:   infill_end_token(g, tokens, int(eos))!
 		end_tokens:   end_token_ids(g, tokens, int(eos))!
 		add_bos:      g.optional[bool]('tokenizer.ggml.add_bos_token', true)!
 		space_prefix: g.optional[bool]('tokenizer.ggml.add_space_prefix', true)!

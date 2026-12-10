@@ -24,7 +24,7 @@ backend, inputs and numerical tolerance for each check. [Inference API](https://
 | Model loading and inference | Supported text models and weights listed above | Exercise the pinned GGUF versions, tensor kinds, tokenizer families and inference architectures. Compare token IDs, end conditions, tensor operations and fixed-sequence logits. |
 | Batches and sequences | Selected logit positions, interleaved sequences with independent caches, and whole-prefix copy between sequence slots. Tests compare with standalone contexts. | Verify range removal, position shifts and cache sharing for common prefixes where upstream supports them. |
 | State save and restore | V snapshots include the position, final logits, F32 KV cache and recurrent state. A batch context can save and restore one sequence independently. | Compare additional state types and upstream sequence operations as they are ported. |
-| Sampling and constraints | Greedy and seeded CPU distribution, Mirostat v1/v2, adaptive-p, configurable order, logit bias, repeat/frequency/presence and DRY penalties, top-n-sigma, top-k, typical, top-p, min-p, XTC, and static and dynamic temperature. GBNF constrains generated tokens eagerly or after a token or literal trigger. Pinned comparisons check seeded selections, adaptive-p feedback, DRY logits, grammar masks and EOG. | Port infill, backend sampling, regular-expression grammar triggers and JSON Schema conversion. Expand grammar parity to further vocabularies and grammars. |
+| Sampling and constraints | Greedy and seeded CPU distribution, Mirostat v1/v2, adaptive-p, configurable order, logit bias, repeat/frequency/presence and DRY penalties, top-n-sigma, top-k, typical, top-p, min-p, XTC, infill, and static and dynamic temperature. GBNF constrains generated tokens eagerly or after a token or literal trigger. Pinned comparisons check seeded selections, adaptive-p feedback, DRY logits, infill candidates, grammar masks and EOG. | Port backend sampling, regular-expression grammar triggers and JSON Schema conversion. Expand grammar parity to further vocabularies and grammars. |
 | Adapters and embeddings | GGUF LoRA with token embedding, dense and routed expert weights, adapter switching with a populated cache, and aLoRA invocation matching. Reference tests cover scales, combinations, switching, activation and a model that uses two of its eight experts. Token embeddings support mean, CLS and last-token pooling. | Check aLoRA across more model vocabularies and port control vectors, encoder architectures and reranker pooling. |
 | Speculative decoding | Separate GGUF models propose greedy or probabilistic tokens. Token history proposals support `ngram-simple`, `ngram-map-k`, `ngram-map-k4v`, shared-index `ngram-mod`, and `ngram-cache` with pinned-format file persistence. Tests compare proposals, rejection, EOG, grammar and continuation after cache rollback. | Port model-specific draft architectures and compare their acceptance, rollback, and logits. |
 | Image and audio inference | Pending | Compare preprocessing, projected inputs, text token IDs and logits for the pinned multimodal architectures. [Multimodal support](https://github.com/ggml-org/llama.cpp/blob/v1.1.1/docs/multimodal.md) |
@@ -211,6 +211,18 @@ selections, transformed probabilities, masked candidates and feedback when
 the accepted token differs from the sampler's proposal. V preserves the
 Apple Silicon reference's random draw for a single-candidate selection.
 [Pinned adaptive-p sampler](https://github.com/ggml-org/llama.cpp/blob/1579b02545274244eb159d204218d8dfab37baf0/src/llama-sampler.cpp#L3723)
+
+Use `--case infill --case infill-bpe` to regenerate the infill fixtures.
+They compare EOG filtering, prefix-pair merges, both confidence thresholds,
+the fallback token and seeded selection. If GGUF omits the EOT ID, V
+uses the lowest matching marker ID before falling back to EOS. The pinned
+implementation discovers fallback markers in C++ hash-map order.
+[Pinned infill sampler](https://github.com/ggml-org/llama.cpp/blob/1579b02545274244eb159d204218d8dfab37baf0/src/llama-sampler.cpp#L4062)
+
+Use `--case infill-coder` and `LLAMA_V_CODER_PARITY=1` to regenerate and replay
+the Qwen2.5-Coder-0.5B Q4_0 completion. The test checks prompt tokens, the four
+infill tokens that produce `return a + b`, and the following EOG token.
+[Model download](../models/README.md#download-and-run)
 
 ## Baseline observations
 
