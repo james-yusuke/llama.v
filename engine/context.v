@@ -90,13 +90,14 @@ pub fn (mut model Model) close() ! {
 pub struct Context {
 	capacity int
 mut:
-	model       &Model
-	cache       KvCache
-	backend     Projector
-	position    int
-	last_logits []f32
-	failed      bool
-	closed      bool
+	model        &Model
+	cache        KvCache
+	backend      &ProjectorHandle
+	owns_backend bool
+	position     int
+	last_logits  []f32
+	failed       bool
+	closed       bool
 }
 
 pub fn (mut model Model) new_context(positions int) !&Context {
@@ -109,9 +110,9 @@ pub fn (mut model Model) new_context(positions int) !&Context {
 		return error('context positions must be between 1 and ${model.config.context}')
 	}
 	cache := new_cache(model.config, positions, model.options.max_cache_bytes)!
-	backend := new_projector(model.options.backend)!
+	backend := &ProjectorHandle{ projector: new_projector(model.options.backend)! }
 	model.live_contexts++
-	return &Context{ capacity: positions, model: model, cache: cache, backend: backend }
+	return &Context{ capacity: positions, model: model, cache: cache, backend: backend, owns_backend: true }
 }
 
 pub struct BatchLogits {
@@ -154,20 +155,26 @@ fn (mut context Context) decode_tokens(tokens []int, output_mask []bool) ![]Batc
 	for i, id in tokens {
 		final_token := i + 1 == tokens.len
 		requested := if output_mask.len == 0 { final_token } else { output_mask[i] }
-		logits := context.model.forward(id, context.position, context.capacity, requested || final_token,
-			mut context.cache, mut context.backend) or {
-			context.failed = true
-			return err
-		}
+		position := context.position
+		logits := context.decode_token(id, requested, final_token)!
 		if requested {
-			outputs << BatchLogits{ position: context.position, logits: logits }
+			outputs << BatchLogits{ position: position, logits: logits }
 		}
-		if final_token {
-			context.last_logits = logits.clone()
-		}
-		context.position++
 	}
 	return outputs
+}
+
+fn (mut context Context) decode_token(id int, output bool, remember bool) ![]f32 {
+	logits := context.model.forward(id, context.position, context.capacity, output || remember,
+		mut context.cache, mut context.backend.projector) or {
+		context.failed = true
+		return err
+	}
+	if remember {
+		context.last_logits = logits.clone()
+	}
+	context.position++
+	return logits
 }
 
 // Return a copy of the logits from the most recent decode or restored state.
@@ -201,7 +208,9 @@ pub fn (mut context Context) close() {
 	if context.closed {
 		return
 	}
-	context.backend.close()
+	if context.owns_backend {
+		context.backend.projector.close()
+	}
 	context.cache = KvCache{}
 	context.last_logits = []f32{}
 	context.closed = true

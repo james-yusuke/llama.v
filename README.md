@@ -102,6 +102,8 @@ The CLI uses the `engine` V module. Open a model with `engine.open_model`, token
 
 Use `context.decode_batch` with one Boolean per input token to retrieve logits at selected positions in a single sequence. Each result includes its absolute position in the context. [Batch output example](engine_api_test.v)
 
+Use `model.new_batch_context` to decode interleaved tokens from multiple sequences. The sequences share the projection backend and keep independent KV caches, positions and recurrent state. The cache budget applies to the entire batch context. [Interleaved sequence example](engine_api_test.v)
+
 `context.save_state` returns versioned bytes for the KV cache, recurrent state and last logits. Use `context.restore_state` with the same GGUF files and a context that can fit the saved prefix. `context.logits` retrieves the restored logits. [State round-trip example](engine_api_test.v)
 
 - Little-endian GGUF v2 and v3 with `llama`, `qwen2`, `qwen3`, `qwen3moe`, text-only `qwen35`, or dense causal `lfm2` layers. For a split model, pass the first `*-00001-of-*.gguf` file to `-m` and keep the remaining shards in the same directory. Qwen3.5 alternates gated full attention with Gated DeltaNet. The CPU updates its recurrent state, and the selected backend runs its projections.

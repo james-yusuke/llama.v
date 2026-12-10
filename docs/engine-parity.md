@@ -11,7 +11,7 @@ while the shipped engine uses V, VTL/VSL and the platform GPU drivers.
 | Model architectures | Llama, Qwen2, Qwen3, Qwen3 MoE, Qwen3.5 text, and dense causal LFM2. |
 | Weights | F32, F16, BF16, Q4_0, Q4_1, Q5_0, Q5_1, Q8_0, Q4_K, Q5_K and Q6_K. F16 and BF16 weights use F32 projection storage. |
 | Tokenization | SentencePiece-style Llama and byte-level BPE, including Llama 3. End-of-generation IDs match the five reference fixtures. |
-| Inference state | The V `engine` module exposes independent single-sequence contexts with a dense F32 KV cache and recurrent state for Qwen3.5 and LFM2. |
+| Inference state | V contexts keep a dense F32 KV cache and recurrent state for Qwen3.5 and LFM2. Batch contexts keep separate caches and positions per sequence. |
 
 ## Completion checks
 
@@ -22,8 +22,8 @@ backend, inputs and numerical tolerance for each check. [Inference API](https://
 | Feature | Current implementation | Required comparison |
 | --- | --- | --- |
 | Model loading and inference | Supported text models and weights listed above | Exercise the pinned GGUF versions, tensor kinds, tokenizer families and inference architectures. Compare token IDs, end conditions, tensor operations and fixed-sequence logits. |
-| Batches and sequences | One sequence per context. `decode_batch` returns logits at selected positions and is checked against token-by-token decoding. | Compare multiple sequences in the same batch. Check sequence copy, removal, position shifts and recurrent state where upstream supports them. |
-| State save and restore | V snapshots include the position, final logits, F32 KV cache and recurrent state. Round-trip tests cover the bundled model, Qwen3.5 and LFM2. | Compare partial sequence restore and further state types against upstream as the engine gains multi-sequence and embedding support. |
+| Batches and sequences | Selected logit positions, interleaved sequences with independent caches, and whole-prefix copy between sequence slots. Tests compare with standalone contexts. | Verify range removal, position shifts and cache sharing for common prefixes where upstream supports them. |
+| State save and restore | V snapshots include the position, final logits, F32 KV cache and recurrent state. A batch context can save and restore one sequence independently. | Compare additional state types and upstream sequence operations as they are ported. |
 | Sampling and constraints | Greedy and temperature sampling | Compare the pinned sampler operations and their order, seeded decisions, grammar acceptance and end-of-generation behavior. |
 | Adapters and embeddings | Pending | Compare LoRA scaling, adapter combinations, token and pooled embeddings, and embedding normalization. |
 | Speculative decoding | Pending | Compare verified continuations, accepted tokens and target state after draft rollback. |

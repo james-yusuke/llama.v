@@ -89,6 +89,95 @@ fn test_batch_logits_match_the_requested_token_positions() ! {
 	assert batch.logits()! == separate.logits()!
 }
 
+fn check_interleaved_sequences(file string, backend engine.Backend) ! {
+	mut model := engine.open_model(os.join_path(@VMODROOT, 'models', file), backend: backend)!
+	defer { model.close() or { panic(err) } }
+	first_tokens := model.tokenize('Once upon a time', 16)!
+	second_tokens := model.tokenize('A different story', 16)!
+	mut first := model.new_context(16)!
+	defer { first.close() }
+	mut second := model.new_context(16)!
+	defer { second.close() }
+	mut batch := model.new_batch_context({
+		7:  16
+		42: 16
+	})!
+	defer { batch.close() }
+	mut rejected := false
+	batch.decode([engine.BatchToken{ sequence_id: 7, token_id: first_tokens[0] },
+		engine.BatchToken{ sequence_id: 8, token_id: first_tokens[0] }]) or {
+		assert err.msg().contains('unknown sequence ID')
+		rejected = true
+		[]engine.SequenceLogits{}
+	}
+	assert rejected
+	mut tokens := []engine.BatchToken{}
+	for i in 0 .. 3 {
+		tokens << engine.BatchToken{ sequence_id: 7, token_id: first_tokens[i], output: true }
+		tokens << engine.BatchToken{ sequence_id: 42, token_id: second_tokens[i], output: true }
+	}
+	outputs := batch.decode(tokens)!
+	assert outputs.len == tokens.len
+	for i in 0 .. 3 {
+		want_first := first.decode([first_tokens[i]])!
+		want_second := second.decode([second_tokens[i]])!
+		assert outputs[2 * i].position == i && outputs[2 * i].sequence_id == 7
+		assert outputs[2 * i].logits == want_first
+		assert outputs[2 * i + 1].position == i && outputs[2 * i + 1].sequence_id == 42
+		assert outputs[2 * i + 1].logits == want_second
+	}
+	state := batch.save_sequence(7)!
+	keep := batch.sequence_logits(42)!
+	batch.reset_sequence(7)!
+	batch.restore_sequence(7, state)!
+	assert batch.sequence_logits(7)! == first.logits()!
+	assert batch.sequence_logits(42)! == keep
+	first_last := first.decode([first_tokens[0]])!
+	second_last := second.decode([second_tokens[0]])!
+	continued := batch.decode([
+		engine.BatchToken{ sequence_id: 42, token_id: second_tokens[0], output: true },
+		engine.BatchToken{ sequence_id: 7, token_id: first_tokens[0], output: true },
+	])!
+	assert continued[0].logits == second_last && continued[0].position == 3
+	assert continued[1].logits == first_last && continued[1].position == 3
+	batch.copy_sequence(7, 42)!
+	assert batch.sequence_logits(42)! == first_last
+	next := first.decode([second_tokens[1]])!
+	fork := batch.decode([engine.BatchToken{ sequence_id: 42, token_id: second_tokens[1], output: true }])!
+	assert fork[0].logits == next && fork[0].position == 4
+	assert batch.sequence_logits(7)! == first_last
+}
+
+fn test_batch_context_keeps_sequences_independent() ! {
+	check_interleaved_sequences('stories260K.gguf', .cpu)!
+	if os.getenv('LLAMA_V_LFM2_PARITY') == '1' {
+		check_interleaved_sequences('LFM2-350M-Q4_0.gguf', .cpu)!
+	}
+	if os.getenv('LLAMA_V_TEST_VULKAN') == '1' {
+		check_interleaved_sequences('stories260K.gguf', .vulkan)!
+	}
+}
+
+fn test_batch_context_checks_the_combined_cache_budget() ! {
+	mut model := engine.open_model(os.join_path(@VMODROOT, 'models', 'stories260K.gguf'),
+		max_cache_bytes: 4096
+	)!
+	defer { model.close() or { panic(err) } }
+	capacity := int(model.max_cache_positions())
+	assert capacity > 0
+	mut rejected := false
+	if mut batch := model.new_batch_context({
+		0: capacity
+		1: capacity
+	}) {
+		batch.close()
+	} else {
+		assert err.msg().contains('cache budget')
+		rejected = true
+	}
+	assert rejected
+}
+
 fn check_state_round_trip(file string, prompt string) ! {
 	path := os.join_path(@VMODROOT, 'models', file)
 	mut model := engine.open_model(path)!

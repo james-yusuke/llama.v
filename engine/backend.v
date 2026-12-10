@@ -8,6 +8,12 @@ mut:
 	close()
 }
 
+@[heap]
+struct ProjectorHandle {
+mut:
+	projector Projector
+}
+
 pub enum Backend {
 	cpu
 	gpu
