@@ -22,7 +22,10 @@ enum WeightKind {
 	q4_k    = 12
 	q5_k    = 13
 	q6_k    = 14
+	iq2_xxs = 16
+	iq2_xs  = 17
 	iq4_nl  = 20
+	iq2_s   = 22
 	iq4_xs  = 23
 	bf16    = 30
 	tq1_0   = 34
@@ -44,7 +47,9 @@ fn (kind WeightKind) block_elements() int {
 		.q4_0, .q4_1, .q5_0, .q5_1, .q8_0, .iq4_nl, .mxfp4 { quant_block_size }
 		.q2_0, .nvfp4 { 64 }
 		.q1_0 { 128 }
-		.q2_k, .q3_k, .q4_k, .q5_k, .q6_k, .iq4_xs, .tq1_0, .tq2_0 { 256 }
+		.q2_k, .q3_k, .q4_k, .q5_k, .q6_k, .iq2_xxs, .iq2_xs, .iq2_s, .iq4_xs, .tq1_0, .tq2_0 {
+			256
+		}
 	}
 }
 
@@ -63,6 +68,9 @@ fn (kind WeightKind) block_bytes() int {
 		.q4_k { 144 }
 		.q5_k { 176 }
 		.q6_k { 210 }
+		.iq2_xxs { 66 }
+		.iq2_xs { 74 }
+		.iq2_s { 82 }
 		.iq4_nl { 18 }
 		.iq4_xs { 136 }
 		.tq1_0 { 54 }
@@ -83,6 +91,10 @@ fn (kind WeightKind) uses_compact_block() bool {
 
 fn (kind WeightKind) is_ternary() bool {
 	return kind in [.tq1_0, .tq2_0]
+}
+
+fn (kind WeightKind) is_iq2() bool {
+	return kind in [.iq2_xxs, .iq2_xs, .iq2_s]
 }
 
 @[heap]
@@ -225,7 +237,7 @@ fn decode_weights(data []u8, kind WeightKind, mut out []f32) {
 			}
 		}
 		.q4_1, .q5_0, .q5_1, .q2_k, .q3_k, .q4_k, .q5_k, .q6_k, .iq4_nl, .iq4_xs,
-		.mxfp4, .nvfp4, .q1_0, .q2_0, .tq1_0, .tq2_0 {
+		.mxfp4, .nvfp4, .q1_0, .q2_0, .tq1_0, .tq2_0, .iq2_xxs, .iq2_xs, .iq2_s {
 			for block in 0 .. out.len / kind.block_elements() {
 				decode_quant_block(data, block * kind.block_bytes(), kind, mut out, block * kind.block_elements())
 			}

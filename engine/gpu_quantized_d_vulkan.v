@@ -9,15 +9,17 @@ import vtl
 const packed_buffer_limit = 128 * 1024 * 1024
 const packed_rows_per_group = 8
 const packed_shape_words = 5
+const packed_shape_bytes = packed_shape_words * int(sizeof(u32))
 const packed_shader = $embed_file('../shaders/quantized_matvec.spv')
 
 // VTL handles dense Vulkan tensors. The packed GGUF shader uses VSL's raw
 // storage buffers and compute dispatch so its weights stay quantized on device.
 struct VulkanPackedProjection {
 mut:
-	weights  map[u64][]&vulkan.GpuBuffer
-	pipeline &vulkan.ComputePipeline = unsafe { nil }
-	shape    &vulkan.GpuBuffer       = unsafe { nil }
+	weights    map[u64][]&vulkan.GpuBuffer
+	pipeline   &vulkan.ComputePipeline = unsafe { nil }
+	shape      &vulkan.GpuBuffer       = unsafe { nil }
+	shape_data []u8
 }
 
 fn (mut packed VulkanPackedProjection) init(device &vulkan.Device) ! {
@@ -26,12 +28,16 @@ fn (mut packed VulkanPackedProjection) init(device &vulkan.Device) ! {
 	for i in 0 .. words.len {
 		words[i] = binary.little_endian_u32_at(bytes, i * 4)
 	}
-	shape := device.buffer(vulkan.DeviceSize(packed_shape_words * sizeof(u32)))!
+	// Reuse the shape binding so the kernel fits Vulkan 1.0's four-buffer minimum.
+	mut shape_data := []u8{len: packed_shape_bytes + iq2_codebooks.len}
+	unsafe { vmemcpy(&shape_data[packed_shape_bytes], iq2_codebook_data, iq2_codebooks.len) }
+	shape := device.buffer(vulkan.DeviceSize(shape_data.len))!
 	pipeline := device.create_pipeline(words, 'main') or {
 		shape.release()
 		return err
 	}
 	packed.shape = shape
+	packed.shape_data = shape_data
 	packed.pipeline = pipeline
 }
 
@@ -101,7 +107,8 @@ fn (mut backend VulkanProjector) project_packed(weight &WeightMatrix, input &vtl
 		output := backend.output_buffer(rows)!
 		shape := [u32(rows), u32(blocks_per_row), u32(block_bytes), u32(weight.kind.block_elements()),
 			u32(weight.kind)]!
-		backend.packed.shape.load(unsafe { voidptr(&shape[0]).vbytes(packed_shape_words * int(sizeof(u32))) })!
+		unsafe { vmemcpy(backend.packed.shape_data.data, &shape[0], packed_shape_bytes) }
+		backend.packed.shape.load(backend.packed.shape_data)!
 		pipeline.update_buffer(0, buffer)!
 		pipeline.update_buffer(2, output.data.data)!
 		groups := (rows + packed_rows_per_group - 1) / packed_rows_per_group

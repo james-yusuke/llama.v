@@ -9,7 +9,7 @@ while the shipped engine uses V, VTL/VSL and the platform GPU drivers.
 | --- | --- |
 | Model loading | Little-endian GGUF v2/v3 with 64-bit tensor offsets and sharded files. Tests check missing shards, metadata mismatches, duplicate names, range errors and offsets above 4 GiB. Mapped files, decoded weights, GPU weights and caches have configurable byte budgets. |
 | Model architectures | Llama, Qwen2, Qwen3, Qwen3 MoE, Qwen3.5 text, Qwen3-VL with DeepStack, Qwen3-ASR, Gemma 3 text and TinyGemma3 vision, GPT-2, Phi-3 Mini 4K and 128K, BitNet, and dense causal LFM2. |
-| Weights | F32, F16, BF16, F8_E4M3, Q1_0, Q2_0, Q4_0, Q4_1, Q5_0, Q5_1, Q8_0, Q2_K, Q3_K, Q4_K, Q5_K, Q6_K, IQ4_NL, IQ4_XS, TQ1_0, TQ2_0, MXFP4, and NVFP4. F16, BF16, and F8_E4M3 use F32 projection storage. K-quant, IQ4_XS, TQ1_0, and TQ2_0 projections round activations to Q8_K. IQ4_NL, Q1_0, Q2_0, MXFP4, and NVFP4 use Q8_0 rounding. The CPU uses integer inner products for Q2_K, Q3_K, both IQ4 formats, Q1_0, Q2_0, TQ1_0, TQ2_0, MXFP4, and NVFP4. |
+| Weights | F32, F16, BF16, F8_E4M3, Q1_0, Q2_0, Q4_0, Q4_1, Q5_0, Q5_1, Q8_0, Q2_K, Q3_K, Q4_K, Q5_K, Q6_K, IQ2_XXS, IQ2_XS, IQ2_S, IQ4_NL, IQ4_XS, TQ1_0, TQ2_0, MXFP4, and NVFP4. F16, BF16, and F8_E4M3 use F32 projection storage. K-quant, IQ2, IQ4_XS, TQ1_0, and TQ2_0 projections round activations to Q8_K. IQ4_NL, Q1_0, Q2_0, MXFP4, and NVFP4 use Q8_0 rounding. The CPU uses integer inner products for Q2_K, Q3_K, IQ2, both IQ4 formats, Q1_0, Q2_0, TQ1_0, TQ2_0, MXFP4, and NVFP4. |
 | Tokenization | SentencePiece-style Llama and byte-level BPE, including Llama 3 and GPT-2. End-of-generation IDs match the recorded model fixtures. |
 | Inference state | V contexts keep a dense F32 KV cache and recurrent state for Qwen3.5 and LFM2. Gemma 3 local layers mask cached tokens outside the sliding window. Batch contexts keep separate caches and positions per sequence. |
 
@@ -866,6 +866,47 @@ With `LLAMA_V_IQ4_PARITY=1` on Apple M4, tokenization and EOG matched
 across all three backends. Vulkan and Metal matched three of four greedy
 IDs, with maximum logit errors of 0.6102 and 0.4527.
 [Pinned IQ4 decoders](https://github.com/ggml-org/llama.cpp/blob/1579b02545274244eb159d204218d8dfab37baf0/ggml/src/ggml-quants.c#L2741)
+
+### IQ2 codebook weights
+
+IQ2_XXS, IQ2_XS, and IQ2_S use 66-, 74-, and 82-byte blocks of 256 weights.
+The CPU uses integer inner products with Q8_K activations. The GPU kernels
+use the same packed codebooks and reconstructed Q8_K inputs. The codebook
+file stores eight two-bit magnitude indices per little-endian 16-bit word.
+The tensor fixture exercises every entry across the three codebooks.
+[Pinned codebooks](https://github.com/ggml-org/llama.cpp/blob/1579b02545274244eb159d204218d8dfab37baf0/ggml/src/ggml-common.h#L560-L1016) · [MIT license](../licenses/llama.cpp.txt) · [Tensor fixture](../tests/reference/iq2.json)
+
+The DistilGPT2 fixture uses all three IQ2 types in selected matrices and
+expands the other matrices to F32. Its builder uses uniform importance
+weights for the blocks that require an importance array. The public SmolLM2
+files also use IQ4_NL, Q2_K, and Q8_0. Prompt, end-of-generation, and all six
+greedy token IDs matched for each replay on the tested backends.
+[Mixed fixture](../tests/reference/iq2-model.json) · [SmolLM2 IQ2_XXS](../tests/reference/smollm-iq2-xxs.json) · [SmolLM2 IQ2_XS](../tests/reference/smollm-iq2-xs.json)
+
+| Apple M4 backend | DistilGPT2 mixed IQ2 maximum error | SmolLM2 IQ2_XXS maximum error | SmolLM2 IQ2_XS maximum error |
+| --- | ---: | ---: | ---: |
+| CPU | 0.00271 | 0.74821 | 0.90125 |
+| Vulkan (MoltenVK) | 0.00666 | 0.55266 | 0.63703 |
+| Metal | 0.00899 | 0.61341 | 0.71856 |
+| OpenCL | 0.00554 | 0.79078 | 1.28556 |
+
+The maximum sampled logit error limits are 0.05 for DistilGPT2, 0.9 for
+SmolLM2 IQ2_XXS, and 1.0 for SmolLM2 IQ2_XS. The IQ2_XS OpenCL replay uses
+a limit of 1.4. The CUDA kernel is built in Windows CI. NVIDIA device
+inference remains pending.
+
+Download the two SmolLM2 GGUFs and the DistilGPT2 Q4_K_S source file to
+`models/`. Generate the fixtures from the pinned CPU build. To run the same
+replay on a GPU, use the backend flag and matching `LLAMA_V_TEST_*` variable.
+[Model downloads](../models/README.md#download-and-run)
+
+```sh
+reference=.build/port-reference
+python3 tests/reference/iq2_codebooks.py "$reference/upstream" --check
+python3 tests/reference/generate.py "$reference/upstream" "$reference/build" \
+  --case iq2 --case iq2-model --case smollm-iq2-xxs --case smollm-iq2-xs --iq2-models models
+LLAMA_V_IQ2_MODELS=models v -prod test engine/projection_test.v engine/reference_test.v
+```
 
 ### FP4, FP8, and low-bit weights
 

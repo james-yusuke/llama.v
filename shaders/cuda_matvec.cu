@@ -23,7 +23,10 @@ enum WeightKind : u32 {
     Q3_K = 11,
     Q5_K = 13,
     Q6_K = 14,
+    IQ2_XXS = 16,
+    IQ2_XS = 17,
     IQ4_NL = 20,
+    IQ2_S = 22,
     IQ4_XS = 23,
     TQ1_0 = 34,
     TQ2_0 = 35,
@@ -108,8 +111,49 @@ static __device__ float dot_block_32(const u8 *block, const float *input, u32 la
     return weight * input[lane];
 }
 
-static __device__ float dot_block_256(const u8 *block, const float *input, u32 lane, u32 kind) {
+static __device__ float iq2_weight(const u8 *block, u32 group, u32 lane, u32 kind,
+                                   const u32 *codebooks) {
+    const u32 slot = lane / 8;
+    const u32 index = group * 4 + slot;
+    u32 grid, signs, scale;
+    if (kind == IQ2_XXS) {
+        const u8 *packed = block + 2 + group * 8;
+        const u32 meta = u32(packed[4]) | (u32(packed[5]) << 8)
+                       | (u32(packed[6]) << 16) | (u32(packed[7]) << 24);
+        grid = packed[slot];
+        signs = (meta >> (7 * slot)) & 127;
+        scale = meta >> 28;
+    } else if (kind == IQ2_XS) {
+        const u32 code = u32(block[2 + index * 2]) | (u32(block[3 + index * 2]) << 8);
+        grid = 256 + (code & 511);
+        signs = code >> 9;
+        scale = (block[66 + group] >> (4 * (slot / 2))) & 15;
+    } else {
+        const u32 high = (block[66 + group] >> (2 * slot)) & 3;
+        grid = 768 + (u32(block[2 + index]) | (high << 8));
+        signs = block[34 + index];
+        scale = (block[74 + group] >> (4 * (slot / 2))) & 15;
+    }
+    if (kind != IQ2_S) {
+        u32 bit_count;
+        asm("popc.b32 %0, %1;" : "=r"(bit_count) : "r"(signs));
+        signs |= (bit_count & 1u) << 7;
+    }
+    const u32 code = (codebooks[grid / 2] >> (16 * (grid & 1u) + 2 * (lane % 8))) & 3;
+    const int magnitude = code == 2 ? 43 : 8 + 17 * int(code);
+    const int quant = signs & (1u << (lane % 8)) ? -magnitude : magnitude;
+    return fp16_at(block) * (0.125f * (2 * scale + 1)) * quant;
+}
+
+static __device__ float dot_block_256(const u8 *block, const float *input, u32 lane, u32 kind,
+                                      const u32 *codebooks) {
     float sum = 0;
+    if (kind == IQ2_XXS || kind == IQ2_XS || kind == IQ2_S) {
+        for (u32 group = 0; group < 8; ++group) {
+            sum += iq2_weight(block, group, lane, kind, codebooks) * input[group * 32 + lane];
+        }
+        return sum;
+    }
     if (kind == TQ1_0 || kind == TQ2_0) {
         const float scale = fp16_at(block + (kind == TQ1_0 ? 52 : 64));
         for (u32 group = 0; group < 8; ++group) {
@@ -208,7 +252,8 @@ static __device__ float dot_block_256(const u8 *block, const float *input, u32 l
 }
 
 extern "C" __global__ void llamav_matvec(const u8 *weights, const float *input, float *output,
-                                        u32 rows, u32 cols, u32 block_bytes, u32 block_items, u32 kind) {
+                                        u32 rows, u32 cols, u32 block_bytes, u32 block_items, u32 kind,
+                                        const u32 *codebooks) {
     // Each 32-lane warp handles one output row. Invalid rows exit by full warp.
     const u32 row = blockIdx.x * (blockDim.x / 32) + threadIdx.x / 32;
     const u32 lane = threadIdx.x % 32;
@@ -232,7 +277,7 @@ extern "C" __global__ void llamav_matvec(const u8 *weights, const float *input, 
                 }
             } else {
                 sum += block_items == 32 ? dot_block_32(block, x, lane, kind)
-                                         : dot_block_256(block, x, lane, kind);
+                                         : dot_block_256(block, x, lane, kind, codebooks);
             }
         }
     }

@@ -35,6 +35,8 @@ flowchart LR
 | `bitnet_b1_58-large.Q2_K.gguf` | Q2_K | 291.7 MB |
 | `SmolLM2-135M-Instruct-Q8_0.gguf` | Q8_0 | 144.8 MB |
 | `SmolLM2-135M-Instruct-IQ4_XS.gguf` | IQ4_XS | 90.9 MB |
+| `SmolLM2-135M-Instruct.i1-IQ2_XXS.gguf` | IQ2_XXS | 83.8 MB |
+| `SmolLM2-135M-Instruct.i1-IQ2_XS.gguf` | IQ2_XS | 84.6 MB |
 | `qwen2.5-0.5b-instruct-q4_0.gguf` | Q4_0 | 428.7 MB |
 | `Qwen2.5-Coder-0.5B-Q4_0.gguf` | Q4_0 | 353.0 MB |
 | `Llama-3.2-1B-Instruct-Q4_0.gguf` | Q4_0 | 773 MB |
@@ -332,6 +334,23 @@ curl -fL 'https://huggingface.co/bartowski/SmolLM2-135M-Instruct-GGUF/resolve/09
 
 同じリビジョンの `SmolLM2-135M-Instruct-IQ4_XS.gguf` も使えます。例のファイル名を置き換え、SHA-256 `d766661c2e39c3da78d8eddf15287af263dce1eedc1c9c8093ed8e54eb067dbc` で照合してください。 [固定版 IQ4_XS](https://huggingface.co/bartowski/SmolLM2-135M-Instruct-GGUF/blob/09816acd5d99df7be770d85ea30822623dab342c/SmolLM2-135M-Instruct-IQ4_XS.gguf)
 
+IQ2 版を使う場合は `IQ2_XXS` または `IQ2_XS` を選び、対応する SHA-256 で照合します。 [固定版 IQ2](https://huggingface.co/mradermacher/SmolLM2-135M-Instruct-i1-GGUF/tree/dc91499c6f39cc4082b132cd734c46a1a9b9ab9f)
+
+```sh
+revision=dc91499c6f39cc4082b132cd734c46a1a9b9ab9f
+kind=IQ2_XXS
+case "$kind" in
+  IQ2_XXS) sha=20e0c2085bff32c813b6903f680af4775a3e4ac564c40c8ab8743d9e3987f95d ;;
+  IQ2_XS)  sha=9fb765a5cdc7f757fb8a645a233c8697ddb1370f323fb83d72b99c93bf93bd84 ;;
+esac
+file="SmolLM2-135M-Instruct.i1-$kind.gguf"
+curl -fL "https://huggingface.co/mradermacher/SmolLM2-135M-Instruct-i1-GGUF/resolve/$revision/$file" \
+  -o "models/$file"
+printf '%s  %s\n' "$sha" "models/$file" | shasum -a 256 -c -
+./llama-v -m "models/$file" -c 64 -n 6 --temp 0 \
+  -p $'<|im_start|>user\nWhat is 2 + 2? Answer with one digit.<|im_end|>\n<|im_start|>assistant\n'
+```
+
 </details>
 
 <details>
@@ -462,7 +481,7 @@ curl -fL "https://huggingface.co/bartowski/DeepSeek-R1-Distill-Qwen-1.5B-GGUF/re
 
 - **stories260K** — 原本は独自の 512 トークンの SentencePiece 語彙を含めて MIT 表記です。ggml-org-dev が配布するリトルエンディアンの変換版を同梱し、語彙とスコアを原本の `tok512.bin` と照合しました。SHA-256 は `270cba1bd5109f42d03350f60406024560464db173c0e387d91f0426d3bd256d` です。[原本](https://huggingface.co/karpathy/tinyllamas/tree/0bd21da7698eaf29a0d7de3992de8a46ef624add/stories260K) · [学習と語彙](https://huggingface.co/karpathy/tinyllamas/blob/0bd21da7698eaf29a0d7de3992de8a46ef624add/stories260K/readme.md) · [GGUF の固定リビジョン](https://huggingface.co/ggml-org-dev/stories260K/tree/4fb9893521c60d5a5aea336c7d60e1c09dd39d4c) · [MIT ライセンス](licenses/karpathy-MIT.txt)
 - **stories15M と stories42M** — 原本は MIT 表記です。GGUF の配布ページには変換元が記載され、ファイル全体のライセンスは未指定です。変換版は Meta 由来の 32,000 トークンの語彙を含み、その再配布時は Llama 2 Community License の第 1 条に基づくライセンスの写しと帰属表示が必要です。GGUF は配布元から取得します。[stories15M 原本](https://huggingface.co/karpathy/tinyllamas/blob/0bd21da7698eaf29a0d7de3992de8a46ef624add/stories15M.bin) · [stories15M GGUF](https://huggingface.co/ggml-org-dev/stories15M) · [stories42M 原本](https://huggingface.co/karpathy/tinyllamas/blob/main/stories42M.bin) · [stories42M GGUF](https://huggingface.co/mradermacher/llama2.c-stories42M-GGUF) · [語彙の出典](https://github.com/karpathy/llama2.c#custom-tokenizers) · [Meta の配布案内](https://github.com/meta-llama/llama#download) · [ライセンス](licenses/llama2-community.txt) · [帰属表示](licenses/NOTICE.stories15M)
-- **SmolLM2-135M と SmolLM2-135M-Instruct** — 両モデルの原本と掲載の GGUF は Apache-2.0 表記です。[Base 原本](https://huggingface.co/HuggingFaceTB/SmolLM2-135M) · [Base GGUF](https://huggingface.co/mradermacher/SmolLM2-135M-GGUF) · [Instruct 原本](https://huggingface.co/HuggingFaceTB/SmolLM2-135M-Instruct) · [Instruct GGUF](https://huggingface.co/bartowski/SmolLM2-135M-Instruct-GGUF)
+- **SmolLM2-135M と SmolLM2-135M-Instruct** — 両モデルの原本と掲載の GGUF は Apache-2.0 表記です。 [Base 原本](https://huggingface.co/HuggingFaceTB/SmolLM2-135M) · [Base GGUF](https://huggingface.co/mradermacher/SmolLM2-135M-GGUF) · [Instruct 原本](https://huggingface.co/HuggingFaceTB/SmolLM2-135M-Instruct) · [Instruct GGUF](https://huggingface.co/bartowski/SmolLM2-135M-Instruct-GGUF) · [Instruct IQ2 GGUF](https://huggingface.co/mradermacher/SmolLM2-135M-Instruct-i1-GGUF)
 - **Qwen2.5-0.5B-Instruct** — Qwen が公開する原本と公式 GGUF は Apache-2.0 表記です。SHA-256 は `7671c0c304e6ce5a7fc577bcb12aba01e2c155cc2efd29b2213c95b18edaf6ed` です。[原本](https://huggingface.co/Qwen/Qwen2.5-0.5B-Instruct) · [公式 GGUF](https://huggingface.co/Qwen/Qwen2.5-0.5B-Instruct-GGUF)
 - **Qwen2.5-Coder-0.5B** — Qwen の原本と bartowski の GGUF は Apache-2.0 表記です。 [原本](https://huggingface.co/Qwen/Qwen2.5-Coder-0.5B) · [GGUF の固定リビジョン](https://huggingface.co/bartowski/Qwen2.5-Coder-0.5B-GGUF/tree/01c1b8072277dfbfd0d051ec95b7a43bb23d2f6a)
 - **Tiny-Moe** — Corianas の原本と mradermacher の GGUF は CC BY-NC 4.0 表記です。SHA-256 は `dd184a47f3fdfb9af47b84519852ca13c3edd74e96af9da361246f62225046d2` です。 [原本](https://huggingface.co/Corianas/Tiny-Moe) · [GGUF](https://huggingface.co/mradermacher/Tiny-Moe-GGUF) · [ライセンス](https://creativecommons.org/licenses/by-nc/4.0/)

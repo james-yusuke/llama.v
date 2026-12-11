@@ -21,6 +21,7 @@ kernel void llama_v_matvec(
     device const float *input [[buffer(1)]],
     device float *output [[buffer(2)]],
     constant Projection &projection [[buffer(3)]],
+    device const uint *codebooks [[buffer(4)]],
     uint row [[threadgroup_position_in_grid]],
     uint lane [[thread_index_in_simdgroup]],
     uint simd_width [[threads_per_simdgroup]]
@@ -28,7 +29,7 @@ kernel void llama_v_matvec(
     if (row >= projection.rows) {
         return;
     }
-    const float sum = gguf_dot_partial(weights, input, projection.cols, projection.block_bytes,
+    const float sum = gguf_dot_partial(weights, input, codebooks, projection.cols, projection.block_bytes,
                                        projection.block_items, projection.kind, row, lane, simd_width);
     const float result = simd_sum(sum);
     if (lane == 0) {

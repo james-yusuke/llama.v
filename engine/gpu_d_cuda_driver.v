@@ -6,9 +6,10 @@ const cuda_shader = $embed_file('../shaders/cuda_matvec.ptx')
 const cuda_threads = 128
 
 struct CudaProjector {
-	api     CudaApi @[required]
-	context voidptr
-	kernel  voidptr
+	api       CudaApi @[required]
+	context   voidptr
+	kernel    voidptr
+	codebooks u64
 mut:
 	weights map[u64]u64
 	inputs  map[int]u64
@@ -39,11 +40,14 @@ fn new_cuda_projector() !Projector {
 	api.check(api.module_load(&gpu_module, ptx.str), 'load projection PTX (requires Pascal or newer)')!
 	mut kernel := voidptr(0)
 	api.check(api.module_get_function(&kernel, gpu_module, c'llamav_matvec'), 'load projection kernel')!
+	codebooks := api.allocate(uint(iq2_codebooks.len))!
+	api.check(api.copy_to_device(codebooks, iq2_codebook_data, uint(iq2_codebooks.len)),
+		'upload IQ2 codebooks')!
 	mut previous := voidptr(0)
 	api.check(api.context_pop(&previous), 'detach context')!
 	eprintln('llama-v: NVIDIA CUDA on ${unsafe { cstring_to_vstring(&name[0]) }}')
 	ready = true
-	return CudaProjector{ api: api, context: context, kernel: kernel }
+	return CudaProjector{ api: api, context: context, kernel: kernel, codebooks: codebooks }
 }
 
 fn (api &CudaApi) allocate(bytes uint) !u64 {
@@ -107,7 +111,7 @@ fn (mut backend CudaProjector) project(weight &WeightMatrix, input []f32) ![]f32
 	rows_per_block := cuda_threads / 32
 	blocks := (rows + rows_per_block - 1) / rows_per_block
 	mut args := [voidptr(&matrix), voidptr(&x), voidptr(&y), voidptr(&rows), voidptr(&cols),
-		voidptr(&block_bytes), voidptr(&block_items), voidptr(&kind)]!
+		voidptr(&block_bytes), voidptr(&block_items), voidptr(&kind), voidptr(&backend.codebooks)]!
 	backend.api.check(backend.api.launch(backend.kernel, blocks, 1, 1, cuda_threads, 1, 1,
 		0, unsafe { nil }, &args[0], unsafe { nil }), 'launch projection kernel')!
 	mut output := []f32{len: weight.rows}

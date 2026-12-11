@@ -27,6 +27,7 @@ PHI3_PROMPT = "<|user|>\nWhat is the capital of France? Answer briefly.<|end|>\n
 GPT2_PROMPT = "In 2024, we're writing 123456 in English.\nThe number is"
 MOE_PROMPT = "<|im_start|>user\nWhat is 2 + 2?<|im_end|>\n<|im_start|>assistant\n<think>\n\n</think>\n\n"
 BITNET_PROMPT = "Once upon a time, there was a"
+IQ2_PROMPT = "<|im_start|>user\nWhat is 2 + 2? Answer with one digit.<|im_end|>\n<|im_start|>assistant\n"
 VISION_FILES = {
     "tinygemma3-Q8_0.gguf": "7566ae7219c93ea2ecc692a931ee122d30c55261d0e2c3347acb8b939d2e9abd",
     "mmproj-tinygemma3.gguf": "93c2ba8c34574dd8f2dfda64931fc20943de2f941bfe03e6e9eca68951b80604",
@@ -90,6 +91,10 @@ CASES = [
      BITNET_PROMPT, 64),
     ("smollm-iq4-xs", "SmolLM2-135M-Instruct-IQ4_XS.gguf", "d766661c2e39c3da78d8eddf15287af263dce1eedc1c9c8093ed8e54eb067dbc",
      "<|im_start|>user\nWhat is 2+2?<|im_end|>\n<|im_start|>assistant\n", 64),
+    ("smollm-iq2-xxs", "SmolLM2-135M-Instruct.i1-IQ2_XXS.gguf", "20e0c2085bff32c813b6903f680af4775a3e4ac564c40c8ab8743d9e3987f95d",
+     IQ2_PROMPT, 64),
+    ("smollm-iq2-xs", "SmolLM2-135M-Instruct.i1-IQ2_XS.gguf", "9fb765a5cdc7f757fb8a645a233c8697ddb1370f323fb83d72b99c93bf93bd84",
+     IQ2_PROMPT, 64),
     ("gemma3-270m", *GEMMA3,
      "<start_of_turn>user\nWhat is 2 + 2?  答えだけ。\n\n<end_of_turn>\n<start_of_turn>model\n", 64),
     ("gemma3-270m-swa", *GEMMA3, "<start_of_turn>user\nRemember the word apricot."
@@ -335,12 +340,14 @@ def main():
     parser.add_argument("--audio-models", type=Path, help="directory with the Qwen3-ASR GGUFs and WAV fixtures")
     parser.add_argument("--compact-models", type=Path, default=HERE.parent.parent / ".build/port-reference/compact-quants",
                         help="output directory for the generated DistilGPT2 mixed-precision fixture")
+    parser.add_argument("--iq2-models", type=Path, default=HERE.parent.parent / ".build/port-reference/iq2-models",
+                        help="output directory for the generated DistilGPT2 IQ2 fixture")
     parser.add_argument("--case", choices=[case[0] for case in CASES] + ["samplers", "grammar", "embeddings",
                                                                       "lora", "lora-moe", "control-vector", "draft-rejection",
                                                                       "ngram-simple", "ngram-map", "ngram-mod",
                                                                       "ngram-cache", "dry", "dry-bpe", "adaptive",
                                                                       "infill", "infill-bpe", "infill-coder", "k-quants",
-                                                                      "iq4", "compact-quants", "compact-model", "ternary-quants",
+                                                                      "iq2", "iq4", "compact-quants", "compact-model", "ternary-quants", "iq2-model",
                                                                       "json-schema", "vision", "qwen3vl-vision", "audio",
                                                                       "audio-resampled", "audio-adpcm", "audio-mp3",
                                                                       "audio-mpeg", "wav", "flac", "mp3", "mpeg"]
@@ -365,7 +372,7 @@ def main():
                 write_qwen3vl_reference(media_probe, args.qwen3vl_models or args.models, directory, parser)
             for variant in audio_cases:
                 write_audio_reference(media_probe, args.audio_models or args.models, directory, parser, variant)
-        quant_cases = [name for name in ["k-quants", "iq4", "compact-quants", "ternary-quants"]
+        quant_cases = [name for name in ["k-quants", "iq2", "iq4", "compact-quants", "ternary-quants"]
                        if not args.case or name in args.case]
         if quant_cases:
             quant_probe = Path(directory) / "k_quant_probe"
@@ -547,26 +554,29 @@ def main():
             payload = dict(reference=REFERENCE, **json.loads(subprocess.check_output([adaptive_probe])))
             (HERE / "adaptive.json").write_text(json.dumps(payload, indent=2) + "\n", encoding="utf-8")
         model_cases = [case for case in CASES if not args.case or case[0] in args.case]
-        compact_model = not args.case or "compact-model" in args.case
-        if not model_cases and not compact_model:
+        mixed_models = [("compact-model", "distilgpt2-compact.gguf", args.compact_models, []),
+                        ("iq2-model", "distilgpt2-iq2.gguf", args.iq2_models, ["iq2-model"])]
+        mixed_cases = [case for case in mixed_models if not args.case or case[0] in args.case]
+        if not model_cases and not mixed_cases:
             return
         probe = Path(directory) / "probe"
         build_probe(args.checkout, libraries, "probe.c", probe)
-        if compact_model:
+        if mixed_cases:
             _, file, sha256, prompt, context = next(case for case in CASES if case[0] == "gpt2")
             source = args.models / file
             if digest(source) != sha256:
                 parser.error(f"unexpected SHA-256 for {source}")
             builder = Path(directory) / "compact_model_fixture"
             build_probe(args.checkout, libraries, "compact_model_fixture.c", builder, link=("-l", "ggml-base"))
-            args.compact_models.mkdir(parents=True, exist_ok=True)
-            model = args.compact_models / "distilgpt2-compact.gguf"
-            subprocess.run([builder, source, model], check=True)
-            result = json.loads(subprocess.check_output([probe, model, prompt, str(context), "6", "portable"]))
-            payload = dict(reference=REFERENCE, file=model.name, sha256=digest(model), prompt=prompt, context=context,
-                           source=dict(file=file, sha256=sha256), **result)
-            (HERE / "compact-model.json").write_text(json.dumps(payload, ensure_ascii=False, indent=2) + "\n",
-                                                      encoding="utf-8")
+            for name, filename, output_dir, flags in mixed_cases:
+                output_dir.mkdir(parents=True, exist_ok=True)
+                model = output_dir / filename
+                subprocess.run([builder, source, model, *flags], check=True)
+                result = json.loads(subprocess.check_output([probe, model, prompt, str(context), "6", "portable"]))
+                payload = dict(reference=REFERENCE, file=model.name, sha256=digest(model), prompt=prompt, context=context,
+                               source=dict(file=file, sha256=sha256), **result)
+                (HERE / f"{name}.json").write_text(json.dumps(payload, ensure_ascii=False, indent=2) + "\n",
+                                                   encoding="utf-8")
         for name, file, sha256, prompt, context in model_cases:
             model = args.models / file
             if digest(model) != sha256:
@@ -574,9 +584,10 @@ def main():
             frames = 10 if name.startswith("phi3-mini") else {
                 "stories": 8, "llama32": 6, "gpt2-tq1-0": 6, "gpt2-tq2-0": 6, "gemma3-270m-swa": 2,
                 "bitnet-large-q2-k": 6, "bitnet-large-tq2-0": 6,
+                "smollm-iq2-xxs": 6, "smollm-iq2-xs": 6,
             }.get(name, 4)
             command = [probe, model, prompt, str(context), str(frames)]
-            if name.startswith("bitnet-"):
+            if name.startswith(("bitnet-", "smollm-iq2-")):
                 command.append("portable")
             result = json.loads(subprocess.check_output(command))
             payload = dict(reference=REFERENCE, file=file, sha256=sha256, prompt=prompt, context=context, **result)

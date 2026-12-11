@@ -22,6 +22,12 @@ static const struct replacement replacements[] = {
     { "blk.1.attn_qkv.weight",     GGML_TYPE_F8_E4M3, "blk.1.attn_qkv.scale", NULL, true },
 };
 
+static const struct replacement iq2_replacements[] = {
+    { .name = "blk.0.attn_output.weight", .type = GGML_TYPE_IQ2_XXS },
+    { .name = "blk.0.ffn_up.weight",      .type = GGML_TYPE_IQ2_XS },
+    { .name = "blk.1.ffn_down.weight",    .type = GGML_TYPE_IQ2_S },
+};
+
 static bool replace_weight(struct ggml_context *tensors, struct gguf_context *out,
                            const struct ggml_tensor *source, const struct replacement *rule) {
     if (ggml_n_dims(source) != 2 || source->ne[0] % ggml_blck_size(rule->type)) return false;
@@ -30,8 +36,14 @@ static bool replace_weight(struct ggml_context *tensors, struct gguf_context *ou
     struct ggml_tensor *weight = ggml_new_tensor_2d(tensors, rule->type, cols, rows);
     ggml_set_name(weight, rule->name);
     const struct ggml_type_traits *from = ggml_get_type_traits(source->type);
-    float *values = malloc(cols * sizeof(float));
+    const bool needs_importance = ggml_quantize_requires_imatrix(rule->type);
+    float *values = malloc(cols * sizeof(float) * (needs_importance ? 2 : 1));
     if (!values) return false;
+    float *importance = needs_importance ? values + cols : NULL;
+    if (importance) {
+        // Keep the fixture independent of a calibration corpus.
+        for (int64_t col = 0; col < cols; ++col) importance[col] = 1.0f;
+    }
     float *scales = NULL;
     if (rule->scale) {
         struct ggml_tensor *scale = ggml_new_tensor_1d(tensors, GGML_TYPE_F32, rule->per_row ? rows : 1);
@@ -59,7 +71,7 @@ static bool replace_weight(struct ggml_context *tensors, struct gguf_context *ou
             for (int64_t col = 0; col < cols; ++col) values[col] /= scale;
         }
         char *packed = (char *)weight->data + row * weight->nb[1];
-        if (ggml_quantize_chunk(rule->type, values, packed, 0, 1, cols, NULL) != weight->nb[1]) {
+        if (ggml_quantize_chunk(rule->type, values, packed, 0, 1, cols, importance) != weight->nb[1]) {
             free(values);
             return false;
         }
@@ -70,7 +82,11 @@ static bool replace_weight(struct ggml_context *tensors, struct gguf_context *ou
 }
 
 int main(int argc, char **argv) {
-    if (argc != 3) return 2;
+    const bool iq2 = argc == 4 && strcmp(argv[3], "iq2-model") == 0;
+    if (argc != 3 && !iq2) return 2;
+    const struct replacement *rules = iq2 ? iq2_replacements : replacements;
+    const size_t rule_count = iq2 ? sizeof(iq2_replacements) / sizeof(*iq2_replacements)
+                                  : sizeof(replacements) / sizeof(*replacements);
     struct ggml_context *source_tensors = NULL;
     struct gguf_context *source = gguf_init_from_file(argv[1], (struct gguf_init_params){ .ctx = &source_tensors });
     struct ggml_context *tensors = ggml_init((struct ggml_init_params){ .mem_size = 512 * 1024 * 1024 });
@@ -84,9 +100,9 @@ int main(int argc, char **argv) {
         const struct ggml_tensor *tensor = ggml_get_tensor(source_tensors, name);
         if (!tensor) return 1;
         const struct replacement *rule = NULL;
-        for (size_t j = 0; j < sizeof(replacements) / sizeof(*replacements); ++j) {
-            if (strcmp(name, replacements[j].name) == 0) {
-                rule = &replacements[j];
+        for (size_t j = 0; j < rule_count; ++j) {
+            if (strcmp(name, rules[j].name) == 0) {
+                rule = &rules[j];
                 break;
             }
         }
@@ -101,8 +117,7 @@ int main(int argc, char **argv) {
             gguf_add_tensor(out, tensor);
         }
     }
-    const bool written = converted == sizeof(replacements) / sizeof(*replacements)
-                      && gguf_write_to_file(out, argv[2], false);
+    const bool written = converted == rule_count && gguf_write_to_file(out, argv[2], false);
     gguf_free(out);
     ggml_free(tensors);
     gguf_free(source);

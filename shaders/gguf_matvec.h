@@ -21,7 +21,10 @@ enum WeightType {
     Q4_K = 12,
     Q5_K = 13,
     Q6_K = 14,
+    IQ2_XXS = 16,
+    IQ2_XS = 17,
     IQ4_NL = 20,
+    IQ2_S = 22,
     IQ4_XS = 23,
     TQ1_0 = 34,
     TQ2_0 = 35,
@@ -103,7 +106,41 @@ static float linear_weight(GGUF_GLOBAL const uchar *block, uint lane, uint kind)
                         : scale * (float)(value) + read_half(block + 2);
 }
 
-static float k_weight(GGUF_GLOBAL const uchar *block, uint group, uint lane, uint kind) {
+static float iq2_weight(GGUF_GLOBAL const uchar *block, uint group, uint lane, uint kind,
+                        GGUF_GLOBAL const uint *codebooks) {
+    const uint slot = lane / 8;
+    const uint index = group * 4 + slot;
+    uint grid, signs, scale;
+    if (kind == IQ2_XXS) {
+        GGUF_GLOBAL const uchar *packed = block + 2 + group * 8;
+        const uint meta = (uint)packed[4] | ((uint)packed[5] << 8)
+                        | ((uint)packed[6] << 16) | ((uint)packed[7] << 24);
+        grid = packed[slot];
+        signs = (meta >> (7 * slot)) & 127;
+        scale = meta >> 28;
+    } else if (kind == IQ2_XS) {
+        const uint code = (uint)block[2 + index * 2] | ((uint)block[3 + index * 2] << 8);
+        grid = 256 + (code & 511);
+        signs = code >> 9;
+        scale = (block[66 + group] >> (4 * (slot / 2))) & 15;
+    } else {
+        const uint high = (block[66 + group] >> (2 * slot)) & 3;
+        grid = 768 + ((uint)block[2 + index] | (high << 8));
+        signs = block[34 + index];
+        scale = (block[74 + group] >> (4 * (slot / 2))) & 15;
+    }
+    if (kind != IQ2_S) signs |= (popcount(signs) & 1u) << 7;
+    const uint code = (codebooks[grid / 2] >> (16 * (grid & 1u) + 2 * (lane % 8))) & 3;
+    const int magnitude = code == 2 ? 43 : 8 + 17 * (int)code;
+    const int quant = signs & (1u << (lane % 8)) ? -magnitude : magnitude;
+    return read_half(block) * (0.125f * (float)(2 * scale + 1)) * (float)quant;
+}
+
+static float k_weight(GGUF_GLOBAL const uchar *block, uint group, uint lane, uint kind,
+                      GGUF_GLOBAL const uint *codebooks) {
+    if (kind == IQ2_XXS || kind == IQ2_XS || kind == IQ2_S) {
+        return iq2_weight(block, group, lane, kind, codebooks);
+    }
     if (kind == TQ1_0) {
         const uint offset = group * 32 + lane;
         uint byte_index, trit;
@@ -178,6 +215,7 @@ static float k_weight(GGUF_GLOBAL const uchar *block, uint group, uint lane, uin
 static float gguf_dot_partial(
     GGUF_GLOBAL const uchar *weights,
     GGUF_GLOBAL const float *input,
+    GGUF_GLOBAL const uint *codebooks,
     uint cols,
     uint block_bytes,
     uint block_items,
@@ -201,7 +239,7 @@ static float gguf_dot_partial(
             const uint offset = col % block_items;
             GGUF_GLOBAL const uchar *block = row_data + (size_t)(col / block_items) * block_bytes;
             const float value = compact ? compact_weight(block, offset, kind)
-                              : k_quant ? k_weight(block, offset / 32, offset % 32, kind)
+                              : k_quant ? k_weight(block, offset / 32, offset % 32, kind, codebooks)
                                         : linear_weight(block, offset, kind);
             sum += value * input[col];
         }

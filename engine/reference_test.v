@@ -183,6 +183,16 @@ fn test_compact_gguf_matches_pinned_reference() ! {
 	}
 }
 
+fn test_iq2_ggufs_match_pinned_reference() ! {
+	models := os.getenv('LLAMA_V_IQ2_MODELS')
+	if models != '' {
+		compare_reference('iq2-model', models, f32(0.05))!
+		compare_reference('smollm-iq2-xxs', models, f32(0.9))!
+		xs_limit := if reference_backend() == .opencl { f32(1.4) } else { f32(1.0) }
+		compare_reference('smollm-iq2-xs', models, xs_limit)!
+	}
+}
+
 fn test_ternary_gguf_matches_pinned_reference() ! {
 	models := os.getenv('LLAMA_V_TERNARY_MODELS')
 	if models != '' {

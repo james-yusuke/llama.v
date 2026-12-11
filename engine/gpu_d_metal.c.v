@@ -57,9 +57,10 @@ struct MetalProjector {
 	simd_width      uint
 	max_buffer_size uint
 mut:
-	weights map[u64]MetalWeight
-	input   MetalVectorBuffer
-	output  MetalVectorBuffer
+	weights   map[u64]MetalWeight
+	input     MetalVectorBuffer
+	output    MetalVectorBuffer
+	codebooks voidptr
 }
 
 struct MetalVectorBuffer {
@@ -156,15 +157,21 @@ fn new_metal_projector() !Projector {
 		return metal_error('create projection pipeline', reason)
 	}
 	width := metal_size(pipeline, c'threadExecutionWidth')
-	eprintln('llama-v: Metal on ${metal_c_string(metal_object(device, c'name'))}')
-	ready = true
-	return MetalProjector{
+	mut backend := MetalProjector{
 		device:          device
 		queue:           queue
 		pipeline:        pipeline
 		simd_width:      width
 		max_buffer_size: metal_size(device, c'maxBufferLength')
 	}
+	backend.codebooks = backend.allocate(uint(iq2_codebooks.len)) or {
+		metal_send(pipeline, c'release')
+		return err
+	}
+	unsafe { C.memcpy(metal_object(backend.codebooks, c'contents'), iq2_codebook_data, iq2_codebooks.len) }
+	eprintln('llama-v: Metal on ${metal_c_string(metal_object(device, c'name'))}')
+	ready = true
+	return backend
 }
 
 fn (backend &MetalProjector) allocate(bytes uint) !voidptr {
@@ -241,6 +248,7 @@ fn (mut backend MetalProjector) project(weight &WeightMatrix, input []f32) ![]f3
 	}
 	set_resource(encoder, C.sel_registerName(c'setBytes:length:atIndex:'), &shape,
 		sizeof(MetalProjection), 3)
+	set_resource(encoder, set_buffer, backend.codebooks, 0, 4)
 	dispatch := unsafe { MetalDispatch(voidptr(C.objc_msgSend)) }
 	dispatch(encoder, C.sel_registerName(c'dispatchThreadgroups:threadsPerThreadgroup:'),
 		MetalSize{ width: uint(weight.rows) }, MetalSize{ width: backend.simd_width })
@@ -263,6 +271,7 @@ fn (mut backend MetalProjector) close() {
 	backend.weights.clear()
 	metal_send(backend.input.buffer, c'release')
 	metal_send(backend.output.buffer, c'release')
+	metal_send(backend.codebooks, c'release')
 	metal_send(backend.pipeline, c'release')
 	metal_send(backend.queue, c'release')
 	metal_send(backend.device, c'release')
