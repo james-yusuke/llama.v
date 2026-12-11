@@ -4,7 +4,7 @@ Source revision `1579b02545274244eb159d204218d8dfab37baf0` (llama.cpp v1.1.1). C
 
 ## GGUF model architectures
 
-V has inference layouts for 9 of 183 model architectures. Multimodal projector types are listed separately. [Architecture names](https://github.com/ggml-org/llama.cpp/blob/1579b02545274244eb159d204218d8dfab37baf0/src/llama-arch.cpp) · [Model dispatcher](https://github.com/ggml-org/llama.cpp/blob/1579b02545274244eb159d204218d8dfab37baf0/src/llama-model.cpp)
+V has inference layouts for 10 of 183 model architectures. Multimodal projector types are listed separately. [Architecture names](https://github.com/ggml-org/llama.cpp/blob/1579b02545274244eb159d204218d8dfab37baf0/src/llama-arch.cpp) · [Model dispatcher](https://github.com/ggml-org/llama.cpp/blob/1579b02545274244eb159d204218d8dfab37baf0/src/llama-model.cpp)
 
 | Architecture | Evidence |
 | --- | --- |
@@ -12,6 +12,7 @@ V has inference layouts for 9 of 183 model architectures. Multimodal projector t
 | `gpt2` | [DistilGPT2 Q4_K_S](../tests/reference/gpt2.json) |
 | `lfm2` | [LFM2-350M Q4_0](../tests/reference/lfm2.json) |
 | `llama` | [stories260K F32](../tests/reference/stories.json), [Llama 3.2 1B Q4_0](../tests/reference/llama32.json) |
+| `phi3` | [Phi-3 Mini 4K Instruct Q4_K_M](../tests/reference/phi3-mini.json) |
 | `qwen2` | [Qwen2.5-Coder Q4_0 completion](../tests/reference/infill-coder.json) |
 | `qwen3` | [Qwen3-0.6B and DeepSeek distill smoke tests](engine-parity.md) |
 | `qwen35` | [Qwen3.5-0.8B Q4_0](../tests/reference/qwen35.json) |
@@ -19,7 +20,7 @@ V has inference layouts for 9 of 183 model architectures. Multimodal projector t
 | `qwen3vl` | [Qwen3-VL-2B images](../tests/reference/qwen3vl-vision.json), [Qwen3-ASR-0.6B WAV transcription](../tests/reference/audio.json) |
 
 <details>
-<summary>Remaining architectures (174)</summary>
+<summary>Remaining architectures (173)</summary>
 
 `afmoe`, `apertus`, `arcee`, `arctic`, `arwkv7`, `baichuan`, `bailingmoe`, `bailingmoe2`
 
@@ -53,17 +54,17 @@ V has inference layouts for 9 of 183 model architectures. Multimodal projector t
 
 `nemotron_h`, `nemotron_h_moe`, `neo-bert`, `nomic-bert`, `nomic-bert-moe`, `olmo`, `olmo2`, `olmoe`
 
-`openelm`, `orion`, `paddleocr`, `pangu-embedded`, `phi2`, `phi3`, `phimoe`, `plamo`
+`openelm`, `orion`, `paddleocr`, `pangu-embedded`, `phi2`, `phimoe`, `plamo`, `plamo2`
 
-`plamo2`, `plamo3`, `plm`, `pockettts`, `qwen`, `qwen2moe`, `qwen2vl`, `qwen35moe`
+`plamo3`, `plm`, `pockettts`, `qwen`, `qwen2moe`, `qwen2vl`, `qwen35moe`, `qwen3next`
 
-`qwen3next`, `qwen3tts`, `qwen3vlmoe`, `qwen4exp`, `raon1`, `refact`, `ricursive`, `rnd1`
+`qwen3tts`, `qwen3vlmoe`, `qwen4exp`, `raon1`, `refact`, `ricursive`, `rnd1`, `rwkv6`
 
-`rwkv6`, `rwkv6qwen2`, `rwkv7`, `seed_oss`, `sensenova_u1`, `smallthinker`, `smollm3`, `spark2_5`
+`rwkv6qwen2`, `rwkv7`, `seed_oss`, `sensenova_u1`, `smallthinker`, `smollm3`, `spark2_5`, `stablelm`
 
-`stablelm`, `starcoder`, `starcoder2`, `step35`, `t5`, `t5encoder`, `talkie`, `tiny-voca`
+`starcoder`, `starcoder2`, `step35`, `t5`, `t5encoder`, `talkie`, `tiny-voca`, `vllm-decision2`
 
-`vllm-decision2`, `wavtokenizer-dec`, `xing4_0`, `xverse`, `zaya1`, `zonos3`
+`wavtokenizer-dec`, `xing4_0`, `xverse`, `zaya1`, `zonos3`
 
 </details>
 

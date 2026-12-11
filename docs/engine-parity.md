@@ -8,7 +8,7 @@ while the shipped engine uses V, VTL/VSL and the platform GPU drivers.
 | Area | Current coverage |
 | --- | --- |
 | Model loading | Little-endian GGUF v2/v3 with 64-bit tensor offsets and sharded files. Tests check missing shards, metadata mismatches, duplicate names, range errors and offsets above 4 GiB. Mapped files, decoded weights, GPU weights and caches have configurable byte budgets. |
-| Model architectures | Llama, Qwen2, Qwen3, Qwen3 MoE, Qwen3.5 text, Qwen3-VL with DeepStack, Qwen3-ASR, Gemma 3 text and TinyGemma3 vision, GPT-2, and dense causal LFM2. |
+| Model architectures | Llama, Qwen2, Qwen3, Qwen3 MoE, Qwen3.5 text, Qwen3-VL with DeepStack, Qwen3-ASR, Gemma 3 text and TinyGemma3 vision, GPT-2, Phi-3 Mini 4K, and dense causal LFM2. |
 | Weights | F32, F16, BF16, Q4_0, Q4_1, Q5_0, Q5_1, Q8_0, Q2_K, Q3_K, Q4_K, Q5_K, Q6_K, IQ4_NL and IQ4_XS. F16 and BF16 weights use F32 projection storage. K-quant and IQ4_XS projections round activations to Q8_K. IQ4_NL uses Q8_0 rounding. The CPU uses integer inner products for Q2_K, Q3_K and both IQ4 formats. |
 | Tokenization | SentencePiece-style Llama and byte-level BPE, including Llama 3 and GPT-2. End-of-generation IDs match the recorded model fixtures. |
 | Inference state | V contexts keep a dense F32 KV cache and recurrent state for Qwen3.5 and LFM2. Gemma 3 local layers mask cached tokens outside the sliding window. Batch contexts keep separate caches and positions per sequence. |
@@ -462,6 +462,36 @@ fixture. It exercises learned position embeddings, LayerNorm, fused QKV and
 GELU. The pinned CPU GELU rounds inputs and outputs to binary16 inside
 the range from -10 to 10. The V implementation applies the same rounding.
 [Pinned GPT-2 graph](https://github.com/ggml-org/llama.cpp/blob/1579b02545274244eb159d204218d8dfab37baf0/src/models/gpt2.cpp) · [Pinned GELU kernel](https://github.com/ggml-org/llama.cpp/blob/1579b02545274244eb159d204218d8dfab37baf0/ggml/src/ggml-cpu/vec.h#L1029)
+
+### Phi-3 Mini 4K Instruct
+
+Microsoft's official Q4_K_M GGUF uses fused QKV, split-half RoPE, query scaling
+before attention and a fused SwiGLU projection. SentencePiece trims ASCII
+whitespace after the model's chat delimiters. The reference replays the full
+answer and checks EOG token 32007. LongRoPE variants and layouts with
+attention biases remain pending. [Pinned Phi-3 graph](https://github.com/ggml-org/llama.cpp/blob/1579b02545274244eb159d204218d8dfab37baf0/src/models/phi3.cpp) · [Model and license](../models/README.md#sources-and-licenses)
+
+```sh
+python3 tests/reference/generate.py .build/port-reference/upstream .build/port-reference/build \
+  --case phi3-mini --models models
+LLAMA_V_PHI3_MODELS=models v -prod test engine/reference_test.v
+```
+
+All four backends matched the prompt IDs, all three EOG IDs and all eight
+greedy selections on Apple M4. The table reports maximum absolute differences
+among the reference logits and the regression limits.
+
+| Backend | Maximum absolute logit difference | Test limit |
+| --- | ---: | ---: |
+| CPU | 1.33977 | 1.5 |
+| VTL Vulkan | 0.86313 | 1.0 |
+| Metal | 2.28130 | 2.4 |
+| OpenCL | 1.11693 | 1.3 |
+
+With the pinned engine's additional CPU buffers disabled, its shared top-16
+logits changed by up to 1.0280 over the first four steps with the same greedy IDs.
+
+### K-quants and IQ4
 
 Use `--case k-quants --case gpt2-q2-k --case gpt2-q3-k` to regenerate the
 tensor fixture and the two DistilGPT2 replays. The tensor fixture compares

@@ -19,10 +19,15 @@ struct MoeFfn {
 
 fn load_feed_forward(g &Gguf, prefix string, c Config) !FeedForward {
 	if c.expert_count == 0 {
+		up_rows := if c.phi3 { 2 * c.hidden } else { c.hidden }
 		return DenseFfn{
-			gate:     g.matrix(prefix + 'ffn_gate.weight', c.hidden, c.dim)!
+			gate:     if c.phi3 {
+				&WeightMatrix(unsafe { nil })
+			} else {
+				g.matrix(prefix + 'ffn_gate.weight', c.hidden, c.dim)!
+			}
 			down:     g.matrix(prefix + 'ffn_down.weight', c.dim, c.hidden)!
-			up:       g.matrix(prefix + 'ffn_up.weight', c.hidden, c.dim)!
+			up:       g.matrix(prefix + 'ffn_up.weight', up_rows, c.dim)!
 			use_gelu: c.gemma3.embedding_scale > 0
 		}
 	}
@@ -39,8 +44,14 @@ fn load_feed_forward(g &Gguf, prefix string, c Config) !FeedForward {
 
 @[direct_array_access]
 fn (ffn &DenseFfn) project(input []f32, mut backend Projector) ![]f32 {
-	mut gate := backend.project(ffn.gate, input)!
-	up := backend.project(ffn.up, input)!
+	mut gate, up := if isnil(ffn.gate) {
+		// Phi-3 stores the gate rows before the up rows in a single matrix.
+		fused := backend.project(ffn.up, input)!
+		width := ffn.down.cols
+		fused[..width], fused[width..]
+	} else {
+		backend.project(ffn.gate, input)!, backend.project(ffn.up, input)!
+	}
 	if ffn.use_gelu {
 		for i, value in gate {
 			gate[i] = gelu_with_half_rounding(value) * up[i]

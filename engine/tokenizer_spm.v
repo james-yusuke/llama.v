@@ -18,6 +18,7 @@ fn (t &Tokenizer) append_spm(prompt string, context int, parse_special bool, mut
 		if !prompt.contains(token) {
 			continue
 		}
+		strip_after := t.spm_rstrip && token !in ['<unk>', '<s>', '<|endoftext|>']
 		mut split := []SpmFragment{cap: fragments.len}
 		for fragment in fragments {
 			if fragment.token >= 0 {
@@ -32,6 +33,12 @@ fn (t &Tokenizer) append_spm(prompt string, context int, parse_special bool, mut
 				}
 				start = at + token.len
 				split << SpmFragment{ start: at, end: start, token: id }
+				if strip_after {
+					for start < fragment.end && (prompt[start] == ` `
+						|| (prompt[start] >= 9 && prompt[start] <= 13)) {
+						start++
+					}
+				}
 			}
 			if start < fragment.end {
 				split << SpmFragment{ start: start, end: fragment.end }

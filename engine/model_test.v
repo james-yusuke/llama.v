@@ -142,6 +142,43 @@ fn test_sentencepiece_partitions_user_defined_and_control_pieces() ! {
 	assert tokenizer.is_end(8)
 }
 
+fn test_phi3_sentencepiece_strips_ascii_space_after_turn_markers() ! {
+	g := Gguf{
+		meta: {
+			'general.name':                    Metadata('Phi3')
+			'tokenizer.ggml.model':            'llama'
+			'tokenizer.ggml.tokens':           ['<unk>', '<s>', '</s>', '<|user|>', 'x', '\n',
+				'▁']
+			'tokenizer.ggml.token_type':       [i32(2), 3, 3, 3, 1, 1, 1]
+			'tokenizer.ggml.scores':           []f32{len: 7}
+			'tokenizer.ggml.add_space_prefix': false
+		}
+	}
+	tokenizer := new_tokenizer(&g)!
+	turn := tokenizer.encode('<|user|> \t\r\nx</s>\nx', 8)!
+	bos := tokenizer.encode('<s>\nx', 8)!
+	assert turn == [1, 3, 4, 2, 4]
+	assert bos == [1, 1, 5, 4]
+}
+
+fn test_phi3_fused_swiglu_uses_the_first_half_as_the_gate() ! {
+	fused := &WeightMatrix{
+		rows:  4
+		cols:  2
+		dense: vtl.from_array([f32(1), 0, 0, 1, 0, 2, -2, 0], [4, 2])!
+	}
+	down := &WeightMatrix{
+		rows:  2
+		cols:  2
+		dense: vtl.from_array([f32(1), 0, 0, 1], [2, 2])!
+	}
+	ffn := DenseFfn{ up: fused, down: down }
+	mut backend := Projector(CpuProjector{})
+	output := ffn.project([f32(2), -3], mut backend)!
+	assert math.abs(output[0] - f32(-12) * sigmoid(2)) < 0.00001
+	assert math.abs(output[1] - f32(12) * sigmoid(-3)) < 0.00001
+}
+
 fn test_delta_state_tracks_previous_tokens() {
 	mut state := [f32(4), 2, 0, 0]
 	mut out := [f32(0), 0]

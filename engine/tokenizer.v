@@ -19,6 +19,7 @@ struct Tokenizer {
 	space_prefix bool
 	space_first  bool
 	spm_special  []int
+	spm_rstrip   bool
 	bpe          ?BpeVocabulary
 }
 
@@ -87,6 +88,7 @@ fn new_tokenizer(g &Gguf) !Tokenizer {
 	special.sort_with_compare(fn [tokens] (a &int, b &int) int {
 		return tokens[*b].len - tokens[*a].len
 	})
+	model_name := g.optional[string]('general.name', '')!.to_lower()
 	return Tokenizer{
 		tokens:       tokens
 		scores:       scores
@@ -100,6 +102,7 @@ fn new_tokenizer(g &Gguf) !Tokenizer {
 		space_prefix: g.optional[bool]('tokenizer.ggml.add_space_prefix', true)!
 		space_first:  g.optional[string]('tokenizer.ggml.metaspace.prepend_scheme', '')! == 'first'
 		spm_special:  special
+		spm_rstrip:   model_name.contains('phi-3') || model_name.contains('phi3')
 	}
 }
 

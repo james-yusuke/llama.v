@@ -204,6 +204,19 @@ fn test_gpt2_reference() ! {
 	}
 }
 
+fn test_phi3_mini_reference() ! {
+	models := os.getenv('LLAMA_V_PHI3_MODELS')
+	if models != '' {
+		limit := match reference_backend() {
+			.vulkan { f32(1.0) }
+			.metal { f32(2.4) }
+			.opencl { f32(1.3) }
+			else { f32(1.5) }
+		}
+		compare_reference('phi3-mini', models, limit)!
+	}
+}
+
 fn test_gemma3_270m_reference() ! {
 	if os.getenv('LLAMA_V_GEMMA3_PARITY') == '1' {
 		limit := match reference_backend() {

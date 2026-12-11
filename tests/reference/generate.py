@@ -45,6 +45,8 @@ CASES = [
      "<|im_start|>user\nWhat is 2+2?<|im_end|>\n<|im_start|>assistant\n", 128),
     ("gpt2", "distilgpt2.Q4_K_S.gguf", "ee814e32dc211e5327e7294980a9f42893b03e06c50ee3e3d7c1f70590b183cb",
      "In 2024, we're writing 123456 in English.\nThe number is", 64),
+    ("phi3-mini", "Phi-3-mini-4k-instruct-q4.gguf", "8a83c7fb9049a9b2e92266fa7ad04933bb53aa1e85136b7b30f1b8000ff2edef",
+     "<|user|>\nWhat is the capital of France? Answer briefly.<|end|>\n<|assistant|>\n", 64),
     ("gpt2-q2-k", "distilgpt2.Q2_K.gguf", "2814697719664bb69a7e6081d2d23fe0caab81afe8b7982b4220a17532579cbb",
      "In 2024, we're writing 123456 in English.\nThe number is", 64),
     ("gpt2-q3-k", "distilgpt2.Q3_K_S.gguf", "14b1f437231bac38adaf689f34b9a790befb3bfcef31945d7de4acaab9ce7350",
@@ -412,7 +414,7 @@ def main():
             model = args.models / file
             if digest(model) != sha256:
                 parser.error(f"unexpected SHA-256 for {model}")
-            frames = {"stories": 8, "llama32": 6, "gemma3-270m-swa": 2}.get(name, 4)
+            frames = {"stories": 8, "llama32": 6, "gemma3-270m-swa": 2, "phi3-mini": 10}.get(name, 4)
             result = json.loads(subprocess.check_output([probe, model, prompt, str(context), str(frames)]))
             payload = dict(reference=REFERENCE, file=file, sha256=sha256, prompt=prompt, context=context, **result)
             (HERE / f"{name}.json").write_text(json.dumps(payload, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")

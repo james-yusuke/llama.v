@@ -16,6 +16,7 @@ MODEL_EVIDENCE = {
     "lfm2": "[LFM2-350M Q4_0](../tests/reference/lfm2.json)",
     "llama": "[stories260K F32](../tests/reference/stories.json), "
              "[Llama 3.2 1B Q4_0](../tests/reference/llama32.json)",
+    "phi3": "[Phi-3 Mini 4K Instruct Q4_K_M](../tests/reference/phi3-mini.json)",
     "qwen2": "[Qwen2.5-Coder Q4_0 completion](../tests/reference/infill-coder.json)",
     "qwen3": "[Qwen3-0.6B and DeepSeek distill smoke tests](engine-parity.md)",
     "qwen3moe": "[Loggenix MoE Q8_0](../tests/reference/moe.json)",

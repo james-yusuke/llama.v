@@ -11,7 +11,7 @@ flowchart LR
     choose -->|"すぐ試す"| tiny["stories260K（同梱）"]
     choose -->|"物語の続きを生成"| stories["stories15M または stories42M"]
     choose -->|"文章の続きを生成"| base["SmolLM2-135M<br/>DistilGPT2"]
-    choose -->|"質問への回答を生成"| chat["Gemma 3 270M Instruct<br/>SmolLM2-135M-Instruct<br/>Qwen2.5-0.5B-Instruct<br/>Llama 3.2 1B Instruct"]
+    choose -->|"質問への回答を生成"| chat["Gemma 3 270M Instruct<br/>SmolLM2-135M-Instruct<br/>Qwen2.5-0.5B-Instruct<br/>Llama 3.2 1B Instruct<br/>Phi-3 Mini 4K Instruct"]
     choose -->|"コードの穴を埋める"| coder["Qwen2.5-Coder-0.5B"]
     choose -->|"画像付き推論を試す"| vision["TinyGemma3 + mmproj<br/>Qwen3-VL-2B + mmproj"]
     choose -->|"音声を文字起こし"| asr["Qwen3-ASR-0.6B + mmproj"]
@@ -36,6 +36,7 @@ flowchart LR
 | `qwen2.5-0.5b-instruct-q4_0.gguf` | Q4_0 | 428.7 MB |
 | `Qwen2.5-Coder-0.5B-Q4_0.gguf` | Q4_0 | 353.0 MB |
 | `Llama-3.2-1B-Instruct-Q4_0.gguf` | Q4_0 | 773 MB |
+| `Phi-3-mini-4k-instruct-q4.gguf` | Q4_K_M | 2.39 GB |
 | `LFM2-350M-Q4_0.gguf` | Q4_0 | 219.3 MB |
 | `gemma-3-270m-it-Q8_0.gguf` | Q8_0 | 291.5 MB |
 | `tinygemma3-Q8_0.gguf` | Q8_0 | 47.2 MB |
@@ -214,6 +215,20 @@ curl -fL "https://huggingface.co/bartowski/Llama-3.2-1B-Instruct-GGUF/resolve/06
 </details>
 
 <details>
+<summary>Phi-3 Mini 4K Instruct</summary>
+
+```bash
+file=Phi-3-mini-4k-instruct-q4.gguf
+revision=c80d904a71b99a3eaeb8d3dbf164166384c09dc3
+curl -fL "https://huggingface.co/microsoft/Phi-3-mini-4k-instruct-gguf/resolve/$revision/$file" \
+  -o "models/$file"
+./llama-v -m "models/$file" -c 64 -n 16 \
+  -p $'<|user|>\nWhat is the capital of France? Answer briefly.<|end|>\n<|assistant|>\n'
+```
+
+</details>
+
+<details>
 <summary>stories15M</summary>
 
 Q4_0 または F32 を使う場合は、`file` を上の表のファイル名に変更します。
@@ -386,6 +401,7 @@ curl -fL "https://huggingface.co/bartowski/DeepSeek-R1-Distill-Qwen-1.5B-GGUF/re
 - **Qwen3-ASR-0.6B** と音声射影 GGUF は Apache-2.0 表記です。テスト用 WAV はパブリックドメインのジョン・F・ケネディ大統領就任演説の抜粋です。 [固定 GGUF リリース](https://huggingface.co/ggml-org/Qwen3-ASR-0.6B-GGUF/tree/b98bf4381df3b400b929dcaff0dc83b6dafe221b) · [録音と権利表記](https://commons.wikimedia.org/wiki/File:JFK_inaugural_address.ogg)
 
 - **Llama 3.2 1B Instruct** は Llama 3.2 Community License で配布されています。Q4_0 GGUF は変換版の配布ページから取得できます。検証した SHA-256 は `fa0390e7c043f89ae1847bd6682d748041a99d4ef3de0e0b27d33b6af97a8be8` です。 [GGUF](https://huggingface.co/bartowski/Llama-3.2-1B-Instruct-GGUF/blob/067b946/Llama-3.2-1B-Instruct-Q4_0.gguf) · [ライセンス](https://huggingface.co/meta-llama/Llama-3.2-1B-Instruct/blob/main/LICENSE.txt)
+- **Phi-3 Mini 4K Instruct** の Q4_K_M GGUF は Microsoft が MIT ライセンスで公開しています。SHA-256 は `8a83c7fb9049a9b2e92266fa7ad04933bb53aa1e85136b7b30f1b8000ff2edef` です。 [固定 GGUF](https://huggingface.co/microsoft/Phi-3-mini-4k-instruct-gguf/blob/c80d904a71b99a3eaeb8d3dbf164166384c09dc3/Phi-3-mini-4k-instruct-q4.gguf) · [ライセンス](https://huggingface.co/microsoft/Phi-3-mini-4k-instruct-gguf/blob/c80d904a71b99a3eaeb8d3dbf164166384c09dc3/LICENSE)
 
 - **stories260K** — 原本は独自の 512 トークンの SentencePiece 語彙を含めて MIT 表記です。ggml-org-dev が配布するリトルエンディアンの変換版を同梱し、語彙とスコアを原本の `tok512.bin` と照合しました。SHA-256 は `270cba1bd5109f42d03350f60406024560464db173c0e387d91f0426d3bd256d` です。[原本](https://huggingface.co/karpathy/tinyllamas/tree/0bd21da7698eaf29a0d7de3992de8a46ef624add/stories260K) · [学習と語彙](https://huggingface.co/karpathy/tinyllamas/blob/0bd21da7698eaf29a0d7de3992de8a46ef624add/stories260K/readme.md) · [GGUF の固定リビジョン](https://huggingface.co/ggml-org-dev/stories260K/tree/4fb9893521c60d5a5aea336c7d60e1c09dd39d4c) · [MIT ライセンス](licenses/karpathy-MIT.txt)
 - **stories15M と stories42M** — 原本は MIT 表記です。GGUF の配布ページには変換元が記載され、ファイル全体のライセンスは未指定です。変換版は Meta 由来の 32,000 トークンの語彙を含み、その再配布時は Llama 2 Community License の第 1 条に基づくライセンスの写しと帰属表示が必要です。GGUF は配布元から取得します。[stories15M 原本](https://huggingface.co/karpathy/tinyllamas/blob/0bd21da7698eaf29a0d7de3992de8a46ef624add/stories15M.bin) · [stories15M GGUF](https://huggingface.co/ggml-org-dev/stories15M) · [stories42M 原本](https://huggingface.co/karpathy/tinyllamas/blob/main/stories42M.bin) · [stories42M GGUF](https://huggingface.co/mradermacher/llama2.c-stories42M-GGUF) · [語彙の出典](https://github.com/karpathy/llama2.c#custom-tokenizers) · [Meta の配布案内](https://github.com/meta-llama/llama#download) · [ライセンス](licenses/llama2-community.txt) · [帰属表示](licenses/NOTICE.stories15M)
