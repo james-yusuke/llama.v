@@ -43,9 +43,7 @@ pub fn (audio &AudioEmbedding) row_count() int {
 	return audio.rows.len
 }
 
-// AudioProjector owns the Qwen3-ASR audio encoder and its projection backend.
-@[heap; noinit]
-pub struct AudioProjector {
+struct QwenAudioEncoder {
 	config          QwenAudioConfig
 	filters         QwenAudioMelFilters
 	convolutions    []AudioConv
@@ -54,6 +52,14 @@ pub struct AudioProjector {
 	layers          []EncoderLayer
 	post_norm       EncoderNorm
 	output          GeluFfn
+}
+
+type AudioEncoder = Gemma4Audio | QwenAudioEncoder
+
+// AudioProjector owns an audio encoder and its projection backend.
+@[heap; noinit]
+pub struct AudioProjector {
+	encoder AudioEncoder
 mut:
 	mappings []ModelMapping
 	backend  ProjectorHandle
@@ -81,34 +87,70 @@ fn read_qwen_audio_config(g &Gguf) !QwenAudioConfig {
 	return QwenAudioConfig{ dim: int(dim), heads: int(heads), ffn: int(ffn), layers: int(layers), output: int(output), epsilon: epsilon }
 }
 
-// open_audio_projector loads the Qwen3-ASR mmproj GGUF with the specified backend.
+// open_audio_projector loads the audio weights from an mmproj GGUF.
 pub fn open_audio_projector(path string, options ModelOptions) !&AudioProjector {
 	g, mut mappings := read_model_files(path, options.max_model_bytes)!
-	mut projector := load_qwen_audio_projector(&g, options) or {
+	encoder := load_audio_encoder(&g, options) or {
 		close_mappings(mut mappings)
 		return err
 	}
-	projector.mappings = mappings
-	return &projector
+	backend := new_projector(options.backend) or {
+		close_mappings(mut mappings)
+		return err
+	}
+	return &AudioProjector{
+		encoder:  encoder
+		mappings: mappings
+		backend:  ProjectorHandle{ q8_activation_mode: .rounded, projector: backend }
+	}
 }
 
 // open_audio_projector uses the open text model's backend and remaining weight budgets.
 pub fn (mut model Model) open_audio_projector(path string) !&AudioProjector {
 	model.lifecycle.lock()
 	defer { model.lifecycle.unlock() }
-	if model.closed || model.arch != 'qwen3vl' {
-		return error('Qwen3-ASR audio requires an open qwen3vl decoder')
+	if model.closed || model.arch !in ['qwen3vl', 'gemma-embedding2'] {
+		return error('audio prompts require an open audio-capable model')
 	}
 	mut projector := open_audio_projector(path, model.lora_budget)!
-	if projector.config.output != model.config.dim {
+	encoder := projector.encoder
+	matches := match encoder {
+		QwenAudioEncoder { model.arch == 'qwen3vl' && encoder.config.output == model.config.dim }
+		Gemma4Audio {
+			model.arch == 'gemma-embedding2' && encoder.output.weight.rows == model.config.dim
+		}
+	}
+	if !matches {
 		projector.close()
-		return error('mmproj output width does not match the text model')
+		return error('mmproj architecture or output width does not match the text model')
 	}
 	return projector
 }
 
-fn load_qwen_audio_projector(g &Gguf, options ModelOptions) !AudioProjector {
-	g.check_weight_budget(options)!
+fn load_audio_encoder(g &Gguf, options ModelOptions) !AudioEncoder {
+	match g.value[string]('clip.audio.projector_type')! {
+		'gemma4a' {
+			mut tensors := map[string]TensorInfo{}
+			for name, tensor in g.tensors {
+				if name.starts_with('a.') || name.starts_with('mm.a.') {
+					tensors[name] = tensor
+				}
+			}
+			audio := Gguf{ ...g, tensors: tensors }
+			audio.check_weight_budget(options)!
+			return AudioEncoder(load_gemma4_audio(&audio)!)
+		}
+		'qwen3a' {
+			g.check_weight_budget(options)!
+			return AudioEncoder(load_qwen_audio_encoder(g)!)
+		}
+		else {
+			return error('unsupported audio projector type')
+		}
+	}
+}
+
+fn load_qwen_audio_encoder(g &Gguf) !QwenAudioEncoder {
 	c := read_qwen_audio_config(g)!
 	if g.tensors.len != 14 + 16 * c.layers {
 		return error('unsupported tensors in the Qwen3-ASR audio projector')
@@ -136,7 +178,7 @@ fn load_qwen_audio_projector(g &Gguf, options ModelOptions) !AudioProjector {
 		down_bias: g.vector('mm.a.mlp.2.bias', c.output)!
 		erf_gelu:  true
 	}
-	return AudioProjector{
+	return QwenAudioEncoder{
 		config:          c
 		filters:         new_qwen_audio_mel_filters()
 		convolutions:    conv
@@ -145,7 +187,6 @@ fn load_qwen_audio_projector(g &Gguf, options ModelOptions) !AudioProjector {
 		layers:          layers
 		post_norm:       post_norm
 		output:          output
-		backend:         ProjectorHandle{ q8_activation_mode: .rounded, projector: new_projector(options.backend)! }
 	}
 }
 
@@ -177,26 +218,39 @@ pub fn (mut projector AudioProjector) encode(samples []f32, max_rows int) !Audio
 		return error('audio projector is closed')
 	}
 	if samples.len == 0 || samples.len > max_int - qwen_audio_frame_size {
-		return error('invalid Qwen3-ASR audio sample count')
+		return error('invalid audio sample count')
 	}
-	frames := qwen_audio_frames(samples.len)
-	rows := qwen_audio_rows(frames)
-	if rows > max_rows || frames > max_int / qwen_audio_mel_bins {
+	if max_rows < 1 {
 		return error('audio exceeds remaining context positions')
 	}
 	if samples.any(math.is_nan(it) || math.is_inf(it, 0)) {
 		return error('audio samples must be finite')
 	}
-	mel := projector.filters.log_mel(samples)
+	encoder := projector.encoder
+	rows := match encoder {
+		QwenAudioEncoder { encoder.encode(samples, max_rows, mut projector.backend)! }
+		Gemma4Audio { encoder.encode(samples, max_rows, mut projector.backend)! }
+	}
+	return AudioEmbedding{ rows: rows }
+}
+
+fn (encoder &QwenAudioEncoder) encode(samples []f32, max_rows int, mut backend ProjectorHandle) ![][]f32 {
+	frames := qwen_audio_frames(samples.len)
+	rows := qwen_audio_rows(frames)
+	if rows > max_rows || frames > max_int / qwen_audio_mel_bins {
+		return error('audio exceeds remaining context positions')
+	}
+	mel := encoder.filters.log_mel(samples)
 	if mel.any(math.is_nan(it) || math.is_inf(it, 0)) {
 		return error('audio samples produced a non-finite log-mel spectrogram')
 	}
 	mut projected := [][]f32{cap: rows}
 	for start := 0; start < frames; start += qwen_audio_window_frames {
 		count := math.min(qwen_audio_window_frames, frames - start)
-		projected << projector.encode_window(mel[start * qwen_audio_mel_bins..(start + count) * qwen_audio_mel_bins])!
+		projected << encoder.encode_window(mel[start * qwen_audio_mel_bins..(start + count) * qwen_audio_mel_bins],
+			mut backend)!
 	}
-	return AudioEmbedding{ rows: projected }
+	return projected
 }
 
 fn qwen_audio_rows(frames int) int {
@@ -204,28 +258,28 @@ fn qwen_audio_rows(frames int) int {
 	return (frames / qwen_audio_chunk_frames) * qwen_audio_chunk_rows + (tail + 7) / 8
 }
 
-fn (mut projector AudioProjector) encode_window(mel []f32) ![][]f32 {
+fn (encoder &QwenAudioEncoder) encode_window(mel []f32, mut backend ProjectorHandle) ![][]f32 {
 	frames := mel.len / qwen_audio_mel_bins
 	mut hidden := [][]f32{cap: qwen_audio_rows(frames)}
 	for start := 0; start < frames; start += qwen_audio_chunk_frames {
 		count := math.min(qwen_audio_chunk_frames, frames - start)
 		mut grid := audio_mel_grid(mel[start * qwen_audio_mel_bins..(start + count) * qwen_audio_mel_bins])
-		for conv in projector.convolutions {
+		for conv in encoder.convolutions {
 			grid = conv.encode(grid)
 		}
 		for time in 0 .. qwen_audio_rows(count) {
-			input := grid.projection_row(time, projector.conv_projection.kind == .fp16)
-			mut row := projector.backend.project(projector.conv_projection, input)!
-			add_bias(mut row, projector.positions.row(time))
+			input := grid.projection_row(time, encoder.conv_projection.kind == .fp16)
+			mut row := backend.project(encoder.conv_projection, input)!
+			add_bias(mut row, encoder.positions.row(time))
 			hidden << row
 		}
 	}
-	c := projector.config
-	for layer in projector.layers {
-		layer.encode(mut hidden, c.dim, c.heads, c.epsilon, [], mut projector.backend)!
+	c := encoder.config
+	for layer in encoder.layers {
+		layer.encode(mut hidden, c.dim, c.heads, c.epsilon, [], mut backend)!
 	}
 	for i, row in hidden {
-		hidden[i] = projector.output.project(projector.post_norm.apply(row, c.epsilon), mut projector.backend)!
+		hidden[i] = encoder.output.project(encoder.post_norm.apply(row, c.epsilon), mut backend)!
 	}
 	return hidden
 }
@@ -264,7 +318,7 @@ fn (conv AudioConv) encode(grid AudioGrid) AudioGrid {
 	} else {
 		grid.data.map(half_to_float(float_to_half(it)))
 	}
-	patches := audio_conv_patches(input, grid, width, height, patch_size)
+	patches := audio_conv_patches(input, grid, width, 0, height, patch_size)
 	channels := conv.weights.rows
 	mut data := []f32{len: width * height * channels}
 	blas.sgemm(.no_trans, .trans, width * height, channels, patch_size, 1, patches, patch_size,
@@ -277,13 +331,13 @@ fn (conv AudioConv) encode(grid AudioGrid) AudioGrid {
 
 // 3x3 stride-2 convolution patches, with one zero-padded cell on each border.
 @[direct_array_access]
-fn audio_conv_patches(input []f32, grid AudioGrid, width int, height int, stride int) []f32 {
+fn audio_conv_patches(input []f32, grid AudioGrid, width int, start int, height int, stride int) []f32 {
 	mut patches := []f32{len: width * height * stride}
 	for y in 0 .. height {
 		for x in 0 .. width {
 			patch_start := (y * width + x) * stride
 			for dy in 0 .. 3 {
-				source_y := 2 * y + dy - 1
+				source_y := 2 * (start + y) + dy - 1
 				if source_y < 0 || source_y >= grid.height {
 					continue
 				}

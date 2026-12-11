@@ -14,7 +14,7 @@ flowchart LR
     choose -->|"BitNet を試す"| bitnet["BitNet b1.58-large 700M"]
     choose -->|"質問への回答を生成"| chat["初代 Gemma 2B / Gemma 2 2B / Gemma 3 270M Instruct<br/>SmolLM2-135M-Instruct<br/>Qwen2.5-0.5B-Instruct<br/>Llama 3.2 1B Instruct<br/>Phi-3 Mini 4K / 128K Instruct"]
     choose -->|"文章の埋め込みを生成"| embedding["EmbeddingGemma 300M / EmbeddingGemma 2"]
-    choose -->|"画像と文章をまとめて埋め込む"| image_embedding["EmbeddingGemma 2 + mmproj"]
+    choose -->|"画像や音声を文章と一緒に埋め込む"| media_embedding["EmbeddingGemma 2 + mmproj"]
     choose -->|"コードの穴を埋める"| coder["Qwen2.5-Coder-0.5B"]
     choose -->|"画像付き推論を試す"| vision["TinyGemma3 + mmproj<br/>Qwen3-VL-2B + mmproj"]
     choose -->|"音声を文字起こし"| asr["Qwen3-ASR-0.6B + mmproj"]
@@ -232,7 +232,7 @@ L2 正規化済みの768次元ベクトルが JSON で1本返ります。検索�
 </details>
 
 <details>
-<summary>EmbeddingGemma 2 で文章や画像の埋め込みを生成</summary>
+<summary>EmbeddingGemma 2 で文章・画像・音声の埋め込みを生成</summary>
 
 ```bash
 revision=6ea3e3a309d12a4779cfda98b8c19800d2d5da71
@@ -244,7 +244,7 @@ printf '%s  %s\n' '2188ac1deca4b77dffefd603c2776a9d76d9d74ec01841392982ebb840b09
 ./llama-v -m "models/$file" --embedding -p '東京の電車'
 ```
 
-画像を使う場合は射影モデルも取得し、`--image` に手元の画像を指定します。
+画像と音声の重みは同じ射影モデルに含まれます。
 
 ```bash
 projector=mmproj-embeddinggemma-2-Q8_0.gguf
@@ -256,7 +256,14 @@ printf '%s  %s\n' '0531309472a6bc6f4b146c3736eee7795ec9db1903c25490d3c937490cef6
   --image photo.png -c 1536 -p 'この写真'
 ```
 
-CLI はデフォルトで L2 正規化済みの768次元ベクトルを JSON で1本返します。大きい画像には `-c` で長めのコンテキストを指定します。 [モデルカード](https://huggingface.co/google/embeddinggemma-2)
+音声は手元の WAV、FLAC、または MPEG Audio ファイルを指定します。
+
+```bash
+./llama-v -m "models/$file" --embedding --mmproj "models/$projector" \
+  --audio speech.wav -c 1024 -p '録音したスピーチ'
+```
+
+CLI は既定で L2 正規化済みの768次元ベクトルを JSON で1本返します。入力がコンテキストに収まらないときは `-c` を増やします。 [モデルカード](https://huggingface.co/google/embeddinggemma-2)
 
 </details>
 

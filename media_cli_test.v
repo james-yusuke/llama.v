@@ -31,6 +31,7 @@ struct MediaCase {
 	context         int
 	positions       int
 	images          []string
+	clips           []string
 	audio           string
 	chunks          []MediaChunkReference
 	eog             []int
@@ -201,17 +202,83 @@ fn test_embeddinggemma2_images_match_pinned_reference() ! {
 		}
 		actual := model.embed_image_prompt(prompt)!
 		assert actual.len == 1 && actual[0].len == 768 && spec.embedding.len == 768
-		mut error_squared := f64(0)
-		mut expected_squared := f64(0)
-		for i, expected in spec.embedding {
-			delta := f64(actual[0][i]) - expected
-			error_squared += delta * delta
-			expected_squared += f64(expected) * expected
-		}
-		pooled_error := math.sqrt(error_squared / expected_squared)
+		pooled_error := relative_embedding_error(actual[0], spec.embedding)
 		eprintln('${spec.name} ${backend}: projection relative L2 ${project_error}, pooled relative L2 ${pooled_error}')
 		assert project_error <= 0.10
 		assert pooled_error <= 0.05
+	}
+}
+
+fn relative_embedding_error(actual []f32, expected []f32) f64 {
+	mut error_squared := f64(0)
+	mut expected_squared := f64(0)
+	for i, value in expected {
+		delta := f64(actual[i]) - value
+		error_squared += delta * delta
+		expected_squared += f64(value) * value
+	}
+	return math.sqrt(error_squared / expected_squared)
+}
+
+fn test_embeddinggemma2_audio_matches_pinned_reference() ! {
+	model_directory := os.getenv('LLAMA_V_EMBEDDING_GEMMA2_AUDIO_MODELS')
+	if model_directory == '' {
+		return
+	}
+	backend := engine.parse_backend(os.getenv_opt('LLAMA_V_EMBEDDING_GEMMA2_AUDIO_BACKEND') or { 'cpu' })!
+	references := os.join_path(@VMODROOT, 'tests', 'reference')
+	fixture := json2.decode[MediaReference](os.read_file(os.join_path(references,
+		'embeddinggemma2-audio.json'))!)!
+	assert fixture.reference == '1579b02545274244eb159d204218d8dfab37baf0'
+	for file, digest in fixture.sha256 {
+		assert digest_media_file(os.join_path(model_directory, file))! == digest
+	}
+	mut model := engine.open_model(os.join_path(model_directory, 'embeddinggemma-2-Q8_0.gguf'),
+		backend: backend
+	)!
+	defer { model.close() or { panic(err) } }
+	mut projector := model.open_audio_projector(os.join_path(model_directory,
+		'mmproj-embeddinggemma-2-Q8_0.gguf'))!
+	defer { projector.close() }
+	mut clips := map[string]engine.AudioEmbedding{}
+	for spec in fixture.cases {
+		mut project_error := f32(0)
+		mut prepared := []engine.AudioEmbedding{cap: spec.clips.len}
+		for name in spec.clips {
+			if name !in clips {
+				pcm := if name == 'gemma4-pattern.wav' {
+					[]f32{len: 11921, init: f32((index * 293) % 16001 - 8000 + (index * 859) % 12001 - 6000) / 32768}
+				} else {
+					load_cli_audio(os.join_path(model_directory, name))!
+				}
+				clips[name] = projector.encode(pcm, spec.context)!
+			}
+			prepared << clips[name]
+		}
+		mut input := 0
+		mut expected_tokens := []int{}
+		for chunk in spec.chunks {
+			if chunk.rows == 0 {
+				expected_tokens << chunk.tokens
+			} else {
+				difference := compare_media_rows(references, prepared[input].rows(), chunk)!
+				project_error = math.max(project_error, difference.rms_ratio)
+				input++
+			}
+		}
+		prompt := model.prepare_audio_prompt(spec.prompt, prepared, spec.context)!
+		assert prompt.tokens() == expected_tokens
+		assert prompt.token_count() == spec.positions
+		assert_media_eog(mut model, spec)
+		if _ := model.prepare_audio_prompt(spec.prompt, prepared, prompt.token_count() - 1) {
+			assert false, 'accepted an audio prompt beyond its context limit'
+		}
+		actual := model.embed_audio_prompt(prompt)!
+		assert actual.len == 1 && actual[0].len == 768 && spec.embedding.len == 768
+		pooled_error := relative_embedding_error(actual[0], spec.embedding)
+		eprintln('${spec.name} ${backend}: projection relative L2 ${project_error}, pooled relative L2 ${pooled_error}')
+		assert project_error <= 0.10
+		assert pooled_error <= 0.06
 	}
 }
 
@@ -348,7 +415,6 @@ fn test_audio_flags_and_default_prompt() ! {
 	for invalid in [
 		['--audio', 'speech.wav'],
 		['--mmproj', 'mmproj.gguf', '--audio', 'speech.wav', '--image', 'cat.png'],
-		['--mmproj', 'mmproj.gguf', '--audio', 'speech.wav', '--embedding'],
 	] {
 		if _ := parse_options(['-m', 'qwen3-asr.gguf', ...invalid]) {
 			assert false, 'accepted invalid audio flags'
@@ -357,6 +423,9 @@ fn test_audio_flags_and_default_prompt() ! {
 	opts := parse_options(['-m', 'qwen3-asr.gguf', '--mmproj', 'mmproj.gguf', '--audio', 'first.wav',
 		'--audio', 'second.wav'])!
 	assert opts.audio == ['first.wav', 'second.wav']
+	embedding := parse_options(['-m', 'embeddinggemma-2.gguf', '--embedding', '--mmproj', 'mmproj.gguf',
+		'--audio', 'speech.wav'])!
+	assert embedding.embedding && embedding.audio == ['speech.wav']
 	assert audio_prompt_text('', 1) == '<|im_start|>system\n<|im_end|>\n<|im_start|>user\n<__media__><|im_end|>\n<|im_start|>assistant\n'
 	assert audio_prompt_text('Speaker names', 2).contains('<|im_start|>system\nSpeaker names<|im_end|>')
 	assert audio_prompt_text('<__media__> custom', 1) == '<__media__> custom'

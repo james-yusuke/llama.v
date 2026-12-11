@@ -14,7 +14,7 @@ flowchart LR
     choose -->|"Try BitNet"| bitnet["BitNet b1.58-large 700M"]
     choose -->|"Answer a prompt"| chat["Gemma 2B / Gemma 2 2B / Gemma 3 270M Instruct<br/>SmolLM2-135M-Instruct<br/>Qwen2.5-0.5B-Instruct<br/>Llama 3.2 1B Instruct<br/>Phi-3 Mini 4K / 128K Instruct"]
     choose -->|"Create text embeddings"| embedding["EmbeddingGemma 300M / EmbeddingGemma 2"]
-    choose -->|"Embed an image with text"| image_embedding["EmbeddingGemma 2 + mmproj"]
+    choose -->|"Embed image or audio with text"| media_embedding["EmbeddingGemma 2 + mmproj"]
     choose -->|"Fill a code gap"| coder["Qwen2.5-Coder-0.5B"]
     choose -->|"Try an image prompt"| vision["TinyGemma3 + mmproj<br/>Qwen3-VL-2B + mmproj"]
     choose -->|"Transcribe speech"| asr["Qwen3-ASR-0.6B + mmproj"]
@@ -233,7 +233,7 @@ use the query and document prefixes appropriate for your task. [Model card](http
 </details>
 
 <details>
-<summary>EmbeddingGemma 2 text and image embeddings</summary>
+<summary>EmbeddingGemma 2 text, image, and audio embeddings</summary>
 
 ```bash
 revision=6ea3e3a309d12a4779cfda98b8c19800d2d5da71
@@ -245,7 +245,7 @@ printf '%s  %s\n' '2188ac1deca4b77dffefd603c2776a9d76d9d74ec01841392982ebb840b09
 ./llama-v -m "models/$file" --embedding -p '東京の電車'
 ```
 
-For image embeddings, download the projector and set `--image` to a local image.
+The same projector contains the image and audio weights.
 
 ```bash
 projector=mmproj-embeddinggemma-2-Q8_0.gguf
@@ -257,7 +257,14 @@ printf '%s  %s\n' '0531309472a6bc6f4b146c3736eee7795ec9db1903c25490d3c937490cef6
   --image photo.png -c 1536 -p 'travel photo'
 ```
 
-The CLI returns a single L2-normalized 768-dimensional vector by default. A larger image may need a larger `-c` value. [Model card](https://huggingface.co/google/embeddinggemma-2)
+For audio, use a local WAV, FLAC, or MPEG audio file.
+
+```bash
+./llama-v -m "models/$file" --embedding --mmproj "models/$projector" \
+  --audio speech.wav -c 1024 -p 'recorded speech'
+```
+
+The CLI returns a single L2-normalized 768-dimensional vector by default. Use a larger `-c` when the input requires more positions. [Model card](https://huggingface.co/google/embeddinggemma-2)
 
 </details>
 

@@ -9,6 +9,7 @@ import shutil
 import struct
 import subprocess
 import tempfile
+import wave
 from control_vector_fixture import write_control_vector_fixtures
 from flac_fixtures import flac_decoder_cases
 from lora_fixture import write_lora_fixtures
@@ -67,6 +68,11 @@ AUDIO_FILES = {
     "Qwen3-ASR-0.6B-Q8_0.gguf": "05c9e10cecb37f6fc0cac0e786195dba82f12c15021f0b8a09473dbf3b6f090d",
     "mmproj-Qwen3-ASR-0.6B-Q8_0.gguf": "3b5e371a03e7d14bc1b5a66f38ff3c5eec3a99b3f96deb72b3814da9adafb16d",
     "jfk.wav": "59dfb9a4acb36fe2a2affc14bacbee2920ff435cb13cc314a08c13f66ba7860e",
+}
+EMBEDDING_GEMMA2_AUDIO_FILES = {
+    EMBEDDING_GEMMA2[0]: EMBEDDING_GEMMA2[1],
+    "mmproj-embeddinggemma-2-Q8_0.gguf": EMBEDDING_GEMMA2_VISION_FILES["mmproj-embeddinggemma-2-Q8_0.gguf"],
+    "jfk.wav": AUDIO_FILES["jfk.wav"],
 }
 ADPCM_AUDIO_FILES = {
     "jfk-adpcm_ima_wav.wav": "d41e88236b103cc55b3915936bfcb82f16f06366cf7bdc8a7074d47eb730170f",
@@ -343,6 +349,32 @@ def write_embeddinggemma2_vision_reference(probe, models, directory, parser):
                                                         encoding="utf-8")
 
 
+def write_embeddinggemma2_audio_reference(probe, models, directory, parser):
+    for name, expected in EMBEDDING_GEMMA2_AUDIO_FILES.items():
+        if digest(models / name) != expected:
+            parser.error(f"unexpected SHA-256 for {models / name}")
+    model, projector, speech = EMBEDDING_GEMMA2_AUDIO_FILES
+    pattern = Path(directory) / "gemma4-pattern.wav"
+    with wave.open(str(pattern), "wb") as wav:
+        wav.setparams((1, 2, 16000, 0, "NONE", "not compressed"))
+        pcm = [((i * 293) % 16001 - 8000) + ((i * 859) % 12001 - 6000) for i in range(11921)]
+        wav.writeframes(struct.pack(f"<{len(pcm)}h", *pcm))
+    cases = []
+    recorded = {}
+    for name, prompt, inputs in [
+        ("speech", "<__media__>", [models / speech]),
+        ("interleaved", "音声 <__media__> and speech <__media__> 終わり。", [pattern, models / speech]),
+    ]:
+        context = 512
+        result = json.loads(subprocess.check_output([probe, models / model, models / projector,
+                                                     prompt, str(context), "0", *inputs]))
+        save_projected_rows(result, f"embeddinggemma2-audio-{name}", recorded)
+        cases.append(dict(name=name, prompt=prompt, context=context, clips=[file.name for file in inputs], **result))
+    payload = dict(reference=REFERENCE, sha256=EMBEDDING_GEMMA2_AUDIO_FILES, cases=cases)
+    (HERE / "embeddinggemma2-audio.json").write_text(json.dumps(payload, ensure_ascii=False, indent=2) + "\n",
+                                                        encoding="utf-8")
+
+
 def write_audio_reference(probe, models, directory, parser, variant):
     checksums = dict(AUDIO_FILES)
     converted = {"audio-adpcm": ADPCM_AUDIO_FILES, "audio-mp3": MP3_AUDIO_FILES,
@@ -442,7 +474,8 @@ def main():
                                                                       "iq1", "iq2", "iq3", "iq4", "compact-quants", "compact-model",
                                                                       "ternary-quants", "iq1-model", "iq2-model", "iq3-model",
                                                                       "auxiliary-tensors", "affine-quants",
-                                                                      "json-schema", "vision", "qwen3vl-vision", "embeddinggemma2-vision", "audio",
+                                                                      "json-schema", "vision", "qwen3vl-vision", "embeddinggemma2-vision",
+                                                                      "embeddinggemma2-audio", "audio",
                                                                       "audio-resampled", "audio-adpcm", "audio-mp3",
                                                                       "audio-mpeg", "wav", "flac", "mp3", "mpeg"]
                         + list(CACHE_CASES),
@@ -464,7 +497,8 @@ def main():
             write_audio_decoder_references(args.checkout, directory, audio_formats)
         audio_cases = [name for name in ("audio", "audio-resampled", "audio-adpcm", "audio-mp3", "audio-mpeg")
                        if not args.case or name in args.case]
-        if audio_cases or not args.case or {"vision", "qwen3vl-vision", "embeddinggemma2-vision"}.intersection(args.case):
+        media_cases = {"vision", "qwen3vl-vision", "embeddinggemma2-vision", "embeddinggemma2-audio"}
+        if audio_cases or not args.case or media_cases.intersection(args.case):
             media_probe = Path(directory) / "media_probe"
             build_probe(args.checkout, libraries, "media_probe.c", media_probe,
                         link=("-I", args.checkout / "tools/mtmd", "-l", "mtmd"))
@@ -474,6 +508,8 @@ def main():
                 write_qwen3vl_reference(media_probe, args.qwen3vl_models or args.models, directory, parser)
             if not args.case or "embeddinggemma2-vision" in args.case:
                 write_embeddinggemma2_vision_reference(media_probe, args.models, directory, parser)
+            if not args.case or "embeddinggemma2-audio" in args.case:
+                write_embeddinggemma2_audio_reference(media_probe, args.models, directory, parser)
             for variant in audio_cases:
                 write_audio_reference(media_probe, args.audio_models or args.models, directory, parser, variant)
         quant_cases = [name for name in ["k-quants", "iq1", "iq2", "iq3", "iq4", "compact-quants",

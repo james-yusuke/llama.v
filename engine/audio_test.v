@@ -116,3 +116,16 @@ fn test_qwen3_audio_mel_matches_pinned_values() {
 	assert [1, 8, 9, 99, 100, 101, 799, 800, 801, 1100].map(qwen_audio_rows(it)) ==
 		[1, 1, 2, 13, 13, 14, 104, 104, 105, 143]
 }
+
+fn test_gemma4_audio_uses_semicausal_frames_and_two_stride_two_convolutions() {
+	assert [1, 2, 160, 320, 321, 480, 481, 640, 641].map(gemma4_audio_frames(it)) ==
+		[0, 1, 1, 1, 2, 2, 3, 3, 4]
+	assert gemma4_audio_segment_rows(641) == 1
+	assert gemma4_audio_segment_rows(801) == 2
+	assert gemma4_audio_segment_rows(gemma4_audio_segment) == 750
+	filters := new_gemma4_audio_mel(128)
+	silence := []f32{len: 161}
+	mel := filters.log_mel(silence, gemma4_audio_frames(silence.len))
+	assert mel.len == 128
+	assert mel.all(math.abs(it - math.logf(0.001)) < 0.000001)
+}

@@ -11,78 +11,24 @@ struct Gemma4Vision {
 	layers      []Gemma4VisionLayer
 	std_bias    []f32
 	std_scale   []f32
-	output      Gemma4VisionProjection
+	output      ClippedProjection
 }
 
 struct Gemma4VisionLayer {
 	attn_norm []f32
-	q         Gemma4VisionProjection
-	k         Gemma4VisionProjection
-	v         Gemma4VisionProjection
+	q         ClippedProjection
+	k         ClippedProjection
+	v         ClippedProjection
 	q_norm    []f32
 	k_norm    []f32
-	out       Gemma4VisionProjection
+	out       ClippedProjection
 	attn_post []f32
 	ffn_norm  []f32
-	gate      Gemma4VisionProjection
-	up        Gemma4VisionProjection
-	down      Gemma4VisionProjection
+	gate      ClippedProjection
+	up        ClippedProjection
+	down      ClippedProjection
 	ffn_post  []f32
 	out_scale []f32
-}
-
-struct Gemma4VisionProjection {
-	weight     &WeightMatrix
-	bias       []f32
-	input_min  f32
-	input_max  f32
-	output_min f32
-	output_max f32
-}
-
-fn optional_vision_scalar(g &Gguf, name string, fallback f32) !f32 {
-	return if name in g.tensors { g.vector(name, 1)![0] } else { fallback }
-}
-
-fn load_gemma4_vision_projection(g &Gguf, name string, rows int, columns int, mut loaded []string) !Gemma4VisionProjection {
-	for suffix in ['weight', 'bias', 'input_min', 'input_max', 'output_min', 'output_max'] {
-		key := '${name}.${suffix}'
-		if key in g.tensors {
-			loaded << key
-		}
-	}
-	limits := Gemma4VisionProjection{
-		weight:     g.matrix(name + '.weight', rows, columns)!
-		bias:       if name + '.bias' in g.tensors {
-			g.vector(name + '.bias', rows)!
-		} else {
-			[]f32{}
-		}
-		input_min:  optional_vision_scalar(g, name + '.input_min', f32(math.inf(-1)))!
-		input_max:  optional_vision_scalar(g, name + '.input_max', f32(math.inf(1)))!
-		output_min: optional_vision_scalar(g, name + '.output_min', f32(math.inf(-1)))!
-		output_max: optional_vision_scalar(g, name + '.output_max', f32(math.inf(1)))!
-	}
-	if !(limits.input_min <= limits.input_max && limits.output_min <= limits.output_max) {
-		return error('invalid Gemma 4 vision clipping limits for ${name}')
-	}
-	return limits
-}
-
-fn (projection Gemma4VisionProjection) project(row []f32, mut backend ProjectorHandle) ![]f32 {
-	input := if math.is_inf(projection.input_min, -1) && math.is_inf(projection.input_max, 1) {
-		row
-	} else {
-		row.map(math.min(projection.input_max, math.max(projection.input_min, it)))
-	}
-	mut output := backend.project(projection.weight, input)!
-	if !math.is_inf(projection.output_min, -1) || !math.is_inf(projection.output_max, 1) {
-		for i, value in output {
-			output[i] = math.min(projection.output_max, math.max(projection.output_min, value))
-		}
-	}
-	add_bias(mut output, projection.bias)
-	return output
 }
 
 fn read_gemma4_vision_config(g &Gguf) !VisionConfig {
@@ -153,22 +99,22 @@ fn load_gemma4_vision(g &Gguf) !Gemma4Vision {
 		}
 		layers << Gemma4VisionLayer{
 			attn_norm: g.vector(prefix + 'ln1.weight', c.dim)!
-			q:         load_gemma4_vision_projection(g, prefix + 'attn_q', c.dim, c.dim, mut loaded)!
-			k:         load_gemma4_vision_projection(g, prefix + 'attn_k', c.dim, c.dim, mut loaded)!
-			v:         load_gemma4_vision_projection(g, prefix + 'attn_v', c.dim, c.dim, mut loaded)!
+			q:         load_clipped_projection(g, prefix + 'attn_q', c.dim, c.dim, mut loaded)!
+			k:         load_clipped_projection(g, prefix + 'attn_k', c.dim, c.dim, mut loaded)!
+			v:         load_clipped_projection(g, prefix + 'attn_v', c.dim, c.dim, mut loaded)!
 			q_norm:    g.vector(prefix + 'attn_q_norm.weight', head_width)!
 			k_norm:    g.vector(prefix + 'attn_k_norm.weight', head_width)!
-			out:       load_gemma4_vision_projection(g, prefix + 'attn_out', c.dim, c.dim, mut loaded)!
+			out:       load_clipped_projection(g, prefix + 'attn_out', c.dim, c.dim, mut loaded)!
 			attn_post: g.vector(prefix + 'attn_post_norm.weight', c.dim)!
 			ffn_norm:  g.vector(prefix + 'ln2.weight', c.dim)!
-			gate:      load_gemma4_vision_projection(g, prefix + 'ffn_gate', c.ffn, c.dim, mut loaded)!
-			up:        load_gemma4_vision_projection(g, prefix + 'ffn_up', c.ffn, c.dim, mut loaded)!
-			down:      load_gemma4_vision_projection(g, prefix + 'ffn_down', c.dim, c.ffn, mut loaded)!
+			gate:      load_clipped_projection(g, prefix + 'ffn_gate', c.ffn, c.dim, mut loaded)!
+			up:        load_clipped_projection(g, prefix + 'ffn_up', c.ffn, c.dim, mut loaded)!
+			down:      load_clipped_projection(g, prefix + 'ffn_down', c.dim, c.ffn, mut loaded)!
 			ffn_post:  g.vector(prefix + 'ffn_post_norm.weight', c.dim)!
 			out_scale: out_scale
 		}
 	}
-	output := load_gemma4_vision_projection(g, 'mm.input_projection', c.output, c.dim, mut loaded)!
+	output := load_clipped_projection(g, 'mm.input_projection', c.output, c.dim, mut loaded)!
 	mut std_bias := []f32{}
 	mut std_scale := []f32{}
 	if 'v.std_bias' in g.tensors && 'v.std_scale' in g.tensors {

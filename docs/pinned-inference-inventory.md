@@ -11,7 +11,7 @@ V has inference layouts for 15 of 183 model architectures. Multimodal projector 
 | `bitnet` | [BitNet b1.58-large Q2_K](../tests/reference/bitnet-large-q2-k.json), [TQ2_0 layers](../tests/reference/bitnet-large-tq2-0.json) |
 | `gemma` | [Gemma 2B Instruct Q4_0](../tests/reference/gemma-2b-it.json) |
 | `gemma-embedding` | [EmbeddingGemma 300M Q8_0](../tests/reference/embeddinggemma.json), [Symmetric local attention replay](../tests/reference/embeddinggemma-swa4.json), [605-token Apple CPU replay](../tests/reference/embeddinggemma-long.json) |
-| `gemma-embedding2` | [EmbeddingGemma 2 Q8_0 text](../tests/reference/embeddinggemma2.json), [Symmetric local attention replay](../tests/reference/embeddinggemma2-swa4.json), [605-token Apple CPU](../tests/reference/embeddinggemma2-long.json), [605-token Apple CPU with shortened window](../tests/reference/embeddinggemma2-swa4-long.json), [Image embeddings](../tests/reference/embeddinggemma2-vision.json). Audio and video pending. |
+| `gemma-embedding2` | [EmbeddingGemma 2 Q8_0 text](../tests/reference/embeddinggemma2.json), [Symmetric local attention replay](../tests/reference/embeddinggemma2-swa4.json), [605-token Apple CPU](../tests/reference/embeddinggemma2-long.json), [605-token Apple CPU with shortened window](../tests/reference/embeddinggemma2-swa4-long.json), [Image embeddings](../tests/reference/embeddinggemma2-vision.json), [Audio embeddings](../tests/reference/embeddinggemma2-audio.json). Video and audio streaming pending. |
 | `gemma2` | [Gemma 2 2B Instruct Q4_0](../tests/reference/gemma2-2b.json), [Gemma 2 local attention replay](../tests/reference/gemma2-2b-swa8.json) |
 | `gemma3` | [Gemma 3 270M Q8_0](../tests/reference/gemma3-270m.json), [TinyGemma3 vision](../tests/reference/vision.json) |
 | `gpt2` | [DistilGPT2 Q4_K_S](../tests/reference/gpt2.json), [DistilGPT2 mixed quantization](../tests/reference/compact-model.json), [Mixed IQ1 layers](../tests/reference/iq1-model.json), [Mixed IQ2 layers](../tests/reference/iq2-model.json), [Mixed IQ3 layers](../tests/reference/iq3-model.json), [TQ1_0](../tests/reference/gpt2-tq1-0.json), [TQ2_0](../tests/reference/gpt2-tq2-0.json) |
@@ -129,36 +129,36 @@ V coverage recorded for 5 of 69 entries. [Pinned registry](https://github.com/gg
 
 ## Image and audio projectors
 
-V coverage recorded for 4 of 99 entries. [Pinned registry](https://github.com/ggml-org/llama.cpp/blob/1579b02545274244eb159d204218d8dfab37baf0/tools/mtmd/mtmd-impl.h)
+V coverage recorded for 5 of 99 entries. [Pinned registry](https://github.com/ggml-org/llama.cpp/blob/1579b02545274244eb159d204218d8dfab37baf0/tools/mtmd/mtmd-impl.h)
 
-`gemma3`, `gemma4v`, `qwen3a`, `qwen3vl_merger`
+`gemma3`, `gemma4a`, `gemma4v`, `qwen3a`, `qwen3vl_merger`
 
 <details>
-<summary>Remaining entries (95)</summary>
+<summary>Remaining entries (94)</summary>
 
 `adapter`, `chatterbox`, `chatterbox_spkenc`, `cogvlm`, `cohere2v`, `d1omni_a`, `d1omni_v`, `deepseek41v`
 
 `deepseek4v`, `deepseekocr`, `deepseekocr2`, `dots3note_a`, `dots3note_v`, `dots_ocr`, `drama3_gen`, `exaone4_5`
 
-`fish_s2_gen`, `fish_s2_spkenc`, `gemma3na`, `gemma3nv`, `gemma4a`, `gemma4ua`, `gemma4uv`, `glm4v`
+`fish_s2_gen`, `fish_s2_spkenc`, `gemma3na`, `gemma3nv`, `gemma4ua`, `gemma4uv`, `glm4v`, `glm5v`
 
-`glm5v`, `glma`, `granite4_vision`, `granite_speech`, `higgs_audio`, `hunyuanvl`, `hy_v4_flash`, `idefics3`
+`glma`, `granite4_vision`, `granite_speech`, `higgs_audio`, `hunyuanvl`, `hy_v4_flash`, `idefics3`, `inkling2v`
 
-`inkling2v`, `internvl`, `janus_pro`, `kimik25`, `kimik31`, `kimivl`, `kokoro`, `ldp`
+`internvl`, `janus_pro`, `kimik25`, `kimik31`, `kimivl`, `kokoro`, `ldp`, `ldpv2`
 
-`ldpv2`, `lfm2`, `lfm2a`, `lfm3a`, `lfm3a_gen`, `lfm3vl`, `lightonocr`, `ling3vl`
+`lfm2`, `lfm2a`, `lfm3a`, `lfm3a_gen`, `lfm3vl`, `lightonocr`, `ling3vl`, `llama4`
 
-`llama4`, `magevl`, `meralion`, `mimo_audio`, `mimovl`, `minicpm_ocr_1_0`, `minicpmv4_6`, `minicpmv4_7`
+`magevl`, `meralion`, `mimo_audio`, `mimovl`, `minicpm_ocr_1_0`, `minicpmv4_6`, `minicpmv4_7`, `minimax_m3`
 
-`minimax_m3`, `minimax_music3_gen`, `mlp`, `moshi`, `moshi_gen`, `muse-glimmer`, `muse-spark-audio`, `musicflamingo`
+`minimax_music3_gen`, `mlp`, `moshi`, `moshi_gen`, `muse-glimmer`, `muse-spark-audio`, `musicflamingo`, `nemotron_omni`
 
-`nemotron_omni`, `nemotron_transcribe`, `nemotron_v2_vl`, `paddleocr`, `parakeet`, `phi4`, `pixtral`, `pockettts_gen`
+`nemotron_transcribe`, `nemotron_v2_vl`, `paddleocr`, `parakeet`, `phi4`, `pixtral`, `pockettts_gen`, `pockettts_spkenc`
 
-`pockettts_spkenc`, `qwen2.5o`, `qwen2.5vl_merger`, `qwen2a`, `qwen2vl_merger`, `qwen3tts_gen`, `qwen3tts_spkenc`, `resampler`
+`qwen2.5o`, `qwen2.5vl_merger`, `qwen2a`, `qwen2vl_merger`, `qwen3tts_gen`, `qwen3tts_spkenc`, `resampler`, `sensenova_u1`
 
-`sensenova_u1`, `soprano`, `step3vl`, `tiny_voca`, `ultravox`, `vibevoice_asr`, `voxcpm2_gen`, `voxcpm2_spkenc`
+`soprano`, `step3vl`, `tiny_voca`, `ultravox`, `vibevoice_asr`, `voxcpm2_gen`, `voxcpm2_spkenc`, `voxtral`
 
-`voxtral`, `voxtral_rt`, `yasa2`, `youtuvl`, `yue2_gen`, `zonos3_gen`, `zonos3_spkenc`
+`voxtral_rt`, `yasa2`, `youtuvl`, `yue2_gen`, `zonos3_gen`, `zonos3_spkenc`
 
 </details>
 

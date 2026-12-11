@@ -85,7 +85,7 @@ Pass them to `projector.encode` after `model.open_audio_projector`, then use
 `--embedding` prints JSON vectors for the input. `--pooling none` returns one vector per token. `mean`, `cls`, and `last` return one vector per input. The CLI uses L2 normalization by default. Use `--embd-normalize -1` for raw vectors. V callers can pass token IDs to `model.embed`.
 
 EmbeddingGemma 300M and EmbeddingGemma 2 support text embeddings through `--embedding` and `Model.embed`. Both use bidirectional attention and return a 768-dimensional vector with default mean pooling.
-EmbeddingGemma 2 can also embed images and surrounding text together. Use `--embedding --image FILE --mmproj FILE` or pass a prepared image prompt to `Model.embed_image_prompt`. [Downloads and examples](models/README.md#download-and-run)
+EmbeddingGemma 2 also embeds images or audio with surrounding text. Combine `--embedding` and `--mmproj` with `--image` or `--audio`. V callers can pass a prepared prompt to `Model.embed_image_prompt` or `Model.embed_audio_prompt`. [Downloads and examples](models/README.md#download-and-run)
 
 ## Speculative decoding
 

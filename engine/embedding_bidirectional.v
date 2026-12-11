@@ -70,7 +70,7 @@ fn (mut model Model) embed_bidirectional(tokens []int, media_rows [][]f32, pooli
 	mut selections := [][]LoraSelection{len: positions}
 	mut hidden := [][]f32{len: positions}
 	mut layer_inputs := [][]f32{len: if encoder.layer_width > 0 { positions } else { 0 }}
-	mut image_index := 0
+	mut media_index := 0
 	for position, id in tokens {
 		backend.activate_loras(activations, position)
 		selections[position] = backend.loras
@@ -79,8 +79,8 @@ fn (mut model Model) embed_bidirectional(tokens []int, media_rows [][]f32, pooli
 			float32.scal_unitary(c.gemma.embedding_scale, mut embedding)
 			embedding
 		} else {
-			embedding := media_rows[image_index].clone()
-			image_index++
+			embedding := media_rows[media_index].clone()
+			media_index++
 			embedding
 		}
 		hidden[position] = row

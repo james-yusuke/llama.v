@@ -1,6 +1,6 @@
 module engine
 
-// AudioPrompt contains Qwen3-ASR text tokens and projected audio in prompt order.
+// AudioPrompt contains text tokens and projected audio in prompt order.
 @[noinit]
 pub struct AudioPrompt {
 	data MediaPrompt
@@ -15,16 +15,21 @@ pub fn (prompt &AudioPrompt) tokens() []int {
 	return prompt.data.text_tokens.clone()
 }
 
-// prepare_audio_prompt replaces each <__media__> marker with audio and its Qwen3-ASR delimiters.
+// prepare_audio_prompt replaces each <__media__> marker with audio and the model's delimiters.
 pub fn (mut model Model) prepare_audio_prompt(prompt string, inputs []AudioEmbedding, limit int) !AudioPrompt {
 	model.lifecycle.lock()
 	defer { model.lifecycle.unlock() }
-	if model.closed || model.arch != 'qwen3vl' {
-		return error('audio prompts require an open Qwen3-ASR text decoder')
+	if model.closed || model.arch !in ['qwen3vl', 'gemma-embedding2'] {
+		return error('audio prompts require an open audio-capable model')
+	}
+	begin, end := if model.arch == 'gemma-embedding2' {
+		'<|audio>', '<audio|>'
+	} else {
+		'<|audio_start|>', '<|audio_end|>'
 	}
 	return AudioPrompt{
 		data: model.prepare_media_prompt(prompt, inputs.map(MediaEmbedding{ rows: it.rows }), limit, .audio,
-			'<|audio_start|>', '<|audio_end|>')!
+			begin, end)!
 	}
 }
 

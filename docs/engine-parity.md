@@ -8,7 +8,7 @@ while the shipped engine uses V, VTL/VSL and the platform GPU drivers.
 | Area | Current coverage |
 | --- | --- |
 | Model loading | Little-endian GGUF v2/v3 with 64-bit tensor offsets, sharded files, and storage layouts for all 36 pinned GGML tensor types. Tests check missing shards, metadata mismatches, duplicate names, range errors and offsets above 4 GiB. Mapped files, decoded weights, GPU weights and caches have configurable byte budgets. |
-| Model architectures | Llama, Qwen2, Qwen3, Qwen3 MoE, Qwen3.5 text, Qwen3-VL with DeepStack, Qwen3-ASR, Gemma, Gemma 2 and Gemma 3 text, EmbeddingGemma 300M text, EmbeddingGemma 2 text and images, TinyGemma3 vision, GPT-2, Phi-3 Mini 4K and 128K, BitNet, and dense causal LFM2. |
+| Model architectures | Llama, Qwen2, Qwen3, Qwen3 MoE, Qwen3.5 text, Qwen3-VL with DeepStack, Qwen3-ASR, Gemma, Gemma 2 and Gemma 3 text, EmbeddingGemma 300M text, EmbeddingGemma 2 text, images and audio clips, TinyGemma3 vision, GPT-2, Phi-3 Mini 4K and 128K, BitNet, and dense causal LFM2. |
 | Weights | F32, F16, BF16, F8_E4M3, Q1_0, Q2_0, Q4_0, Q4_1, Q5_0, Q5_1, Q8_0, Q2_K, Q3_K, Q4_K, Q5_K, Q6_K, IQ1_S, IQ1_M, IQ2_XXS, IQ2_XS, IQ2_S, IQ3_XXS, IQ3_S, IQ4_NL, IQ4_XS, TQ1_0, TQ2_0, MXFP4, and NVFP4. F16, BF16, and F8_E4M3 use F32 projection storage. Q4_1 and Q5_1 round activations to Q8_1. K-quant, IQ1, IQ2, IQ3, IQ4_XS, TQ1_0, and TQ2_0 projections round activations to Q8_K. IQ4_NL, Q1_0, Q2_0, MXFP4, and NVFP4 use Q8_0 rounding. The CPU uses integer inner products for Q4_1, Q5_1, Q2_K, Q3_K, IQ1, IQ2, IQ3, both IQ4 formats, Q1_0, Q2_0, TQ1_0, TQ2_0, MXFP4, and NVFP4. |
 | Tokenization | SentencePiece-style Llama and byte-level BPE, including Llama 3 and GPT-2. End-of-generation IDs match the recorded model fixtures. |
 | Inference state | V contexts keep a dense F32 KV cache and recurrent state for Qwen3.5 and LFM2. Gemma 2 and Gemma 3 local layers mask cached tokens outside the sliding window. Batch contexts keep separate caches and positions per sequence. |
@@ -32,7 +32,7 @@ to compare the inventory with a clean checkout of the baseline revision.
 | Sampling and constraints | Greedy and seeded CPU distribution, Mirostat v1/v2, adaptive-p, configurable order, logit bias, repeat/frequency/presence and DRY penalties, top-n-sigma, top-k, typical, top-p, min-p, XTC, infill, and static and dynamic temperature. GBNF constrains generated tokens eagerly or after a token or literal trigger. JSON Schema converts to the same GBNF engine. Pinned comparisons check sampler traces, grammar and schema masks, and EOG. | Port backend sampling and regular-expression grammar triggers. Expand schema comparison to regex edge cases, one-sided integer limits, numeric constant spellings, overlapping `allOf` properties and further vocabularies. |
 | Adapters and embeddings | GGUF LoRA with token embedding, dense and routed expert weights, adapter switching with a populated cache, and aLoRA invocation matching. GGUF control vectors support scales, inclusive layer ranges and switching on an existing cache. Causal models and both bidirectional EmbeddingGemma text encoders support per-token output and mean, CLS and last-token pooling. | Check adapters across more model architectures and port the remaining encoders and reranker pooling. |
 | Speculative decoding | Separate GGUF models propose greedy or probabilistic tokens. Token history proposals support `ngram-simple`, `ngram-map-k`, `ngram-map-k4v`, shared-index `ngram-mod`, and `ngram-cache` with pinned-format file persistence. Tests compare proposals, rejection, EOG, grammar and continuation after cache rollback. | Port model-specific draft architectures and compare their acceptance, rollback, and logits. |
-| Image and audio inference | TinyGemma3 uses Gemma 3 SigLIP image projection. Qwen3-VL-2B uses spatial M-RoPE and three DeepStack projections. EmbeddingGemma 2 embeds images and text with its Gemma 4 vision projector. Qwen3-ASR-0.6B transcribes WAV, native FLAC, and MPEG Audio Layers I–III. Reference tests check projected rows, text IDs, positions, EOG, and either fixed-sequence logits or pooled embeddings. | Verify larger checkpoints, port video and the remaining image and audio architectures and input formats, and verify draft-model decoding with multimodal inputs. [Multimodal support](https://github.com/ggml-org/llama.cpp/blob/v1.1.1/docs/multimodal.md) |
+| Image and audio inference | TinyGemma3 uses Gemma 3 SigLIP image projection. Qwen3-VL-2B uses spatial M-RoPE and three DeepStack projections. EmbeddingGemma 2 embeds images or audio clips with text using the Gemma 4 projectors. Qwen3-ASR-0.6B transcribes WAV, native FLAC, and MPEG Audio Layers I–III. Reference tests check projected rows, text IDs, positions, EOG, and either fixed-sequence logits or pooled embeddings. | Verify larger checkpoints, port video, mixed image-and-audio prompts, streaming audio and the remaining media architectures and input formats, and verify draft-model decoding with multimodal inputs. [Multimodal support](https://github.com/ggml-org/llama.cpp/blob/v1.1.1/docs/multimodal.md) |
 
 ## Backend verification
 
@@ -404,7 +404,7 @@ vision path resizes RGB images to align with the 3 × 3 pooling grid, applies
 separate position embeddings and rotary coordinates for each image axis, and
 projects the pooled patches to 512-dimensional rows. The bidirectional text
 encoder reads the projected rows alongside the text and returns a
-768-dimensional mean-pooled embedding. Audio and video support is pending.
+768-dimensional mean-pooled embedding.
 [Pinned vision graph](https://github.com/ggml-org/llama.cpp/blob/1579b02545274244eb159d204218d8dfab37baf0/tools/mtmd/models/gemma4v.cpp)
 
 The fixture checks a cat image and a prompt that interleaves Japanese and
@@ -433,6 +433,48 @@ python3 tests/reference/generate.py "$reference/upstream" "$reference/build" --m
 LLAMA_V_EMBEDDING_GEMMA2_VISION_MODELS=models v -prod test media_cli_test.v
 LLAMA_V_EMBEDDING_GEMMA2_VISION_MODELS=models LLAMA_V_EMBEDDING_GEMMA2_VISION_BACKEND=vulkan \
   v -prod -d vulkan test media_cli_test.v
+```
+
+### EmbeddingGemma 2 audio encoder
+
+The audio projector reads the audio weights from the same Q8_0 GGUF. It
+processes mono 16 kHz clips in independent 30-second segments. The frontend
+uses a 20 ms Hann window, 10 ms frame steps and HTK log-mel magnitudes. Two
+stride-2 convolutions reduce the frame count, then the Conformer layers apply
+clipped linear projections, local causal attention with relative position
+embeddings and a depthwise convolution. The final audio rows have 512
+components and pass through the same bidirectional embedding encoder as text.
+[Pinned audio graph](https://github.com/ggml-org/llama.cpp/blob/1579b02545274244eb159d204218d8dfab37baf0/tools/mtmd/models/gemma4a.cpp)
+
+The replay uses the public speech sample and a prompt that interleaves
+generated PCM and speech with Japanese and English text. The cases use 279
+and 308 positions. The test compares input IDs, end-of-generation IDs, and
+positions exactly. It also compares every projected component and the raw
+mean-pooled vector, with relative L2 limits of 10% and 6%, respectively.
+[Reference fixture](../tests/reference/embeddinggemma2-audio.json)
+
+| Backend on Apple M4 | Worst audio projection error | Worst pooled embedding error |
+| --- | ---: | ---: |
+| CPU | 2.81% | 1.18% |
+| Vulkan (MoltenVK) | 3.14% | 1.19% |
+| Metal | 3.46% | 1.26% |
+| OpenCL | 2.74% | 1.23% |
+
+A separate CPU comparison used a 30.2-second generated WAV to exercise the
+segment boundary. Both engines produced segments of 750 and 5 projected audio
+rows. The pooled embedding had 3.48% relative L2 error over 759 sequence positions.
+
+Place the published EmbeddingGemma 2 GGUFs and `jfk.wav` in `models/`.
+The Qwen3-ASR example uses the same speech sample. Regenerate the reference
+with the pinned macOS Apple BLAS build. [Model and audio downloads](../models/README.md#download-and-run)
+
+```sh
+reference=.build/port-reference
+python3 tests/reference/generate.py "$reference/upstream" "$reference/build" --models models \
+  --case embeddinggemma2-audio
+LLAMA_V_EMBEDDING_GEMMA2_AUDIO_MODELS=models v -prod test media_cli_test.v
+LLAMA_V_EMBEDDING_GEMMA2_AUDIO_MODELS=models LLAMA_V_EMBEDDING_GEMMA2_AUDIO_BACKEND=metal \
+  v -prod -d metal test media_cli_test.v
 ```
 
 ### LoRA and control vectors

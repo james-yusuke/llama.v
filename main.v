@@ -338,9 +338,6 @@ fn parse_options(args []string) !Options {
 	if has_media && opts.draft_model != '' {
 		return error('media prompts cannot use a separate draft model')
 	}
-	if opts.audio.len > 0 && opts.embedding {
-		return error('audio prompts do not support --embedding yet')
-	}
 	if 'draft-simple' in opts.spec_types && opts.draft_model == '' {
 		return error('draft-simple requires --model-draft')
 	}
@@ -401,6 +398,14 @@ fn run(opts Options) ! {
 			prompt := prepare_cli_image_prompt(mut model, opts.prompt, opts.mmproj, opts.images,
 				context)!
 			model.embed_image_prompt(prompt, embedding_options)!
+		} else if opts.audio.len > 0 {
+			prompt_text := if opts.prompt.contains(engine.media_marker) {
+				opts.prompt
+			} else {
+				engine.media_marker.repeat(opts.audio.len) + opts.prompt
+			}
+			prompt := prepare_cli_audio_prompt(mut model, prompt_text, opts.mmproj, opts.audio, context)!
+			model.embed_audio_prompt(prompt, embedding_options)!
 		} else {
 			tokens := model.tokenize(opts.prompt, context)!
 			model.embed(tokens, embedding_options)!
