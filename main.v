@@ -10,7 +10,7 @@ const usage = 'Usage: llama-v -m MODEL.gguf [options]
 
   -m, --model PATH       Little-endian GGUF v2/v3 model or its first shard
   -p, --prompt TEXT      Text to continue (default: empty)
-      --mmproj PATH      Gemma 3 vision or Qwen3-ASR audio projector GGUF
+      --mmproj PATH      Vision or audio projector GGUF
       --image PATH       Load an image for a <__media__> prompt marker (repeatable)
       --audio PATH       Load a 16 kHz PCM16 WAV for a <__media__> prompt marker (repeatable)
   -n, --n-predict N|auto Maximum new tokens (default: 32), or generate to EOS

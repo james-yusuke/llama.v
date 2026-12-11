@@ -110,6 +110,7 @@ mut:
 	backend      &ProjectorHandle
 	owns_backend bool
 	position     int
+	rope_offset  int
 	last_logits  []f32
 	failed       bool
 	closed       bool
@@ -205,7 +206,9 @@ fn (mut context Context) decode_tokens(tokens []int, output_mask []bool, activat
 
 fn (mut context Context) decode_token(id int, output bool, remember bool) ![]f32 {
 	logits := context.model.forward(id, context.position, context.capacity, output || remember,
-		mut context.cache, mut context.backend) or {
+		mut context.cache, mut context.backend,
+		rope: mrope_text_position(context.position - context.rope_offset)
+	) or {
 		context.failed = true
 		return err
 	}
@@ -239,6 +242,7 @@ pub fn (mut context Context) reset() ! {
 		}
 	}
 	context.position = 0
+	context.rope_offset = 0
 	context.failed = false
 	context.last_logits = []f32{}
 }

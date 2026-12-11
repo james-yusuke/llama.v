@@ -23,7 +23,7 @@ pub fn (mut model Model) prepare_audio_prompt(prompt string, inputs []AudioEmbed
 		return error('audio prompts require an open Qwen3-ASR text decoder')
 	}
 	return AudioPrompt{
-		data: model.prepare_media_prompt(prompt, inputs.map(it.rows), limit, .audio,
+		data: model.prepare_media_prompt(prompt, inputs.map(MediaEmbedding{ rows: it.rows }), limit, .audio,
 			'<|audio_start|>', '<|audio_end|>')!
 	}
 }
@@ -38,7 +38,8 @@ pub fn (mut context Context) decode_audio(audio AudioEmbedding) ![]f32 {
 	if context.closed || context.failed || context.model.arch != 'qwen3vl' {
 		return error('audio decoding requires an open Qwen3-ASR context')
 	}
-	context.model.validate_media_rows(audio.rows, context.capacity - context.position, .audio)!
+	context.model.validate_media_rows(MediaEmbedding{ rows: audio.rows },
+		context.capacity - context.position, .audio)!
 	return context.decode_audio_rows(audio.rows, true, none)
 }
 
@@ -51,8 +52,14 @@ fn (mut context Context) decode_audio_rows(rows [][]f32, need_logits bool, activ
 		}
 		final := need_logits && i + 1 == rows.len
 		mut hidden := row.clone()
+		// All four M-RoPE axes advance together for Qwen3-ASR audio.
+		rotary_position := position - context.rope_offset
 		embedding := context.model.forward_hidden(mut hidden, position, context.capacity, final,
-			true, mut context.cache, mut context.backend) or {
+			mut context.cache, mut context.backend,
+			rope: MropePosition{
+				axes: [rotary_position, rotary_position, rotary_position, rotary_position]!
+			}
+		) or {
 			context.failed = true
 			return err
 		}

@@ -16,3 +16,10 @@ fn test_gemma3_image_resize_rejects_an_incomplete_rgb_buffer() {
 		assert false, 'accepted an incomplete RGB pixel'
 	}
 }
+
+fn test_qwen3vl_image_resize_respects_patch_alignment_and_pixel_bounds() {
+	assert qwen3vl_image_size(32, 32, 32, 8192, 4194304) == ImageGrid{ width: 96, height: 96 }
+	assert qwen3vl_image_size(192, 128, 32, 8192, 4194304) == ImageGrid{ width: 192, height: 128 }
+	assert qwen3vl_image_size(144, 80, 32, 8192, 4194304) == ImageGrid{ width: 128, height: 64 }
+	assert qwen3vl_image_size(8192, 4096, 32, 8192, 4194304) == ImageGrid{ width: 2880, height: 1440 }
+}

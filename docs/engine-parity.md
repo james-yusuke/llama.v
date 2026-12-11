@@ -8,7 +8,7 @@ while the shipped engine uses V, VTL/VSL and the platform GPU drivers.
 | Area | Current coverage |
 | --- | --- |
 | Model loading | Little-endian GGUF v2/v3 with 64-bit tensor offsets and sharded files. Tests check missing shards, metadata mismatches, duplicate names, range errors and offsets above 4 GiB. Mapped files, decoded weights, GPU weights and caches have configurable byte budgets. |
-| Model architectures | Llama, Qwen2, Qwen3, Qwen3 MoE, Qwen3.5 text, Qwen3-ASR (`qwen3vl` and `qwen3a`), Gemma 3 text and TinyGemma3 vision, GPT-2, and dense causal LFM2. |
+| Model architectures | Llama, Qwen2, Qwen3, Qwen3 MoE, Qwen3.5 text, Qwen3-VL with DeepStack, Qwen3-ASR, Gemma 3 text and TinyGemma3 vision, GPT-2, and dense causal LFM2. |
 | Weights | F32, F16, BF16, Q4_0, Q4_1, Q5_0, Q5_1, Q8_0, Q2_K, Q3_K, Q4_K, Q5_K, Q6_K, IQ4_NL and IQ4_XS. F16 and BF16 weights use F32 projection storage. K-quant and IQ4_XS projections round activations to Q8_K. IQ4_NL uses Q8_0 rounding. The CPU uses integer inner products for Q2_K, Q3_K and both IQ4 formats. |
 | Tokenization | SentencePiece-style Llama and byte-level BPE, including Llama 3 and GPT-2. End-of-generation IDs match the recorded model fixtures. |
 | Inference state | V contexts keep a dense F32 KV cache and recurrent state for Qwen3.5 and LFM2. Gemma 3 local layers mask cached tokens outside the sliding window. Batch contexts keep separate caches and positions per sequence. |
@@ -32,7 +32,7 @@ to compare the inventory with a clean checkout of the baseline revision.
 | Sampling and constraints | Greedy and seeded CPU distribution, Mirostat v1/v2, adaptive-p, configurable order, logit bias, repeat/frequency/presence and DRY penalties, top-n-sigma, top-k, typical, top-p, min-p, XTC, infill, and static and dynamic temperature. GBNF constrains generated tokens eagerly or after a token or literal trigger. JSON Schema converts to the same GBNF engine. Pinned comparisons check sampler traces, grammar and schema masks, and EOG. | Port backend sampling and regular-expression grammar triggers. Expand schema comparison to regex edge cases, one-sided integer limits, numeric constant spellings, overlapping `allOf` properties and further vocabularies. |
 | Adapters and embeddings | GGUF LoRA with token embedding, dense and routed expert weights, adapter switching with a populated cache, and aLoRA invocation matching. GGUF control vectors support scales, inclusive layer ranges and switching on an existing cache. Token embeddings support mean, CLS and last-token pooling. | Check adapters across more model architectures and port encoders and reranker pooling. |
 | Speculative decoding | Separate GGUF models propose greedy or probabilistic tokens. Token history proposals support `ngram-simple`, `ngram-map-k`, `ngram-map-k4v`, shared-index `ngram-mod`, and `ngram-cache` with pinned-format file persistence. Tests compare proposals, rejection, EOG, grammar and continuation after cache rollback. | Port model-specific draft architectures and compare their acceptance, rollback, and logits. |
-| Image and audio inference | TinyGemma3 uses Gemma 3 SigLIP image projection. Qwen3-ASR-0.6B uses its audio encoder and Qwen3VL decoder for WAV transcription. Reference tests check projected rows, text IDs, positions, EOG and fixed-sequence logits. | Verify larger Gemma 3 checkpoints, port the remaining image and audio architectures and input formats, and verify draft-model decoding and embedding output for multimodal inputs. [Multimodal support](https://github.com/ggml-org/llama.cpp/blob/v1.1.1/docs/multimodal.md) |
+| Image and audio inference | TinyGemma3 uses Gemma 3 SigLIP image projection. Qwen3-VL-2B uses spatial M-RoPE and three DeepStack projections for image prompts. Qwen3-ASR-0.6B transcribes WAV audio. Reference tests check projected rows, text IDs, positions, EOG and fixed-sequence logits. | Verify larger checkpoints, port video and the remaining image and audio architectures and input formats, and verify draft-model decoding and embedding output for multimodal inputs. [Multimodal support](https://github.com/ggml-org/llama.cpp/blob/v1.1.1/docs/multimodal.md) |
 
 ## Backend verification
 
@@ -279,6 +279,44 @@ snapshot test checks that inference can resume after an image prompt.
 
 With a matching GPU build, set `LLAMA_V_VISION_BACKEND` to `vulkan` or
 `metal` to run the same comparison on the device.
+
+### Qwen3-VL-2B image comparison
+
+The fixture uses the official Q4_K_M decoder, the Q8_0 vision projector and
+the TinyGemma3 cat image. The generator also creates a 192 × 128 patterned
+image for the two-image case. Both cases use pinned CPU `libmtmd` with an
+F32 K/V cache. [Downloads and checksums](../models/README.md#download-and-run)
+
+```sh
+python3 tests/reference/generate.py .build/port-reference/upstream .build/port-reference/build \
+  --case qwen3vl-vision --qwen3vl-models models
+LLAMA_V_QWEN3VL_MODELS=models v -prod media_cli_test.v
+```
+
+The test compares the text tokens and EOG IDs, the full projected rows
+including the three DeepStack branches, the next M-RoPE position and the top
+16 reference logits across 20 fixed-sequence steps. The single-image and
+two-image prompts occupy 24 and 58 cache slots and advance the rotary cursor
+by 18 and 34 positions, respectively. A snapshot round trip checks that the
+decoder restores this offset and resumes with the same logits.
+
+| Apple M4 backend | Images | Maximum projected error | Relative projection RMS | Maximum sampled logit error | Greedy IDs matched |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| CPU | 1 | 0.14535 | 1.71% | 1.06146 | 12/12 |
+| CPU | 2 | 1.63969 | 6.92% | 2.19590 | 8/8 |
+| VTL Vulkan | 1 | 0.16532 | 1.79% | 0.91022 | 12/12 |
+| VTL Vulkan | 2 | 1.15051 | 6.07% | 1.35437 | 7/8 |
+| Metal | 1 | 0.16131 | 1.77% | 1.31479 | 12/12 |
+| Metal | 2 | 1.82831 | 6.62% | 1.45136 | 7/8 |
+
+On the final step of the two-image case, the pinned CPU reference chose
+token 576 over token 3070 by 0.396 logits. Both GPU runs reversed that pair.
+The test accepts that final top-two reversal only when both margins are
+under 0.5.
+
+For the device comparison, build with the matching backend and set
+`LLAMA_V_QWEN3VL_BACKEND` to `vulkan` or `metal`. This fixture exercises
+still images and the causal decoder.
 
 ### Qwen3-ASR text decoder comparison
 

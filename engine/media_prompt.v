@@ -11,8 +11,25 @@ enum MediaKind {
 }
 
 struct MediaPromptChunk {
-	tokens []int
-	rows   [][]f32
+	tokens    []int
+	embedding MediaEmbedding
+}
+
+struct ImageGrid {
+	width  int
+	height int
+}
+
+struct MediaEmbedding {
+	rows [][]f32
+	grid ImageGrid
+}
+
+fn (embedding MediaEmbedding) rope_offset() int {
+	if embedding.grid.width == 0 {
+		return 0
+	}
+	return embedding.rows.len - math.max(embedding.grid.width, embedding.grid.height)
 }
 
 struct MediaPrompt {
@@ -21,9 +38,10 @@ struct MediaPrompt {
 	positions   []int
 	text_tokens []int
 	vocabulary  &Tokenizer
+	rope_offset int
 }
 
-fn (model &Model) prepare_media_prompt(prompt string, inputs [][][]f32, limit int, kind MediaKind, begin_label string, end_label string) !MediaPrompt {
+fn (model &Model) prepare_media_prompt(prompt string, inputs []MediaEmbedding, limit int, kind MediaKind, begin_label string, end_label string) !MediaPrompt {
 	if inputs.len == 0 || limit <= 0 || inputs.len > limit {
 		return error('provide ${kind} embeddings and a positive prompt capacity')
 	}
@@ -36,6 +54,7 @@ fn (model &Model) prepare_media_prompt(prompt string, inputs [][][]f32, limit in
 	mut chunks := []MediaPromptChunk{}
 	mut positions := []int{}
 	mut text_tokens := []int{}
+	mut rope_offset := 0
 	for i, fragment in fragments {
 		mut tokens := if i == 0 { []int{} } else { [end] }
 		tokens << model.tokenizer.encode_with_bos(fragment, limit - positions.len - tokens.len, i == 0)!
@@ -51,13 +70,14 @@ fn (model &Model) prepare_media_prompt(prompt string, inputs [][][]f32, limit in
 			text_tokens << tokens
 		}
 		if i < inputs.len {
-			rows := inputs[i]
-			model.validate_media_rows(rows, limit - positions.len, kind)!
-			chunks << MediaPromptChunk{ rows: rows }
-			positions << []int{len: rows.len, init: -1}
+			embedding := inputs[i]
+			model.validate_media_rows(embedding, limit - positions.len, kind)!
+			chunks << MediaPromptChunk{ embedding: embedding }
+			positions << []int{len: embedding.rows.len, init: -1}
+			rope_offset += embedding.rope_offset()
 		}
 	}
-	return MediaPrompt{ kind: kind, chunks: chunks, positions: positions, text_tokens: text_tokens, vocabulary: &model.tokenizer }
+	return MediaPrompt{ kind: kind, chunks: chunks, positions: positions, text_tokens: text_tokens, vocabulary: &model.tokenizer, rope_offset: rope_offset }
 }
 
 fn (tokenizer &Tokenizer) media_delimiter(label string) !int {
@@ -74,12 +94,22 @@ fn (tokenizer &Tokenizer) media_delimiter(label string) !int {
 	return error('tokenizer has no ${label} delimiter')
 }
 
-fn (m &Model) validate_media_rows(rows [][]f32, capacity int, kind MediaKind) ! {
-	if rows.len == 0 || rows.len > capacity {
+fn (m &Model) validate_media_rows(embedding MediaEmbedding, capacity int, kind MediaKind) ! {
+	if embedding.rows.len == 0 || embedding.rows.len > capacity {
 		return error('${kind} rows are empty or exceed remaining context positions')
 	}
-	for row in rows {
-		if row.len != m.config.dim || row.any(math.is_nan(it) || math.is_inf(it, 0)) {
+	grid := embedding.grid
+	mut width := m.config.dim
+	if kind == .image && m.arch == 'qwen3vl' {
+		if grid.width <= 0 || grid.height <= 0 || i64(grid.width) * grid.height != embedding.rows.len {
+			return error('Qwen3VL image requires a grid matching the projected rows')
+		}
+		width *= 1 + m.config.qwen3vl.deepstack_layers
+	} else if grid.width != 0 || grid.height != 0 {
+		return error('${kind} grid belongs to a different decoder architecture')
+	}
+	for row in embedding.rows {
+		if row.len != width || row.any(math.is_nan(it) || math.is_inf(it, 0)) {
 			return error('${kind} embedding has an invalid width or nonfinite value')
 		}
 	}
@@ -101,9 +131,10 @@ fn (mut context Context) decode_media_prompt(prompt MediaPrompt, selection []Lor
 			logits = output[0].logits
 		} else if prompt.kind == .image {
 			context.backend.activate_loras(activations, context.position)
-			logits = context.decode_image_rows(chunk.rows, i + 1 == prompt.chunks.len)!
+			logits = context.decode_image_rows(chunk.embedding, i + 1 == prompt.chunks.len)!
 		} else {
-			logits = context.decode_audio_rows(chunk.rows, i + 1 == prompt.chunks.len, activations)!
+			logits = context.decode_audio_rows(chunk.embedding.rows, i + 1 == prompt.chunks.len,
+				activations)!
 		}
 	}
 	return logits

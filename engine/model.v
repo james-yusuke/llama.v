@@ -25,7 +25,7 @@ struct Config {
 	rope_factor  f32 = 1
 	rope_width   int
 	rope_layout  RopeLayout
-	mrope_extra  []bool
+	qwen3vl      Qwen3VLConfig
 	expert_count int
 	experts_used int
 	expert_scale f32
@@ -155,10 +155,10 @@ fn read_config(g &Gguf, architecture string) !Config {
 	if hidden == 0 || hidden > 32768 {
 		return error('invalid or unsupported ${architecture} feed-forward width')
 	}
-	mrope_extra := if architecture == 'qwen3vl' {
-		read_qwen3vl_rope(g, rope_width)!
+	qwen3vl := if architecture == 'qwen3vl' {
+		read_qwen3vl_config(g, rope_width, layers)!
 	} else {
-		[]bool{}
+		Qwen3VLConfig{}
 	}
 	mut expert_scale := f32(1)
 	if expert_count > 0 {
@@ -191,7 +191,7 @@ fn read_config(g &Gguf, architecture string) !Config {
 		rope_factor:  if rope_scaling == 'none' { f32(1) } else { rope_factor }
 		rope_width:   if is_gpt2 { 0 } else { int(rope_width) }
 		rope_layout:  if architecture == 'llama' { .interleaved } else { .split_half }
-		mrope_extra:  mrope_extra
+		qwen3vl:      qwen3vl
 		expert_count: int(expert_count)
 		experts_used: int(experts_used)
 		expert_scale: expert_scale
@@ -203,28 +203,6 @@ fn read_config(g &Gguf, architecture string) !Config {
 			Gemma3Config{}
 		}
 	}
-}
-
-fn read_qwen3vl_rope(g &Gguf, rope_width u32) ![]bool {
-	if g.optional[u32]('qwen3vl.n_deepstack_layers', 0)! != 0 {
-		return error('Qwen3VL DeepStack inputs are unsupported')
-	}
-	sections := g.value[[]u32]('qwen3vl.rope.dimension_sections')!
-	mut frequencies := u64(0)
-	for section in sections {
-		frequencies += section
-	}
-	if frequencies == 0 || frequencies > rope_width {
-		return error('invalid Qwen3VL interleaved M-RoPE dimensions')
-	}
-	// Text positions are [p, p, p, 0]. Interleaving can select the fourth
-	// coordinate even when the declared sizes of the first three sum to
-	// the full width in pairs.
-	return []bool{len: int(rope_width / 2), init: qwen3vl_uses_extra_axis(index % int(frequencies), sections)}
-}
-
-fn qwen3vl_uses_extra_axis(sector int, sections []u32) bool {
-	return u64(sector) >= 3 * u64(sections[sector % 3])
 }
 
 fn load_model(g &Gguf, options ModelOptions) !Model {
@@ -574,7 +552,7 @@ fn (layer &AttentionWeights) cache_query(normed []f32, c Config, token_start int
 		q = unsafe { q[..c.q_size] }
 	}
 	if layer.q_norm.len > 0 {
-		round_variance := c.gemma3.query_scale > 0 || c.mrope_extra.len > 0
+		round_variance := c.gemma3.query_scale > 0 || c.qwen3vl.rope_axes.len > 0
 		rms_norm_heads(mut q, layer.q_norm, c.epsilon, round_variance: round_variance)
 		rms_norm_heads(mut k, layer.k_norm, c.epsilon, round_variance: round_variance)
 	}
@@ -604,8 +582,15 @@ fn (layer &AttentionWeights) project_cached(query []f32, gate []f32, c Config, p
 	return output
 }
 
-fn (m &Model) forward(id int, position int, context int, need_logits bool, mut cache KvCache, mut backend ProjectorHandle) ![]f32 {
-	embedding := m.forward_embedding(id, position, context, need_logits, mut cache, mut backend)!
+@[params]
+struct DecoderInput {
+	rope      ?MropePosition
+	deepstack []f32
+}
+
+fn (m &Model) forward(id int, position int, context int, need_logits bool, mut cache KvCache, mut backend ProjectorHandle, input DecoderInput) ![]f32 {
+	embedding := m.forward_embedding(id, position, context, need_logits, mut cache, mut backend,
+		input)!
 	if !need_logits {
 		return []f32{}
 	}
@@ -636,14 +621,14 @@ fn rope_angles(frequencies []f64, position int) ([]f32, []f32) {
 	return cosine, sine
 }
 
-fn ggml_rope_angles(width int, base f32, factor f32, position int, zero_position []bool) ([]f32, []f32) {
+fn ggml_rope_angles(width int, base f32, factor f32, position int) ([]f32, []f32) {
 	mut cosine := []f32{len: width / 2}
 	mut sine := []f32{len: width / 2}
 	step := math.powf(base, -2.0 / f32(width))
 	scale := f32(1) / factor
 	mut theta := f32(position)
 	for i in 0 .. cosine.len {
-		angle := if zero_position.len > 0 && zero_position[i] { f32(0) } else { theta * scale }
+		angle := theta * scale
 		cosine[i] = math.cosf(angle)
 		sine[i] = math.sinf(angle)
 		theta *= step
@@ -651,7 +636,7 @@ fn ggml_rope_angles(width int, base f32, factor f32, position int, zero_position
 	return cosine, sine
 }
 
-fn (m &Model) forward_embedding(id int, position int, context int, need_output bool, mut cache KvCache, mut backend ProjectorHandle) ![]f32 {
+fn (m &Model) forward_embedding(id int, position int, context int, need_output bool, mut cache KvCache, mut backend ProjectorHandle, input DecoderInput) ![]f32 {
 	c := m.config
 	mut x := backend.embedding(m.embedding, id)!
 	if c.gemma3.embedding_scale > 0 {
@@ -660,26 +645,23 @@ fn (m &Model) forward_embedding(id int, position int, context int, need_output b
 	if !isnil(m.position_embedding) {
 		float32.axpy_unitary(1, m.position_embedding.row(position), mut x)
 	}
-	return m.forward_hidden(mut x, position, context, need_output, false, mut cache, mut backend)
+	return m.forward_hidden(mut x, position, context, need_output, mut cache, mut backend,
+		input)
 }
 
-fn (m &Model) forward_hidden(mut x []f32, position int, context int, need_output bool, audio_row bool, mut cache KvCache, mut backend ProjectorHandle) ![]f32 {
+fn (m &Model) forward_hidden(mut x []f32, position int, context int, need_output bool, mut cache KvCache, mut backend ProjectorHandle, input DecoderInput) ![]f32 {
 	c := m.config
-	norm_options := RmsNormOptions{ round_variance: c.gemma3.embedding_scale > 0 || c.mrope_extra.len > 0 }
+	norm_options := RmsNormOptions{ round_variance: c.gemma3.embedding_scale > 0 || c.qwen3vl.rope_axes.len > 0 }
 	cosine, sine := if c.gemma3.embedding_scale > 0 {
-		ggml_rope_angles(c.rope_width, c.rope_base, c.rope_factor, position, [])
-	} else if c.mrope_extra.len > 0 {
-		// Qwen3-ASR audio uses the same position in all four coordinates.
-		ggml_rope_angles(c.rope_width, c.rope_base, 1, position, if audio_row {
-			[]bool{}
-		} else {
-			c.mrope_extra
-		})
+		ggml_rope_angles(c.rope_width, c.rope_base, c.rope_factor, position)
+	} else if c.qwen3vl.rope_axes.len > 0 {
+		rope := input.rope or { mrope_text_position(position) }
+		c.qwen3vl.angles(c.rope_base, rope)
 	} else {
 		rope_angles(m.rope_freq, position)
 	}
 	local_cosine, local_sine := if c.gemma3.sliding_window > 0 {
-		ggml_rope_angles(c.rope_width, c.gemma3.local_rope_base, 1, position, [])
+		ggml_rope_angles(c.rope_width, c.gemma3.local_rope_base, 1, position)
 	} else {
 		[]f32{}, []f32{}
 	}
@@ -703,6 +685,10 @@ fn (m &Model) forward_hidden(mut x []f32, position int, context int, need_output
 			value
 		}
 		layer.finish(mut x, projected, c, index, norm_options, mut backend)!
+		if index < c.qwen3vl.deepstack_layers && input.deepstack.len > 0 {
+			start := index * c.dim
+			float32.axpy_unitary(1.0, input.deepstack[start..start + c.dim], mut x)
+		}
 	}
 
 	if !need_output {

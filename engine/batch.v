@@ -135,6 +135,7 @@ pub fn (mut batch BatchContext) copy_sequence(source_id int, destination_id int)
 	}
 	destination.last_logits = source.last_logits.clone()
 	destination.position = source.position
+	destination.rope_offset = source.rope_offset
 	destination.failed = false
 }
 

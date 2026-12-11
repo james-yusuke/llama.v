@@ -68,11 +68,11 @@ fn test_qwen3_asr_text_mrope_uses_zero_for_unassigned_frequency_pairs() ! {
 			'qwen3vl.rope.dimension_sections': Metadata([u32(24), 20, 20, 0])
 		}
 	}
-	extra := read_qwen3vl_rope(&g, 128)!
-	assert extra.len == 64
-	assert !extra[..61].any(it)
-	assert extra[61] && extra[62] && !extra[63]
-	cosine, sine := ggml_rope_angles(128, 1000000, 1, 30000, extra)
+	config := read_qwen3vl_config(&g, 128, 28)!
+	assert config.rope_axes.len == 64
+	assert config.rope_axes[..61].all(it < 3)
+	assert config.rope_axes[61..64] == [3, 3, 0]
+	cosine, sine := config.angles(1000000, mrope_text_position(30000))
 	assert cosine[61..63] == [f32(1), 1]
 	assert sine[61..63] == [f32(0), 0]
 	assert sine[63] != 0

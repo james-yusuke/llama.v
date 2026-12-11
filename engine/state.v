@@ -6,7 +6,9 @@ import math
 
 const state_magic = 'LVST'
 const state_version = u32(1)
+const mrope_state_version = u32(2)
 const state_header_size = 12 + sha256.size
+const mrope_state_header_size = state_header_size + 4
 const state_hash_chunk = u64(1024 * 1024)
 
 fn (mut model Model) snapshot_digest() ![]u8 {
@@ -56,10 +58,10 @@ fn (mut context Context) snapshot_digest() ![]u8 {
 	return digest.sum([]u8{})
 }
 
-fn (context &Context) snapshot_size(position int) !int {
+fn (context &Context) snapshot_size(position int, header_size int) !int {
 	attention, recurrent := context.model.config.cache_elements()
 	logits := if position > 0 { context.model.tokenizer.tokens.len } else { 0 }
-	size := state_header_size + (2 * attention * position + recurrent + logits) * i64(sizeof(f32)) + sha256.size
+	size := header_size + (2 * attention * position + recurrent + logits) * i64(sizeof(f32)) + sha256.size
 	if size > max_int {
 		return error('context snapshot exceeds the supported byte range')
 	}
@@ -91,20 +93,28 @@ pub fn (mut context Context) save_state() ![]u8 {
 	if context.closed || context.failed {
 		return error('cannot save a closed or failed context')
 	}
-	size := context.snapshot_size(context.position)!
+	version, header_size := if context.rope_offset == 0 {
+		state_version, state_header_size
+	} else {
+		mrope_state_version, mrope_state_header_size
+	}
+	size := context.snapshot_size(context.position, header_size)!
 	model_digest := context.snapshot_digest()!
 	mut data := []u8{len: size}
 	for i, value in state_magic.bytes() {
 		data[i] = value
 	}
-	binary.little_endian_put_u32_at(mut data, state_version, 4)
+	binary.little_endian_put_u32_at(mut data, version, 4)
 	binary.little_endian_put_u32_at(mut data, u32(context.position), 8)
 	for i, value in model_digest {
 		data[12 + i] = value
 	}
+	if version == mrope_state_version {
+		binary.little_endian_put_u32_at(mut data, u32(context.rope_offset), state_header_size)
+	}
 	mut arrays := context.snapshot_cache(context.position)
 	arrays << context.last_logits
-	mut offset := state_header_size
+	mut offset := header_size
 	for values in arrays {
 		for value in values {
 			binary.little_endian_put_u32_at(mut data, math.f32_bits(value), offset)
@@ -122,20 +132,34 @@ pub fn (mut context Context) restore_state(data []u8) ! {
 	if context.closed {
 		return error('context is closed')
 	}
-	if data.len < state_header_size + sha256.size || data[..4].bytestr() != state_magic
-		|| binary.little_endian_u32_at(data, 4) != state_version {
+	if data.len < state_header_size + sha256.size || data[..4].bytestr() != state_magic {
 		return error('unsupported context snapshot header')
+	}
+	version := binary.little_endian_u32_at(data, 4)
+	header_size := match version {
+		state_version { state_header_size }
+		mrope_state_version { mrope_state_header_size }
+		else { return error('unsupported context snapshot version') }
 	}
 	position := binary.little_endian_u32_at(data, 8)
 	if position > u32(context.capacity) {
 		return error('snapshot exceeds the destination context capacity')
 	}
-	if data.len != context.snapshot_size(int(position))! {
+	if data.len != context.snapshot_size(int(position), header_size)! {
 		return error('invalid context snapshot size')
 	}
 	footer := data.len - sha256.size
 	if sha256.sum(data[..footer]) != data[footer..] {
 		return error('invalid context snapshot checksum')
+	}
+	rope_offset := if version == mrope_state_version {
+		binary.little_endian_u32_at(data, state_header_size)
+	} else {
+		u32(0)
+	}
+	if version == mrope_state_version
+		&& (rope_offset == 0 || rope_offset >= position || context.model.config.qwen3vl.rope_axes.len == 0) {
+		return error('invalid M-RoPE offset in context snapshot')
 	}
 	model_digest := context.snapshot_digest()!
 	if data[12..state_header_size] != model_digest {
@@ -145,7 +169,7 @@ pub fn (mut context Context) restore_state(data []u8) ! {
 	logit_count := if position > 0 { context.model.tokenizer.tokens.len } else { 0 }
 	context.last_logits = []f32{len: logit_count}
 	arrays << context.last_logits
-	mut offset := state_header_size
+	mut offset := header_size
 	for mut values in arrays {
 		for i in 0 .. values.len {
 			values[i] = math.f32_from_bits(binary.little_endian_u32_at(data, offset))
@@ -153,5 +177,6 @@ pub fn (mut context Context) restore_state(data []u8) ! {
 		}
 	}
 	context.position = int(position)
+	context.rope_offset = int(rope_offset)
 	context.failed = false
 }

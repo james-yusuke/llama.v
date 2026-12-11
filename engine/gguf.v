@@ -163,6 +163,12 @@ fn (mut r Reader) metadata(key string) !Metadata {
 					}
 					return heads
 				}
+				'clip.vision.is_deepstack_layers' {
+					if item_kind != 7 || count > 128 {
+						return error('invalid vision DeepStack layer flags')
+					}
+					return r.take(count)!.map(it != 0)
+				}
 				'gemma3.attention.sliding_window_pattern' {
 					if item_kind !in [u32(4), 5, 7] || count > 128 {
 						return error('invalid Gemma 3 attention window pattern')

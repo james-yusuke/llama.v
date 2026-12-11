@@ -13,7 +13,7 @@ flowchart LR
     choose -->|"文章の続きを生成"| base["SmolLM2-135M<br/>DistilGPT2"]
     choose -->|"質問への回答を生成"| chat["Gemma 3 270M Instruct<br/>SmolLM2-135M-Instruct<br/>Qwen2.5-0.5B-Instruct<br/>Llama 3.2 1B Instruct"]
     choose -->|"コードの穴を埋める"| coder["Qwen2.5-Coder-0.5B"]
-    choose -->|"画像付き推論を試す"| vision["TinyGemma3 + mmproj"]
+    choose -->|"画像付き推論を試す"| vision["TinyGemma3 + mmproj<br/>Qwen3-VL-2B + mmproj"]
     choose -->|"音声を文字起こし"| asr["Qwen3-ASR-0.6B + mmproj"]
     choose -->|"小型の畳み込みモデル"| lfm["LFM2-350M"]
     choose -->|"MoE 推論を試す"| moe["Loggenix MoE（8個中2個）<br/>Tiny-Moe（2個中2個）"]
@@ -40,6 +40,8 @@ flowchart LR
 | `gemma-3-270m-it-Q8_0.gguf` | Q8_0 | 291.5 MB |
 | `tinygemma3-Q8_0.gguf` | Q8_0 | 47.2 MB |
 | `mmproj-tinygemma3.gguf` | Q8_0 / F16 / F32 | 1.04 MB |
+| `Qwen3VL-2B-Instruct-Q4_K_M.gguf` | Q4_K_M | 1.11 GB |
+| `mmproj-Qwen3VL-2B-Instruct-Q8_0.gguf` | Q8_0 / F32 | 445.1 MB |
 | `Qwen3-ASR-0.6B-Q8_0.gguf` | Q8_0 | 804.7 MB |
 | `mmproj-Qwen3-ASR-0.6B-Q8_0.gguf` | Q8_0 / F16 / F32 | 214.4 MB |
 | `Tiny-Moe.Q8_0.gguf` | Q8_0 | 157.3 MB |
@@ -77,6 +79,31 @@ printf '%s  %s\n' \
 TinyGemma3 は固定版の llama.cpp が使う、CIFAR-10 で学習したテスト用モデルです。
 このチェックポイントでは画像1枚につき256位置を使います。
 [固定リビジョンの配布ファイル](https://huggingface.co/ggml-org-dev/tinygemma3-GGUF/tree/c2b2bd4f9472312bc448f29abeeb3af76ec00df5)
+
+</details>
+
+<details>
+<summary>Qwen3-VL-2B Instruct で画像付き推論</summary>
+
+```bash
+revision=52d6c8ffea26cc873ac5ad116f8631268d7eb503
+base="https://huggingface.co/Qwen/Qwen3-VL-2B-Instruct-GGUF/resolve/$revision"
+for file in Qwen3VL-2B-Instruct-Q4_K_M.gguf mmproj-Qwen3VL-2B-Instruct-Q8_0.gguf; do
+  curl -fL "$base/$file" -o "models/$file"
+done
+curl -fL 'https://huggingface.co/ggml-org-dev/tinygemma3-GGUF/resolve/c2b2bd4f9472312bc448f29abeeb3af76ec00df5/test/91_cat.png' \
+  -o models/91_cat.png
+printf '%s  %s\n' \
+  089d75c52f4b7ffc56ba998ffc50aae89fcafc755f9e7208aacca281dca6c2ae models/Qwen3VL-2B-Instruct-Q4_K_M.gguf \
+  f9a68fabba69c3b81e153367b2c7521030b0fa8bb0de400c9599c8e6725f9c82 models/mmproj-Qwen3VL-2B-Instruct-Q8_0.gguf \
+  0114454ebe3620fd130e727997d9ad9b21a441d242b60e0f756f9623cbc54148 models/91_cat.png \
+  | shasum -a 256 -c -
+./llama-v -m models/Qwen3VL-2B-Instruct-Q4_K_M.gguf \
+  --mmproj models/mmproj-Qwen3VL-2B-Instruct-Q8_0.gguf --image models/91_cat.png -c 256 -n 12 \
+  -p $'<|im_start|>user\n<__media__>What animal is this?<|im_end|>\n<|im_start|>assistant\n'
+```
+
+複数の画像を使う場合は `--image` を繰り返し、画像ごとに `<__media__>` を置きます。対応ビルドで `--backend vulkan` または `--backend metal` を指定すると、射影を GPU で実行します。
 
 </details>
 
@@ -355,6 +382,7 @@ curl -fL "https://huggingface.co/bartowski/DeepSeek-R1-Distill-Qwen-1.5B-GGUF/re
 - **LFM2-350M** は Liquid AI の LFM 1.0 ライセンスで配布されています。検証した SHA-256 は `8e3ebc1c608dc8683adf8c3b3e6a40e2f4eab22aa33b908bff2ac03a1c16d796` です。 [GGUF](https://huggingface.co/LiquidAI/LFM2-350M-GGUF/blob/8fdc9d526b7ed346b19257551b05816c7912ecc2/LFM2-350M-Q4_0.gguf) · [ライセンス](https://huggingface.co/LiquidAI/LFM2-350M/blob/main/LICENSE)
 - **Gemma 3 270M Instruct** には Gemma の利用規約が適用されます。GGUF は配布元から取得してローカルで使います。 [原本](https://huggingface.co/google/gemma-3-270m-it) · [GGUF の固定リビジョン](https://huggingface.co/ggml-org/gemma-3-270m-it-GGUF/blob/e7647be17ae1108f2f605ed061ca0608b171afff/gemma-3-270m-it-Q8_0.gguf) · [Gemma の利用規約](https://gemma.ai/resources/terms/)
 - **TinyGemma3** のモデルと画像射影 GGUF は WTFPL 表記です。 [モデルカード](https://huggingface.co/ggml-org-dev/tinygemma3-GGUF)
+- **Qwen3-VL-2B Instruct** と画像射影 GGUF は Apache-2.0 表記です。 [固定 GGUF リリース](https://huggingface.co/Qwen/Qwen3-VL-2B-Instruct-GGUF/tree/52d6c8ffea26cc873ac5ad116f8631268d7eb503)
 - **Qwen3-ASR-0.6B** と音声射影 GGUF は Apache-2.0 表記です。テスト用 WAV はパブリックドメインのジョン・F・ケネディ大統領就任演説の抜粋です。 [固定 GGUF リリース](https://huggingface.co/ggml-org/Qwen3-ASR-0.6B-GGUF/tree/b98bf4381df3b400b929dcaff0dc83b6dafe221b) · [録音と権利表記](https://commons.wikimedia.org/wiki/File:JFK_inaugural_address.ogg)
 
 - **Llama 3.2 1B Instruct** は Llama 3.2 Community License で配布されています。Q4_0 GGUF は変換版の配布ページから取得できます。検証した SHA-256 は `fa0390e7c043f89ae1847bd6682d748041a99d4ef3de0e0b27d33b6af97a8be8` です。 [GGUF](https://huggingface.co/bartowski/Llama-3.2-1B-Instruct-GGUF/blob/067b946/Llama-3.2-1B-Instruct-Q4_0.gguf) · [ライセンス](https://huggingface.co/meta-llama/Llama-3.2-1B-Instruct/blob/main/LICENSE.txt)

@@ -126,7 +126,7 @@ fn load_qwen_audio_projector(g &Gguf, options ModelOptions) !AudioProjector {
 	positions := load_matrix(pos, 0, u64(c.dim * qwen_audio_chunk_rows * 4), qwen_audio_chunk_rows, c.dim)!
 	mut layers := []EncoderLayer{cap: c.layers}
 	for i in 0 .. c.layers {
-		layers << load_encoder_layer(g, 'a.blk.${i}.', c.dim, c.ffn, true)!
+		layers << load_encoder_layer(g, 'a.blk.${i}.', c.dim, c.ffn, erf_gelu: true)!
 	}
 	post_norm := load_encoder_norm(g, 'a.post_ln', c.dim)!
 	output := GeluFfn{
@@ -219,7 +219,7 @@ fn (mut projector AudioProjector) encode_window(mel []f32) ![][]f32 {
 	}
 	c := projector.config
 	for layer in projector.layers {
-		layer.encode(mut hidden, c.dim, c.heads, c.epsilon, mut projector.backend)!
+		layer.encode(mut hidden, c.dim, c.heads, c.epsilon, [], mut projector.backend)!
 	}
 	for i, row in hidden {
 		hidden[i] = projector.output.project(projector.post_norm.apply(row, c.epsilon), mut projector.backend)!

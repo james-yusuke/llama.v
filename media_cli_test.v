@@ -55,9 +55,7 @@ fn test_image_flags_require_their_pair() ! {
 	assert opts.images == ['cat.png', 'truck.png']
 }
 
-fn vision_pattern() engine.RgbImage {
-	width := 19
-	height := 13
+fn vision_pattern(width int, height int) engine.RgbImage {
 	mut pixels := []u8{cap: width * height * 3}
 	for y in 0 .. height {
 		for x in 0 .. width {
@@ -69,53 +67,110 @@ fn vision_pattern() engine.RgbImage {
 	return engine.RgbImage{ width: width, height: height, pixels: pixels }
 }
 
-fn compare_media_rows(reference_directory string, rows [][]f32, chunk MediaChunkReference) !f32 {
+struct MediaProjectionError {
+	maximum   f32
+	rms_ratio f32
+}
+
+fn compare_media_rows(reference_directory string, rows [][]f32, chunk MediaChunkReference) !MediaProjectionError {
 	path := os.join_path(reference_directory, chunk.embedding_file)
 	expected := os.read_bytes(path)!
 	assert sha256.sum(expected).hex() == chunk.sha256
 	assert rows.len == chunk.rows
 	assert expected.len == chunk.rows * chunk.width * 4
 	mut maximum := f32(0)
+	mut squared_error := f64(0)
+	mut squared_reference := f64(0)
 	for i, row in rows {
 		assert row.len == chunk.width
 		for j, value in row {
 			index := (i * chunk.width + j) * 4
 			reference := math.f32_from_bits(binary.little_endian_u32_at(expected, index))
-			maximum = math.max(maximum, f32(math.abs(value - reference)))
+			error := f64(value) - reference
+			maximum = math.max(maximum, f32(math.abs(error)))
+			squared_error += error * error
+			squared_reference += f64(reference) * reference
 		}
 	}
-	return maximum
+	return MediaProjectionError{
+		maximum:   maximum
+		rms_ratio: f32(math.sqrt(squared_error / math.max(squared_reference, 1e-30)))
+	}
+}
+
+struct ImageReferenceConfig {
+	model_directory string
+	backend_name    string
+	fixture         string
+	model           string
+	projector       string
+	pattern_width   int
+	pattern_height  int
+	projection_tol  f32
+	rms_ratio_tol   f32 = 1
+	logit_tol       f32
+	last_token_tie  f32
 }
 
 fn test_tinygemma3_image_inference_matches_pinned_reference() ! {
-	model_directory := os.getenv('LLAMA_V_VISION_MODELS')
+	check_image_reference(ImageReferenceConfig{
+		model_directory: os.getenv('LLAMA_V_VISION_MODELS')
+		backend_name:    os.getenv('LLAMA_V_VISION_BACKEND')
+		fixture:         'vision.json'
+		model:           'tinygemma3-Q8_0.gguf'
+		projector:       'mmproj-tinygemma3.gguf'
+		pattern_width:   19
+		pattern_height:  13
+		projection_tol:  0.03
+		logit_tol:       0.15
+	})!
+}
+
+fn test_qwen3vl_images_match_pinned_reference() ! {
+	check_image_reference(ImageReferenceConfig{
+		model_directory: os.getenv('LLAMA_V_QWEN3VL_MODELS')
+		backend_name:    os.getenv('LLAMA_V_QWEN3VL_BACKEND')
+		fixture:         'qwen3vl-vision.json'
+		model:           'Qwen3VL-2B-Instruct-Q4_K_M.gguf'
+		projector:       'mmproj-Qwen3VL-2B-Instruct-Q8_0.gguf'
+		pattern_width:   192
+		pattern_height:  128
+		projection_tol:  2.0
+		rms_ratio_tol:   0.085
+		logit_tol:       2.7
+		last_token_tie:  0.5
+	})!
+}
+
+fn check_image_reference(config ImageReferenceConfig) ! {
+	model_directory := config.model_directory
 	if model_directory == '' {
 		return
 	}
 	reference_directory := os.join_path(@VMODROOT, 'tests', 'reference')
 	fixture := json2.decode[MediaReference](os.read_file(os.join_path(reference_directory,
-		'vision.json'))!)!
+		config.fixture))!)!
 	assert fixture.reference == '1579b02545274244eb159d204218d8dfab37baf0'
 	for file, digest in fixture.sha256 {
 		assert digest_media_file(os.join_path(model_directory, file))! == digest
 	}
-	backend_name := os.getenv('LLAMA_V_VISION_BACKEND')
+	backend_name := config.backend_name
 	backend := if backend_name == '' {
 		engine.Backend.cpu
 	} else {
 		engine.parse_backend(backend_name)!
 	}
-	mut model := engine.open_model(os.join_path(model_directory, 'tinygemma3-Q8_0.gguf'),
+	mut model := engine.open_model(os.join_path(model_directory, config.model),
 		backend: backend
 	)!
 	defer { model.close() or { panic(err) } }
-	mut vision := model.open_image_projector(os.join_path(model_directory, 'mmproj-tinygemma3.gguf'))!
+	mut vision := model.open_image_projector(os.join_path(model_directory, config.projector))!
 	defer { vision.close() }
 	for spec in fixture.cases {
 		mut embeddings := []engine.ImageEmbedding{}
 		for name in spec.images {
 			image := if name == 'pattern.ppm' {
-				vision_pattern()
+				vision_pattern(config.pattern_width, config.pattern_height)
 			} else {
 				load_cli_image(os.join_path(model_directory, name))!
 			}
@@ -124,10 +179,15 @@ fn test_tinygemma3_image_inference_matches_pinned_reference() ! {
 		mut image_index := 0
 		mut reference_tokens := []int{}
 		mut embedding_error := f32(0)
+		mut rms_ratio := f32(0)
+		mut projected_rows := 0
 		for chunk in spec.chunks {
 			if chunk.rows > 0 {
-				embedding_error = math.max(embedding_error, compare_media_rows(reference_directory,
-					embeddings[image_index].rows(), chunk)!)
+				difference := compare_media_rows(reference_directory, embeddings[image_index].rows(),
+					chunk)!
+				embedding_error = math.max(embedding_error, difference.maximum)
+				rms_ratio = math.max(rms_ratio, difference.rms_ratio)
+				projected_rows += chunk.rows
 				image_index++
 			} else {
 				reference_tokens << chunk.tokens
@@ -135,7 +195,11 @@ fn test_tinygemma3_image_inference_matches_pinned_reference() ! {
 		}
 		prepared := model.prepare_image_prompt(spec.prompt, embeddings, spec.context)!
 		assert prepared.tokens() == reference_tokens
-		assert prepared.token_count() == spec.positions
+		assert prepared.token_count() == reference_tokens.len + projected_rows
+		assert prepared.position_count() == spec.positions
+		if _ := model.prepare_image_prompt(spec.prompt, embeddings, prepared.token_count() - 1) {
+			assert false, 'accepted an image prompt exceeding the KV capacity'
+		}
 		assert_media_eog(mut model, spec)
 		mut context := model.new_context(spec.context)!
 		defer { context.close() }
@@ -143,11 +207,15 @@ fn test_tinygemma3_image_inference_matches_pinned_reference() ! {
 		if backend == .cpu {
 			assert_media_snapshot(mut model, mut context, spec.context, spec.frames[0].next)!
 		}
-		logit_error, matches := compare_media_logits(mut context, mut logits, spec.frames)!
-		eprintln('${spec.name}: projection error ${embedding_error}, logit error ${logit_error}, ${matches}/${spec.frames.len} greedy IDs')
-		assert embedding_error < 0.03
-		assert logit_error < 0.15
-		assert matches == spec.frames.len
+		tie_margin := if spec.images.len > 1 { config.last_token_tie } else { f32(0) }
+		logit_error, matches := compare_media_logits(mut context, mut logits, spec.frames,
+			last_token_tie: tie_margin
+		)!
+		eprintln('${config.fixture} ${spec.name}: projection error ${embedding_error}, relative RMS ${rms_ratio}, logit error ${logit_error}, ${matches}/${spec.frames.len} greedy IDs')
+		assert embedding_error < config.projection_tol
+		assert rms_ratio < config.rms_ratio_tol
+		assert logit_error < config.logit_tol
+		assert matches + int(tie_margin > 0) >= spec.frames.len
 	}
 }
 
@@ -161,11 +229,25 @@ fn assert_media_eog(mut model engine.Model, spec MediaCase) {
 	assert expected_eog == spec.eog
 }
 
-fn compare_media_logits(mut context engine.Context, mut logits []f32, frames []MediaFrame) !(f32, int) {
+@[params]
+struct MediaLogitComparison {
+	last_token_tie f32
+}
+
+fn compare_media_logits(mut context engine.Context, mut logits []f32, frames []MediaFrame, options MediaLogitComparison) !(f32, int) {
 	mut logit_error := f32(0)
 	mut matches := 0
 	for i, frame in frames {
 		next := engine.sample(mut logits, 0)!
+		if next != frame.next {
+			eprintln('step ${i + 1}: expected ${frame.next} (${logits[frame.next]}), got ${next} (${logits[next]})')
+			if options.last_token_tie > 0 {
+				assert i + 1 == frames.len
+				assert next == frame.scores[1].id
+				assert frame.scores[0].logit - frame.scores[1].logit < options.last_token_tie
+				assert logits[next] - logits[frame.next] < options.last_token_tie
+			}
+		}
 		matches += int(next == frame.next)
 		for score in frame.scores {
 			logit_error = math.max(logit_error, f32(math.abs(logits[score.id] - score.logit)))
@@ -263,8 +345,8 @@ fn test_qwen3_asr_audio_matches_pinned_reference() ! {
 	for chunk in spec.chunks {
 		if chunk.rows > 0 {
 			end := offset + chunk.rows
-			embedding_error = math.max(embedding_error, compare_media_rows(reference_directory,
-				rows[offset..end], chunk)!)
+			difference := compare_media_rows(reference_directory, rows[offset..end], chunk)!
+			embedding_error = math.max(embedding_error, difference.maximum)
 			offset = end
 		} else {
 			reference_tokens << chunk.tokens

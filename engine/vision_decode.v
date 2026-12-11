@@ -10,21 +10,31 @@ pub fn (prompt &ImagePrompt) token_count() int {
 	return prompt.data.positions.len
 }
 
+// position_count returns the next rotary coordinate for a freshly decoded prompt.
+pub fn (prompt &ImagePrompt) position_count() int {
+	return prompt.data.positions.len - prompt.data.rope_offset
+}
+
 // tokens returns only the text token IDs. Image rows occupy additional positions.
 pub fn (prompt &ImagePrompt) tokens() []int {
 	return prompt.data.text_tokens.clone()
 }
 
-// prepare_image_prompt replaces each <__media__> marker with an image and its Gemma 3 delimiters.
+// prepare_image_prompt replaces each <__media__> marker with an image and its delimiters.
 pub fn (mut model Model) prepare_image_prompt(prompt string, images []ImageEmbedding, limit int) !ImagePrompt {
 	model.lifecycle.lock()
 	defer { model.lifecycle.unlock() }
-	if model.closed || model.arch != 'gemma3' {
-		return error('image prompts require an open Gemma 3 text model')
+	if model.closed || model.arch !in ['gemma3', 'qwen3vl'] {
+		return error('image prompts require an open Gemma 3 or Qwen3VL decoder')
+	}
+	begin, end := if model.arch == 'qwen3vl' {
+		'<|vision_start|>', '<|vision_end|>'
+	} else {
+		'<start_of_image>', '<end_of_image>'
 	}
 	return ImagePrompt{
-		data: model.prepare_media_prompt(prompt, images.map(it.rows), limit, .image,
-			'<start_of_image>', '<end_of_image>')!
+		data: model.prepare_media_prompt(prompt, images.map(MediaEmbedding{ rows: it.rows, grid: it.grid }),
+			limit, .image, begin, end)!
 	}
 }
 
@@ -33,23 +43,27 @@ pub fn (mut context Context) decode_image_prompt(prompt ImagePrompt, selection [
 	return context.decode_media_prompt(prompt.data, selection)
 }
 
-// decode_image appends one image to an open Gemma 3 sequence. The caller
+// decode_image appends one image to an open vision-capable sequence. The caller
 // supplies surrounding text tokens when using the model's image delimiters.
 pub fn (mut context Context) decode_image(image ImageEmbedding) ![]f32 {
-	if context.closed || context.failed || context.model.arch != 'gemma3' {
-		return error('image decoding requires an open Gemma 3 context')
+	if context.closed || context.failed || context.model.arch !in ['gemma3', 'qwen3vl'] {
+		return error('image decoding requires an open Gemma 3 or Qwen3VL context')
 	}
-	context.model.validate_media_rows(image.rows, context.capacity - context.position, .image)!
-	return context.decode_image_rows(image.rows, true)
+	embedding := MediaEmbedding{ rows: image.rows, grid: image.grid }
+	context.model.validate_media_rows(embedding, context.capacity - context.position, .image)!
+	return context.decode_image_rows(embedding, true)
 }
 
-fn (mut context Context) decode_image_rows(rows [][]f32, need_logits bool) ![]f32 {
-	logits := context.model.forward_image(rows, context.position, context.capacity, need_logits,
+fn (mut context Context) decode_image_rows(embedding MediaEmbedding, need_logits bool) ![]f32 {
+	if context.model.arch == 'qwen3vl' {
+		return context.decode_qwen3vl_image(embedding, need_logits)
+	}
+	logits := context.model.forward_image(embedding.rows, context.position, context.capacity, need_logits,
 		mut context.cache, mut context.backend) or {
 		context.failed = true
 		return err
 	}
-	context.position += rows.len
+	context.position += embedding.rows.len
 	context.last_logits = logits.clone()
 	return logits
 }
@@ -67,9 +81,9 @@ fn (m &Model) forward_image(rows [][]f32, begin int, capacity int, need_logits b
 		for i, row in hidden {
 			position := begin + i
 			cosine, sine := if layer.window > 0 {
-				ggml_rope_angles(c.rope_width, c.gemma3.local_rope_base, 1, position, [])
+				ggml_rope_angles(c.rope_width, c.gemma3.local_rope_base, 1, position)
 			} else {
-				ggml_rope_angles(c.rope_width, c.rope_base, c.rope_factor, position, [])
+				ggml_rope_angles(c.rope_width, c.rope_base, c.rope_factor, position)
 			}
 			normalized := rms_norm(row, layer.attn_norm, c.epsilon, norm_options)
 			query, _ := layer.attention.cache_query(normalized, c, layer_start + position * c.kv_size,

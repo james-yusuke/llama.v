@@ -22,6 +22,11 @@ VISION_FILES = {
     "91_cat.png": "0114454ebe3620fd130e727997d9ad9b21a441d242b60e0f756f9623cbc54148",
     "11_truck.png": "2935c6e3f3d4d78284e8ab4fb89f271c057b77956f6fc3c43daf3d6374296108",
 }
+QWEN3VL_FILES = {
+    "Qwen3VL-2B-Instruct-Q4_K_M.gguf": "089d75c52f4b7ffc56ba998ffc50aae89fcafc755f9e7208aacca281dca6c2ae",
+    "mmproj-Qwen3VL-2B-Instruct-Q8_0.gguf": "f9a68fabba69c3b81e153367b2c7521030b0fa8bb0de400c9599c8e6725f9c82",
+    "91_cat.png": VISION_FILES["91_cat.png"],
+}
 AUDIO_FILES = {
     "Qwen3-ASR-0.6B-Q8_0.gguf": "05c9e10cecb37f6fc0cac0e786195dba82f12c15021f0b8a09473dbf3b6f090d",
     "mmproj-Qwen3-ASR-0.6B-Q8_0.gguf": "3b5e371a03e7d14bc1b5a66f38ff3c5eec3a99b3f96deb72b3814da9adafb16d",
@@ -127,23 +132,27 @@ def verify_checkout(checkout, parser):
         parser.error("the upstream checkout must be clean")
 
 
-def vision_test_image():
-    width, height = 19, 13
+def vision_test_image(width=19, height=13):
     return f"P6\n{width} {height}\n255\n".encode() + bytes(
         (x * 23 + y * 41 + channel * 71) % 256
         for y in range(height) for x in range(width) for channel in range(3)
     )
 
 
-def save_projected_rows(result, stem):
+def save_projected_rows(result, stem, recorded=None):
+    if recorded is None:
+        recorded = {}
     for index, chunk in enumerate(result["chunks"]):
         if "embedding" in chunk:
             values = chunk.pop("embedding")
-            file = f"{stem}-{index}.f32"
             data = struct.pack(f"<{len(values)}f", *values)
-            (HERE / file).write_bytes(data)
-            chunk["embedding_file"] = file
-            chunk["sha256"] = hashlib.sha256(data).hexdigest()
+            checksum = hashlib.sha256(data).hexdigest()
+            if checksum not in recorded:
+                file = f"{stem}-{index}.f32"
+                (HERE / file).write_bytes(data)
+                recorded[checksum] = file
+            chunk["embedding_file"] = recorded[checksum]
+            chunk["sha256"] = checksum
 
 
 def write_vision_reference(probe, models, directory, parser):
@@ -184,30 +193,57 @@ def write_audio_reference(probe, models, parser):
     (HERE / "audio.json").write_text(json.dumps(payload, separators=(",", ":")) + "\n", encoding="utf-8")
 
 
+def write_qwen3vl_reference(probe, models, directory, parser):
+    for name, expected in QWEN3VL_FILES.items():
+        if digest(models / name) != expected:
+            parser.error(f"unexpected SHA-256 for {models / name}")
+    model, projector, cat = QWEN3VL_FILES
+    pattern = Path(directory) / "pattern.ppm"
+    pattern.write_bytes(vision_test_image(192, 128))
+    cases = []
+    recorded = {}
+    for name, body, images, steps in [
+        ("cat", "<__media__>What animal is this?", [models / cat], 12),
+        ("two-images", "First: <__media__>\nSecond: <__media__>\nDescribe these two images.",
+         [models / cat, pattern], 8),
+    ]:
+        prompt = f"<|im_start|>user\n{body}<|im_end|>\n<|im_start|>assistant\n"
+        context = 256
+        result = json.loads(subprocess.check_output([probe, models / model, models / projector,
+                                                     prompt, str(context), str(steps), *images]))
+        save_projected_rows(result, f"qwen3vl-{name}", recorded)
+        cases.append(dict(name=name, prompt=prompt, context=context, images=[image.name for image in images], **result))
+    payload = dict(reference=REFERENCE, sha256=QWEN3VL_FILES, cases=cases)
+    (HERE / "qwen3vl-vision.json").write_text(json.dumps(payload, separators=(",", ":")) + "\n", encoding="utf-8")
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("checkout", type=Path)
     parser.add_argument("build", type=Path)
     parser.add_argument("--models", type=Path, default=HERE.parent.parent / "models")
     parser.add_argument("--vision-models", type=Path, help="directory with the two TinyGemma3 GGUFs and test PNGs")
+    parser.add_argument("--qwen3vl-models", type=Path, help="directory with the two Qwen3VL GGUFs and 91_cat.png")
     parser.add_argument("--audio-models", type=Path, help="directory with the two Qwen3-ASR GGUFs and jfk.wav")
     parser.add_argument("--case", choices=[case[0] for case in CASES] + ["samplers", "grammar", "embeddings",
                                                                       "lora", "lora-moe", "control-vector", "draft-rejection",
                                                                       "ngram-simple", "ngram-map", "ngram-mod",
                                                                       "ngram-cache", "dry", "dry-bpe", "adaptive",
                                                                       "infill", "infill-bpe", "infill-coder", "k-quants",
-                                                                      "iq4", "json-schema", "vision", "audio"],
+                                                                      "iq4", "json-schema", "vision", "qwen3vl-vision", "audio"],
                         action="append")
     args = parser.parse_args()
     verify_checkout(args.checkout, parser)
     libraries = (args.build / "bin").resolve()
     with tempfile.TemporaryDirectory() as directory:
-        if not args.case or any(name in args.case for name in ("vision", "audio")):
+        if not args.case or any(name in args.case for name in ("vision", "qwen3vl-vision", "audio")):
             media_probe = Path(directory) / "media_probe"
             build_probe(args.checkout, libraries, "media_probe.c", media_probe,
                         link=("-I", args.checkout / "tools/mtmd", "-l", "mtmd"))
             if not args.case or "vision" in args.case:
                 write_vision_reference(media_probe, args.vision_models or args.models, directory, parser)
+            if not args.case or "qwen3vl-vision" in args.case:
+                write_qwen3vl_reference(media_probe, args.qwen3vl_models or args.models, directory, parser)
             if not args.case or "audio" in args.case:
                 write_audio_reference(media_probe, args.audio_models or args.models, parser)
         quant_cases = [name for name in ["k-quants", "iq4"] if not args.case or name in args.case]
