@@ -110,7 +110,7 @@ Repeat `--image` and put a `<__media__>` marker at each insertion point. Use a m
 </details>
 
 <details>
-<summary>Qwen3-ASR-0.6B WAV, FLAC, and MP3 transcription</summary>
+<summary>Qwen3-ASR-0.6B WAV, FLAC, and MPEG audio transcription</summary>
 
 ```bash
 revision=b98bf4381df3b400b929dcaff0dc83b6dafe221b
@@ -143,8 +143,8 @@ flac --verify --no-padding --no-seektable -o models/jfk-48k.flac models/jfk-48k.
 The WAV input also accepts Microsoft and IMA ADPCM. The comparison guide
 shows how to encode either variant from `models/jfk.wav`. [ADPCM fixtures](../docs/engine-parity.md#wav-adpcm)
 
-Pass an MP3 file directly to `--audio` to transcribe MPEG Layer III.
-The comparison guide includes mono CBR and stereo VBR examples. [MP3 fixtures](../docs/engine-parity.md#mp3)
+Pass `.mp1`, `.mp2`, or `.mp3` files directly to `--audio`.
+[Layer I and II fixtures](../docs/engine-parity.md#mpeg-audio-layers-i-and-ii) · [MP3 fixtures](../docs/engine-parity.md#mp3)
 
 </details>
 

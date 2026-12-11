@@ -12,9 +12,18 @@ mut:
 
 // decode_audio_mp3 decodes MPEG Layer III and returns mono 16 kHz samples.
 pub fn decode_audio_mp3(data []u8, options AudioDecodeOptions) ![]f32 {
+	return decode_mpeg_audio(data, options, true)
+}
+
+// decode_audio_mpeg decodes MPEG Audio Layers I, II, and III to mono 16 kHz.
+pub fn decode_audio_mpeg(data []u8, options AudioDecodeOptions) ![]f32 {
+	return decode_mpeg_audio(data, options, false)
+}
+
+fn decode_mpeg_audio(data []u8, options AudioDecodeOptions, layer3_only bool) ![]f32 {
 	stream := mp3_audio_bytes(data)!
 	first, free_bytes, initial := mp3_first_frame(stream)!
-	if initial.layer != 3 {
+	if layer3_only && initial.layer != 3 {
 		return error('the MP3 decoder requires MPEG Layer III audio')
 	}
 	mut offset := first
@@ -45,9 +54,12 @@ pub fn decode_audio_mp3(data []u8, options AudioDecodeOptions) ![]f32 {
 		if size < 4 || size > stream.len - offset {
 			return error('truncated MPEG frame at byte ${offset} (${size} bytes, ${stream.len - offset} available)')
 		}
-		output := decoder.decode_layer3(stream[offset..offset + size], header) or {
-			return error('MP3 frame at byte ${offset}: ${err}')
-		}
+		frame := stream[offset..offset + size]
+		output := if header.layer == 3 {
+			decoder.decode_layer3(frame, header)
+		} else {
+			decoder.decode_layer12(frame, header)
+		} or { return error('MPEG audio frame at byte ${offset}: ${err}') }
 		offset += size
 		if output.len == 0 {
 			continue

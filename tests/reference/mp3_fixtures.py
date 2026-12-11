@@ -5,6 +5,17 @@ import struct
 import subprocess
 
 
+def fixture_pcm(frames, channels):
+    signal = []
+    for i in range(frames):
+        envelope = 4 if frames // 4 <= i < frames // 2 else 1
+        for ch in range(channels):
+            periodic = (i * (211 + ch * 43) % 10937) - 5468
+            transient = (((i * i * 31 + 23 * ch) % 2053) - 1026) * envelope
+            signal.append(periodic + transient)
+    return struct.pack(f"<{len(signal)}h", *signal)
+
+
 def mp3_decoder_cases(directory):
     scenarios = (
         ("mpeg1-stereo-xing", 48000, 2, 4011, ["-q:a", "4"]),
@@ -13,18 +24,11 @@ def mp3_decoder_cases(directory):
         ("mpeg1-stereo-no-xing", 44100, 2, 2771, ["-b:a", "96k", "-write_xing", "0"]),
     )
     for name, rate, channels, frames, settings in scenarios:
-        source = []
-        for i in range(frames):
-            envelope = 4 if frames // 4 <= i < frames // 2 else 1
-            for ch in range(channels):
-                periodic = (i * (211 + ch * 43) % 10937) - 5468
-                transient = (((i * i * 31 + 23 * ch) % 2053) - 1026) * envelope
-                source.append(periodic + transient)
         destination = Path(directory) / f"encode-{name}.mp3"
         subprocess.run([
             "ffmpeg", "-nostdin", "-hide_banner", "-loglevel", "error",
             "-f", "s16le", "-ar", str(rate), "-ac", str(channels), "-i", "pipe:0",
             "-fflags", "+bitexact", "-flags:a", "+bitexact", "-c:a", "libmp3lame",
             *settings, str(destination),
-        ], input=struct.pack(f"<{len(source)}h", *source), check=True)
+        ], input=fixture_pcm(frames, channels), check=True)
         yield name, destination.read_bytes()
