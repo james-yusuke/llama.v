@@ -59,6 +59,20 @@ V API では `model.open_image_projector` で射影モデルを開き、`RgbImag
 `model.prepare_image_prompt` で文章と画像を組み合わせ、`context.decode_image_prompt` で推論します。
 CLI は V 標準の `stbi` モジュールで画像ファイルをデコードします。
 
+## 音声の文字起こし
+
+Qwen3-ASR-0.6B は `--mmproj` と `--audio` で 16 kHz の PCM16 WAV を
+文字起こしします。CLI が文字起こし用のプロンプトを組み立てます。
+複数の音声を渡すには `--audio` を繰り返します。プロンプトを手書きする場合は
+音声ごとに `<__media__>` を置きます。コンテキストには、音声から得られる位置と
+入力・生成トークンのすべてが収まる必要があります。 [モデルの取得と実行](models/README-ja.md#取得と実行)
+
+V API では `model.open_audio_projector` で射影モデルを開き、
+`projector.encode` で正規化したモノラル PCM を変換します。
+`model.prepare_audio_prompt` で音声とテキストを組み合わせ、
+`context.decode_audio_prompt` で推論します。CLI はステレオ WAV を
+読み込むときに左右のチャンネルを平均します。 [固定版との比較](docs/engine-parity.md#qwen3-asr-audio-comparison)
+
 ## 埋め込み
 
 ```sh
@@ -200,7 +214,7 @@ CLI は V の `engine` モジュールを経由します。`engine.open_model` �
 
 `context.save_state` で KV キャッシュ、再帰状態、直近のロジットをバイト列として保存できます。同じ GGUF を開き、保存済みトークン列が入るコンテキストに `context.restore_state` で復元します。直近のロジットは `context.logits` で取得できます。 [状態の保存と復元の使用例](engine_api_test.v)
 
-- リトルエンディアンの GGUF v2 と v3 に対応します。対象は `llama`、`qwen2`、`qwen3`、`qwen3moe`、テキスト推論用の `qwen35`、`gemma3`、`gpt2`、および因果推論用の密モデル `lfm2` です。分割モデルは同じディレクトリに全ファイルを置き、先頭の `*-00001-of-*.gguf` を `-m` に指定します。Qwen3.5 はゲート付き全区間アテンションと Gated DeltaNet を組み合わせます。再帰状態は CPU で更新し、射影は選択したバックエンドで計算します。
+- リトルエンディアンの GGUF v2 と v3 に対応します。対象は `llama`、`qwen2`、`qwen3`、`qwen3moe`、テキスト推論用の `qwen35`、Qwen3-ASR のデコーダー `qwen3vl`、`gemma3`、`gpt2`、および因果推論用の密モデル `lfm2` です。分割モデルは同じディレクトリに全ファイルを置き、先頭の `*-00001-of-*.gguf` を `-m` に指定します。Qwen3.5 はゲート付き全区間アテンションと Gated DeltaNet を組み合わせます。再帰状態は CPU で更新し、射影は選択したバックエンドで計算します。
 - 重み形式は F32、F16、BF16、Q4_0、Q4_1、Q5_0、Q5_1、Q8_0、Q2_K、Q3_K、Q4_K、Q5_K、Q6_K、IQ4_NL、IQ4_XS です。F16 と BF16 の重みは F32 に展開します。CPU は量子化行列をメモリマップした GGUF から読み取ります。Vulkan、CUDA、Metal は圧縮したブロックを転送し、行列とベクトルの積を計算しながら展開します。
 - 既定の上限は、GGUF 全体で 12 GiB、ホストで展開する重みで 768 MiB、GPU 重みで 12 GiB、コンテキストごとの KV キャッシュと再帰状態で 128 MiB です。CLI の `--model-budget-mib`、`--host-weight-budget-mib`、`--gpu-budget-mib`、`--cache-budget-mib` で MiB 単位、V の `engine.ModelOptions` でバイト単位の上限を指定できます。Qwen3.5 を短いプロンプトで試す場合は `-c 256` を指定できます。
 - Qwen3.5 の 0.8B、2B、4B、9B、Qwen3 0.6B、DeepSeek-R1-Distill-Qwen 1.5B は、CPU と Apple M4 の Vulkan で動作確認済みです。 [モデル一覧](models/README-ja.md)

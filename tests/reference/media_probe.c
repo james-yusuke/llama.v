@@ -27,7 +27,7 @@ int main(int argc, char ** argv) {
     }
     const int context = atoi(argv[4]);
     const int steps = atoi(argv[5]);
-    const int image_count = argc - 6;
+    const int media_count = argc - 6;
     llama_backend_init();
     struct llama_model_params mp = llama_model_default_params();
     mp.n_gpu_layers = 0;
@@ -47,22 +47,22 @@ int main(int argc, char ** argv) {
     vp.n_threads = 1;
     vp.warmup = false;
     vp.flash_attn_type = LLAMA_FLASH_ATTN_TYPE_DISABLED;
-    mtmd_context * vision = mtmd_init_from_file(argv[2], model, vp);
-    if (!decoder || !vision) return 1;
+    mtmd_context * media = mtmd_init_from_file(argv[2], model, vp);
+    if (!decoder || !media) return 1;
 
-    mtmd_bitmap ** bitmaps = calloc(image_count, sizeof(*bitmaps));
+    mtmd_bitmap ** bitmaps = calloc(media_count, sizeof(*bitmaps));
     const int vocab_size = llama_vocab_n_tokens(llama_model_get_vocab(model));
     struct score * scores = malloc(vocab_size * sizeof(*scores));
     if (!bitmaps || !scores) return 1;
-    for (int i = 0; i < image_count; ++i) {
-        const struct mtmd_helper_bitmap_wrapper image = mtmd_helper_bitmap_init_from_file(
-            vision, argv[6 + i], false, mtmd_helper_init_opt_default());
-        if (!image.bitmap || image.video_ctx) return 1;
-        bitmaps[i] = image.bitmap;
+    for (int i = 0; i < media_count; ++i) {
+        const struct mtmd_helper_bitmap_wrapper input = mtmd_helper_bitmap_init_from_file(
+            media, argv[6 + i], false, mtmd_helper_init_opt_default());
+        if (!input.bitmap || input.video_ctx) return 1;
+        bitmaps[i] = input.bitmap;
     }
     mtmd_input_chunks * chunks = mtmd_input_chunks_init();
     const struct mtmd_input_text prompt = { argv[3], strlen(argv[3]), true, true };
-    if (mtmd_tokenize(vision, chunks, &prompt, (const mtmd_bitmap * const *)bitmaps, image_count)) return 1;
+    if (mtmd_tokenize(media, chunks, &prompt, (const mtmd_bitmap * const *)bitmaps, media_count)) return 1;
     printf("{\"vocabulary_size\":%d,\"chunks\":[", vocab_size);
     const size_t count = mtmd_input_chunks_size(chunks);
     for (size_t i = 0; i < count; ++i) {
@@ -75,10 +75,10 @@ int main(int argc, char ** argv) {
             for (size_t j = 0; j < n; ++j) printf("%s%d", j ? "," : "", tokens[j]);
             fputs("]}", stdout);
         } else {
-            if (mtmd_encode_chunk(vision, chunk)) return 1;
+            if (mtmd_encode_chunk(media, chunk)) return 1;
             const size_t rows = mtmd_input_chunk_get_n_tokens(chunk);
             const size_t dim = llama_model_n_embd_inp(model);
-            const float * values = mtmd_get_output_embd(vision);
+            const float * values = mtmd_get_output_embd(media);
             if (!values) return 1;
             printf("{\"rows\":%zu,\"width\":%zu,\"embedding\":[", rows, dim);
             for (size_t j = 0; j < rows * dim; ++j) {
@@ -89,7 +89,7 @@ int main(int argc, char ** argv) {
         }
     }
     int32_t n_past = 0;
-    if (mtmd_helper_eval_chunks(vision, decoder, chunks, 0, 0, context, true, &n_past)) return 1;
+    if (mtmd_helper_eval_chunks(media, decoder, chunks, 0, 0, context, true, &n_past)) return 1;
     const struct llama_vocab * vocab = llama_model_get_vocab(model);
     fputs("],\"eog\":[", stdout);
     int eog_count = 0;
@@ -116,10 +116,10 @@ int main(int argc, char ** argv) {
     }
     puts("]}");
     mtmd_input_chunks_free(chunks);
-    for (int i = 0; i < image_count; ++i) mtmd_bitmap_free(bitmaps[i]);
+    for (int i = 0; i < media_count; ++i) mtmd_bitmap_free(bitmaps[i]);
     free(bitmaps);
     free(scores);
-    mtmd_free(vision);
+    mtmd_free(media);
     llama_free(decoder);
     llama_model_free(model);
     llama_backend_free();

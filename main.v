@@ -10,8 +10,9 @@ const usage = 'Usage: llama-v -m MODEL.gguf [options]
 
   -m, --model PATH       Little-endian GGUF v2/v3 model or its first shard
   -p, --prompt TEXT      Text to continue (default: empty)
-      --mmproj PATH      Gemma 3 vision projector GGUF
+      --mmproj PATH      Gemma 3 vision or Qwen3-ASR audio projector GGUF
       --image PATH       Load an image for a <__media__> prompt marker (repeatable)
+      --audio PATH       Load a 16 kHz PCM16 WAV for a <__media__> prompt marker (repeatable)
   -n, --n-predict N|auto Maximum new tokens (default: 32), or generate to EOS
   -c, --ctx-size N       Context size in tokens (default: model maximum)
       --auto            Same as -n auto, bounded by context and cache size
@@ -75,6 +76,7 @@ mut:
 	prompt         string
 	mmproj         string
 	images         []string
+	audio          []string
 	predict        ?int
 	context        int
 	sampling       engine.SamplerOptions
@@ -145,7 +147,8 @@ fn parse_options(args []string) !Options {
 				}
 				i += 2
 			}
-			'-m', '--model', '-p', '--prompt', '--mmproj', '--image', '-n', '--n-predict', '-c',
+			'-m', '--model', '-p', '--prompt', '--mmproj', '--image', '--audio', '-n', '--n-predict',
+			'-c',
 			'--ctx-size', '--temp',
 			'--seed', '--top-k', '--top-p', '--min-p', '--min-keep', '--typical', '--typical-p',
 			'--top-n-sigma', '--top-nsigma', '--xtc-probability', '--xtc-threshold',
@@ -182,6 +185,7 @@ fn parse_options(args []string) !Options {
 					'-p', '--prompt' { opts.prompt = value }
 					'--mmproj' { opts.mmproj = value }
 					'--image' { opts.images << value }
+					'--audio' { opts.audio << value }
 					'-n', '--n-predict' {
 						opts.predict = if value == 'auto' {
 							automatic_tokens
@@ -324,11 +328,15 @@ fn parse_options(args []string) !Options {
 	if opts.model == '' {
 		return error('specify a model with --model')
 	}
-	if (opts.images.len > 0) != (opts.mmproj != '') {
-		return error('--image and --mmproj must be specified together')
+	if opts.images.len > 0 && opts.audio.len > 0 {
+		return error('choose either --image or --audio for the selected projector')
 	}
-	if opts.images.len > 0 && (opts.embedding || opts.draft_model != '') {
-		return error('image prompts cannot use --embedding or a separate draft model')
+	has_media := opts.images.len > 0 || opts.audio.len > 0
+	if has_media != (opts.mmproj != '') {
+		return error('pair --mmproj with --image or --audio')
+	}
+	if has_media && (opts.embedding || opts.draft_model != '') {
+		return error('media prompts cannot use --embedding or a separate draft model')
 	}
 	if 'draft-simple' in opts.spec_types && opts.draft_model == '' {
 		return error('draft-simple requires --model-draft')
@@ -402,7 +410,11 @@ fn run(opts Options) ! {
 	} else {
 		&engine.Grammar(unsafe { nil })
 	}
-	prompt_text := prepare_prompt(opts.prompt, model.architecture(), opts.thinking || opts.until_answer)!
+	prompt_text := if opts.audio.len > 0 {
+		audio_prompt_text(opts.prompt, opts.audio.len)
+	} else {
+		prepare_prompt(opts.prompt, model.architecture(), opts.thinking || opts.until_answer)!
+	}
 	predict := opts.predict or { if opts.until_answer { automatic_tokens } else { 32 } }
 	automatic := predict == automatic_tokens
 	if automatic {
@@ -418,12 +430,26 @@ fn run(opts Options) ! {
 	} else {
 		none
 	}
+	audio_prompt := if opts.audio.len > 0 {
+		?engine.AudioPrompt(prepare_cli_audio_prompt(mut model, prompt_text, opts.mmproj, opts.audio,
+			context)!)
+	} else {
+		none
+	}
 	prompt := if prepared := image_prompt {
+		prepared.tokens()
+	} else if prepared := audio_prompt {
 		prepared.tokens()
 	} else {
 		model.tokenize(prompt_text, context)!
 	}
-	prompt_positions := if prepared := image_prompt { prepared.token_count() } else { prompt.len }
+	prompt_positions := if prepared := image_prompt {
+		prepared.token_count()
+	} else if prepared := audio_prompt {
+		prepared.token_count()
+	} else {
+		prompt.len
+	}
 	if prompt_positions == 0 {
 		return error('provide a prompt that produces at least one token')
 	}
@@ -471,6 +497,8 @@ fn run(opts Options) ! {
 	}
 	mut logits := if prepared := image_prompt {
 		session.decode_image_prompt(prepared, loras)!
+	} else if prepared := audio_prompt {
+		session.decode_audio_prompt(prepared, loras)!
 	} else {
 		session.decode_prompt(prompt, loras)!
 	}

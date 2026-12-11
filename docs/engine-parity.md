@@ -8,7 +8,7 @@ while the shipped engine uses V, VTL/VSL and the platform GPU drivers.
 | Area | Current coverage |
 | --- | --- |
 | Model loading | Little-endian GGUF v2/v3 with 64-bit tensor offsets and sharded files. Tests check missing shards, metadata mismatches, duplicate names, range errors and offsets above 4 GiB. Mapped files, decoded weights, GPU weights and caches have configurable byte budgets. |
-| Model architectures | Llama, Qwen2, Qwen3, Qwen3 MoE, Qwen3.5 text, the Qwen3-ASR text decoder (`qwen3vl`), Gemma 3 text and TinyGemma3 vision, GPT-2, and dense causal LFM2. |
+| Model architectures | Llama, Qwen2, Qwen3, Qwen3 MoE, Qwen3.5 text, Qwen3-ASR (`qwen3vl` and `qwen3a`), Gemma 3 text and TinyGemma3 vision, GPT-2, and dense causal LFM2. |
 | Weights | F32, F16, BF16, Q4_0, Q4_1, Q5_0, Q5_1, Q8_0, Q2_K, Q3_K, Q4_K, Q5_K, Q6_K, IQ4_NL and IQ4_XS. F16 and BF16 weights use F32 projection storage. K-quant and IQ4_XS projections round activations to Q8_K. IQ4_NL uses Q8_0 rounding. The CPU uses integer inner products for Q2_K, Q3_K and both IQ4 formats. |
 | Tokenization | SentencePiece-style Llama and byte-level BPE, including Llama 3 and GPT-2. End-of-generation IDs match the recorded model fixtures. |
 | Inference state | V contexts keep a dense F32 KV cache and recurrent state for Qwen3.5 and LFM2. Gemma 3 local layers mask cached tokens outside the sliding window. Batch contexts keep separate caches and positions per sequence. |
@@ -32,7 +32,7 @@ to compare the inventory with a clean checkout of the baseline revision.
 | Sampling and constraints | Greedy and seeded CPU distribution, Mirostat v1/v2, adaptive-p, configurable order, logit bias, repeat/frequency/presence and DRY penalties, top-n-sigma, top-k, typical, top-p, min-p, XTC, infill, and static and dynamic temperature. GBNF constrains generated tokens eagerly or after a token or literal trigger. JSON Schema converts to the same GBNF engine. Pinned comparisons check sampler traces, grammar and schema masks, and EOG. | Port backend sampling and regular-expression grammar triggers. Expand schema comparison to regex edge cases, one-sided integer limits, numeric constant spellings, overlapping `allOf` properties and further vocabularies. |
 | Adapters and embeddings | GGUF LoRA with token embedding, dense and routed expert weights, adapter switching with a populated cache, and aLoRA invocation matching. GGUF control vectors support scales, inclusive layer ranges and switching on an existing cache. Token embeddings support mean, CLS and last-token pooling. | Check adapters across more model architectures and port encoders and reranker pooling. |
 | Speculative decoding | Separate GGUF models propose greedy or probabilistic tokens. Token history proposals support `ngram-simple`, `ngram-map-k`, `ngram-map-k4v`, shared-index `ngram-mod`, and `ngram-cache` with pinned-format file persistence. Tests compare proposals, rejection, EOG, grammar and continuation after cache rollback. | Port model-specific draft architectures and compare their acceptance, rollback, and logits. |
-| Image and audio inference | TinyGemma3 loads the Gemma 3 SigLIP projector and decodes interleaved text and image rows. Reference tests compare every projected value, text token IDs, positions, EOG and fixed-sequence logits for one and two images. | Verify larger Gemma 3 checkpoints, port the remaining image and audio architectures, and verify draft-model decoding and embedding output for multimodal inputs. [Multimodal support](https://github.com/ggml-org/llama.cpp/blob/v1.1.1/docs/multimodal.md) |
+| Image and audio inference | TinyGemma3 uses Gemma 3 SigLIP image projection. Qwen3-ASR-0.6B uses its audio encoder and Qwen3VL decoder for WAV transcription. Reference tests check projected rows, text IDs, positions, EOG and fixed-sequence logits. | Verify larger Gemma 3 checkpoints, port the remaining image and audio architectures and input formats, and verify draft-model decoding and embedding output for multimodal inputs. [Multimodal support](https://github.com/ggml-org/llama.cpp/blob/v1.1.1/docs/multimodal.md) |
 
 ## Backend verification
 
@@ -261,7 +261,7 @@ non-square RGB pattern used in the second case. [Pinned downloads](https://huggi
 ```sh
 python3 tests/reference/generate.py .build/port-reference/upstream .build/port-reference/build \
   --case vision --vision-models models
-LLAMA_V_VISION_MODELS=models v -prod vision_cli_test.v
+LLAMA_V_VISION_MODELS=models v -prod media_cli_test.v
 ```
 
 Each image is resized with the pinned aspect-preserving bilinear filter,
@@ -284,8 +284,7 @@ With a matching GPU build, set `LLAMA_V_VISION_BACKEND` to `vulkan` or
 
 Place `Qwen3-ASR-0.6B-Q8_0.gguf` from the pinned Apache-2.0 revision in
 `models/`. The fixture checks text tokenization, EOG IDs and four replay
-steps with the model's `<asr_text>` delimiter. Audio projection and
-multidimensional image positions remain pending. [Pinned download](https://huggingface.co/ggml-org/Qwen3-ASR-0.6B-GGUF/tree/b98bf4381df3b400b929dcaff0dc83b6dafe221b)
+steps with the model's `<asr_text>` delimiter. [Pinned download](https://huggingface.co/ggml-org/Qwen3-ASR-0.6B-GGUF/tree/b98bf4381df3b400b929dcaff0dc83b6dafe221b)
 
 ```sh
 python3 tests/reference/generate.py .build/port-reference/upstream .build/port-reference/build \
@@ -303,6 +302,36 @@ with the same greedy IDs.
 | CPU | 0.51122 | 4/4 |
 | VTL Vulkan | 0.44007 | 4/4 |
 | Metal | 0.48172 | 4/4 |
+
+### Qwen3-ASR audio comparison
+
+Download the Q8_0 model, its projector, and the 11-second `jfk.wav` from
+the pinned sources. The generator verifies all three SHA-256 checksums and
+uses CPU `libmtmd` with F32 K/V storage in the decoder. [Downloads](../models/README.md#download-and-run)
+
+```sh
+python3 tests/reference/generate.py .build/port-reference/upstream .build/port-reference/build \
+  --case audio --audio-models models
+LLAMA_V_ASR_MODELS=models v -prod media_cli_test.v
+```
+
+The V front end computes a 128-bin log-mel spectrogram and uses 800-frame
+encoder windows. The sample crosses a window boundary, producing 104 and 39
+projected rows and 158 positions in total with the prompt text. The test
+checks every projected value, all text and EOG IDs, and the top 16 reference
+logits at each of 30 steps through the end of the transcription. It also
+checks saved-context continuation on CPU.
+
+| Apple M4 backend | Maximum projected-value error | Maximum sampled logit error | Greedy IDs matched |
+| --- | ---: | ---: | ---: |
+| CPU | 0.01079 | 0.56764 | 30/30 |
+| VTL Vulkan | 0.02710 | 0.60428 | 30/30 |
+| Metal | 0.00932 | 0.88110 | 30/30 |
+
+Set `LLAMA_V_ASR_BACKEND` to `vulkan` or `metal` with a matching build.
+WAV decoding, the spectrogram and convolution run on CPU. The selected
+backend runs the audio encoder and text decoder matrix-vector projections.
+The V CLI currently accepts 16 kHz mono or stereo PCM16 WAV.
 
 ## Baseline observations
 

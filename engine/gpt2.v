@@ -7,6 +7,7 @@ struct GeluFfn {
 	up_bias   []f32
 	down      &WeightMatrix
 	down_bias []f32
+	erf_gelu  bool
 }
 
 fn load_gpt2_feed_forward(g &Gguf, prefix string, c Config) !FeedForward {
@@ -21,11 +22,16 @@ fn load_gpt2_feed_forward(g &Gguf, prefix string, c Config) !FeedForward {
 fn (ffn &GeluFfn) project(input []f32, mut backend Projector) ![]f32 {
 	mut hidden := backend.project(ffn.up, input)!
 	for i, bias in ffn.up_bias {
-		hidden[i] = gelu_with_half_rounding(hidden[i] + bias)
+		value := hidden[i] + bias
+		hidden[i] = if ffn.erf_gelu { gelu_erf(value) } else { gelu_with_half_rounding(value) }
 	}
 	mut output := backend.project(ffn.down, hidden)!
 	add_bias(mut output, ffn.down_bias)
 	return output
+}
+
+fn gelu_erf(value f32) f32 {
+	return f32(0.5) * value * (1 + f32(math.erf(f64(value * f32(0.7071067811865475)))))
 }
 
 // The pinned CPU GELU kernel indexes a binary16 input/output table between

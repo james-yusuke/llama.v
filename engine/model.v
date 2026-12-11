@@ -653,7 +653,6 @@ fn ggml_rope_angles(width int, base f32, factor f32, position int, zero_position
 
 fn (m &Model) forward_embedding(id int, position int, context int, need_output bool, mut cache KvCache, mut backend ProjectorHandle) ![]f32 {
 	c := m.config
-	norm_options := RmsNormOptions{ round_variance: c.gemma3.embedding_scale > 0 || c.mrope_extra.len > 0 }
 	mut x := backend.embedding(m.embedding, id)!
 	if c.gemma3.embedding_scale > 0 {
 		float32.scal_unitary(c.gemma3.embedding_scale, mut x)
@@ -661,10 +660,21 @@ fn (m &Model) forward_embedding(id int, position int, context int, need_output b
 	if !isnil(m.position_embedding) {
 		float32.axpy_unitary(1, m.position_embedding.row(position), mut x)
 	}
+	return m.forward_hidden(mut x, position, context, need_output, false, mut cache, mut backend)
+}
+
+fn (m &Model) forward_hidden(mut x []f32, position int, context int, need_output bool, audio_row bool, mut cache KvCache, mut backend ProjectorHandle) ![]f32 {
+	c := m.config
+	norm_options := RmsNormOptions{ round_variance: c.gemma3.embedding_scale > 0 || c.mrope_extra.len > 0 }
 	cosine, sine := if c.gemma3.embedding_scale > 0 {
 		ggml_rope_angles(c.rope_width, c.rope_base, c.rope_factor, position, [])
 	} else if c.mrope_extra.len > 0 {
-		ggml_rope_angles(c.rope_width, c.rope_base, 1, position, c.mrope_extra)
+		// Qwen3-ASR audio uses the same position in all four coordinates.
+		ggml_rope_angles(c.rope_width, c.rope_base, 1, position, if audio_row {
+			[]bool{}
+		} else {
+			c.mrope_extra
+		})
 	} else {
 		rope_angles(m.rope_freq, position)
 	}

@@ -19,18 +19,6 @@ struct VisionConfig {
 	image_std  []f32
 }
 
-struct VisionNorm {
-	weight []f32
-	bias   []f32
-}
-
-struct VisionLayer {
-	attn_norm VisionNorm
-	ffn_norm  VisionNorm
-	attention AttentionWeights
-	ffn       GeluFfn
-}
-
 // VisionProjector owns the weights and projection backend for an mmproj GGUF.
 @[heap; noinit]
 pub struct VisionProjector {
@@ -38,8 +26,8 @@ pub struct VisionProjector {
 	patch             &WeightMatrix
 	patch_bias        []f32
 	positions         &WeightMatrix
-	layers            []VisionLayer
-	post_norm         VisionNorm
+	layers            []EncoderLayer
+	post_norm         EncoderNorm
 	soft_norm         []f32
 	output            &WeightMatrix
 	round_patch_input bool
@@ -112,41 +100,6 @@ fn read_vision_config(g &Gguf) !VisionConfig {
 	}
 }
 
-fn load_vision_norm(g &Gguf, name string, width int) !VisionNorm {
-	return VisionNorm{
-		weight: g.vector(name + '.weight', width)!
-		bias:   g.vector(name + '.bias', width)!
-	}
-}
-
-fn (norm VisionNorm) apply(values []f32, epsilon f32) []f32 {
-	return normalize(values, norm.weight, norm.bias, epsilon)
-}
-
-fn load_vision_layer(g &Gguf, c VisionConfig, index int) !VisionLayer {
-	prefix := 'v.blk.${index}.'
-	return VisionLayer{
-		attn_norm: load_vision_norm(g, prefix + 'ln1', c.dim)!
-		ffn_norm:  load_vision_norm(g, prefix + 'ln2', c.dim)!
-		attention: AttentionWeights{
-			wq:     g.matrix(prefix + 'attn_q.weight', c.dim, c.dim)!
-			wk:     g.matrix(prefix + 'attn_k.weight', c.dim, c.dim)!
-			wv:     g.matrix(prefix + 'attn_v.weight', c.dim, c.dim)!
-			wo:     g.matrix(prefix + 'attn_out.weight', c.dim, c.dim)!
-			q_bias: g.vector(prefix + 'attn_q.bias', c.dim)!
-			k_bias: g.vector(prefix + 'attn_k.bias', c.dim)!
-			v_bias: g.vector(prefix + 'attn_v.bias', c.dim)!
-			o_bias: g.vector(prefix + 'attn_out.bias', c.dim)!
-		}
-		ffn:       GeluFfn{
-			up:        g.matrix(prefix + 'ffn_up.weight', c.ffn, c.dim)!
-			up_bias:   g.vector(prefix + 'ffn_up.bias', c.ffn)!
-			down:      g.matrix(prefix + 'ffn_down.weight', c.dim, c.ffn)!
-			down_bias: g.vector(prefix + 'ffn_down.bias', c.dim)!
-		}
-	}
-}
-
 // open_vision_projector loads a Gemma 3 mmproj GGUF. Encoder and decoder
 // weights are separately owned and use the selected projection backend.
 pub fn open_vision_projector(path string, options ModelOptions) !&VisionProjector {
@@ -184,12 +137,12 @@ fn load_vision_projector(g &Gguf, options ModelOptions) !VisionProjector {
 	patch_matrix := load_matrix(patch, 0, patch.size, c.dim, c.patch * c.patch * 3)!
 	patch_bias := g.vector('v.patch_embd.bias', c.dim)!
 	positions := g.matrix('v.position_embd.weight', c.grid * c.grid, c.dim)!
-	post_norm := load_vision_norm(g, 'v.post_ln', c.dim)!
+	post_norm := load_encoder_norm(g, 'v.post_ln', c.dim)!
 	soft_norm := g.vector('mm.soft_emb_norm.weight', c.dim)!
 	output := load_vision_output(g, c)!
-	mut layers := []VisionLayer{cap: c.layers}
+	mut layers := []EncoderLayer{cap: c.layers}
 	for i in 0 .. c.layers {
-		layers << load_vision_layer(g, c, i)!
+		layers << load_encoder_layer(g, 'v.blk.${i}.', c.dim, c.ffn, false)!
 	}
 	if g.tensors.len != 7 + 16 * c.layers {
 		return error('unsupported tensors in the Gemma 3 vision projector')
@@ -255,7 +208,7 @@ pub fn (mut projector VisionProjector) encode(image RgbImage) !ImageEmbedding {
 		}
 	}
 	for layer in projector.layers {
-		layer.encode(mut hidden, c, mut projector.backend)!
+		layer.encode(mut hidden, c.dim, c.heads, c.epsilon, mut projector.backend)!
 	}
 	for i, values in hidden {
 		hidden[i] = projector.post_norm.apply(values, c.epsilon)
@@ -296,33 +249,4 @@ fn vision_patch(pixels []u8, c VisionConfig, x int, y int, round_to_half bool) [
 		}
 	}
 	return patch
-}
-
-fn (layer &VisionLayer) encode(mut rows [][]f32, c VisionConfig, mut backend ProjectorHandle) ! {
-	mut keys := []f32{cap: rows.len * c.dim}
-	mut values := []f32{cap: rows.len * c.dim}
-	mut queries := [][]f32{cap: rows.len}
-	config := Config{
-		q_size:    c.dim
-		kv_size:   c.dim
-		head_size: c.dim / c.heads
-		heads:     c.heads
-		kv_heads:  c.heads
-	}
-	for row in rows {
-		normalized := layer.attn_norm.apply(row, c.epsilon)
-		q, k, v := layer.attention.project_qkv(normalized, config, mut backend)!
-		queries << q
-		keys << k
-		values << v
-	}
-	for i, query in queries {
-		attended := attention(query, keys, values, config, rows.len - 1)
-		mut output := backend.project(layer.attention.wo, attended)!
-		add_bias(mut output, layer.attention.o_bias)
-		float32.axpy_unitary(1.0, output, mut rows[i])
-		normalized := layer.ffn_norm.apply(rows[i], c.epsilon)
-		ffn := layer.ffn.project(normalized, mut backend)!
-		float32.axpy_unitary(1.0, ffn, mut rows[i])
-	}
 }

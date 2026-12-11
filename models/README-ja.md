@@ -14,6 +14,7 @@ flowchart LR
     choose -->|"質問への回答を生成"| chat["Gemma 3 270M Instruct<br/>SmolLM2-135M-Instruct<br/>Qwen2.5-0.5B-Instruct<br/>Llama 3.2 1B Instruct"]
     choose -->|"コードの穴を埋める"| coder["Qwen2.5-Coder-0.5B"]
     choose -->|"画像付き推論を試す"| vision["TinyGemma3 + mmproj"]
+    choose -->|"音声を文字起こし"| asr["Qwen3-ASR-0.6B + mmproj"]
     choose -->|"小型の畳み込みモデル"| lfm["LFM2-350M"]
     choose -->|"MoE 推論を試す"| moe["Loggenix MoE（8個中2個）<br/>Tiny-Moe（2個中2個）"]
     choose -->|"新しい Qwen と DeepSeek 蒸留版"| modern["Qwen3.5 0.8B–9B<br/>Qwen3 0.6B<br/>DeepSeek-R1-Distill-Qwen 1.5B"]
@@ -39,6 +40,8 @@ flowchart LR
 | `gemma-3-270m-it-Q8_0.gguf` | Q8_0 | 291.5 MB |
 | `tinygemma3-Q8_0.gguf` | Q8_0 | 47.2 MB |
 | `mmproj-tinygemma3.gguf` | Q8_0 / F16 / F32 | 1.04 MB |
+| `Qwen3-ASR-0.6B-Q8_0.gguf` | Q8_0 | 804.7 MB |
+| `mmproj-Qwen3-ASR-0.6B-Q8_0.gguf` | Q8_0 / F16 / F32 | 214.4 MB |
 | `Tiny-Moe.Q8_0.gguf` | Q8_0 | 157.3 MB |
 | `loggenix-moe-0.12B-A0.08B-v2.Q8_0.gguf` | Q8_0 | 147.8 MB |
 | `Qwen3.5-0.8B-Q4_0.gguf` | Q4_0 | 507.2 MB |
@@ -74,6 +77,30 @@ printf '%s  %s\n' \
 TinyGemma3 は固定版の llama.cpp が使う、CIFAR-10 で学習したテスト用モデルです。
 このチェックポイントでは画像1枚につき256位置を使います。
 [固定リビジョンの配布ファイル](https://huggingface.co/ggml-org-dev/tinygemma3-GGUF/tree/c2b2bd4f9472312bc448f29abeeb3af76ec00df5)
+
+</details>
+
+<details>
+<summary>Qwen3-ASR-0.6B で WAV を文字起こし</summary>
+
+```bash
+revision=b98bf4381df3b400b929dcaff0dc83b6dafe221b
+base="https://huggingface.co/ggml-org/Qwen3-ASR-0.6B-GGUF/resolve/$revision"
+for file in Qwen3-ASR-0.6B-Q8_0.gguf mmproj-Qwen3-ASR-0.6B-Q8_0.gguf; do
+  curl -fL "$base/$file" -o "models/$file"
+done
+curl -fL 'https://raw.githubusercontent.com/ggml-org/whisper.cpp/a0b889684771198755889351ee331c405b4b8a90/samples/jfk.wav' \
+  -o models/jfk.wav
+printf '%s  %s\n' \
+  05c9e10cecb37f6fc0cac0e786195dba82f12c15021f0b8a09473dbf3b6f090d models/Qwen3-ASR-0.6B-Q8_0.gguf \
+  3b5e371a03e7d14bc1b5a66f38ff3c5eec3a99b3f96deb72b3814da9adafb16d models/mmproj-Qwen3-ASR-0.6B-Q8_0.gguf \
+  59dfb9a4acb36fe2a2affc14bacbee2920ff435cb13cc314a08c13f66ba7860e models/jfk.wav \
+  | shasum -a 256 -c -
+./llama-v -m models/Qwen3-ASR-0.6B-Q8_0.gguf \
+  --mmproj models/mmproj-Qwen3-ASR-0.6B-Q8_0.gguf --audio models/jfk.wav -c 256 -n 64
+```
+
+検出した言語が表示され、`<asr_text>` に文字起こしが続きます。対応ビルドで `--backend vulkan` または `--backend metal` を追加すると、行列とベクトルの積を GPU で計算します。
 
 </details>
 
@@ -328,6 +355,7 @@ curl -fL "https://huggingface.co/bartowski/DeepSeek-R1-Distill-Qwen-1.5B-GGUF/re
 - **LFM2-350M** は Liquid AI の LFM 1.0 ライセンスで配布されています。検証した SHA-256 は `8e3ebc1c608dc8683adf8c3b3e6a40e2f4eab22aa33b908bff2ac03a1c16d796` です。 [GGUF](https://huggingface.co/LiquidAI/LFM2-350M-GGUF/blob/8fdc9d526b7ed346b19257551b05816c7912ecc2/LFM2-350M-Q4_0.gguf) · [ライセンス](https://huggingface.co/LiquidAI/LFM2-350M/blob/main/LICENSE)
 - **Gemma 3 270M Instruct** には Gemma の利用規約が適用されます。GGUF は配布元から取得してローカルで使います。 [原本](https://huggingface.co/google/gemma-3-270m-it) · [GGUF の固定リビジョン](https://huggingface.co/ggml-org/gemma-3-270m-it-GGUF/blob/e7647be17ae1108f2f605ed061ca0608b171afff/gemma-3-270m-it-Q8_0.gguf) · [Gemma の利用規約](https://gemma.ai/resources/terms/)
 - **TinyGemma3** のモデルと画像射影 GGUF は WTFPL 表記です。 [モデルカード](https://huggingface.co/ggml-org-dev/tinygemma3-GGUF)
+- **Qwen3-ASR-0.6B** と音声射影 GGUF は Apache-2.0 表記です。テスト用 WAV はパブリックドメインのジョン・F・ケネディ大統領就任演説の抜粋です。 [固定 GGUF リリース](https://huggingface.co/ggml-org/Qwen3-ASR-0.6B-GGUF/tree/b98bf4381df3b400b929dcaff0dc83b6dafe221b) · [録音と権利表記](https://commons.wikimedia.org/wiki/File:JFK_inaugural_address.ogg)
 
 - **Llama 3.2 1B Instruct** は Llama 3.2 Community License で配布されています。Q4_0 GGUF は変換版の配布ページから取得できます。検証した SHA-256 は `fa0390e7c043f89ae1847bd6682d748041a99d4ef3de0e0b27d33b6af97a8be8` です。 [GGUF](https://huggingface.co/bartowski/Llama-3.2-1B-Instruct-GGUF/blob/067b946/Llama-3.2-1B-Instruct-Q4_0.gguf) · [ライセンス](https://huggingface.co/meta-llama/Llama-3.2-1B-Instruct/blob/main/LICENSE.txt)
 

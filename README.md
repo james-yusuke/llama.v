@@ -61,6 +61,19 @@ encode an `RgbImage`, prepare the prompt with `model.prepare_image_prompt`,
 and pass it to `context.decode_image_prompt`. File decoding in the CLI uses
 V's standard `stbi` module.
 
+## Audio transcription
+
+Qwen3-ASR-0.6B uses `--mmproj` and `--audio` to transcribe 16 kHz PCM16 WAV
+files. The CLI wraps audio in the model's transcription prompt. Repeat
+`--audio` to include multiple clips. For a custom prompt with markers,
+place one `<__media__>` per clip. The context must fit the projected audio
+positions as well as the text and generated tokens. [Download and run](models/README.md#download-and-run)
+
+The V API uses `model.open_audio_projector` and `projector.encode` on
+normalized mono PCM, followed by `model.prepare_audio_prompt` and
+`context.decode_audio_prompt`. The CLI accepts mono and stereo WAV files
+and averages stereo channels before encoding. [Reference comparison](docs/engine-parity.md#qwen3-asr-audio-comparison)
+
 ## Embeddings
 
 ```sh
@@ -202,7 +215,7 @@ Use `model.new_batch_context` to decode interleaved tokens from multiple sequenc
 
 `context.save_state` returns versioned bytes for the KV cache, recurrent state and last logits. Use `context.restore_state` with the same GGUF files and a context that can fit the saved prefix. `context.logits` retrieves the restored logits. [State round-trip example](engine_api_test.v)
 
-- Little-endian GGUF v2 and v3 with `llama`, `qwen2`, `qwen3`, `qwen3moe`, text-only `qwen35`, `gemma3`, `gpt2`, or dense causal `lfm2` layers. For a split model, pass the first `*-00001-of-*.gguf` file to `-m` and keep the remaining shards in the same directory. Qwen3.5 alternates gated full attention with Gated DeltaNet. The CPU updates its recurrent state, and the selected backend runs its projections.
+- Little-endian GGUF v2 and v3 with `llama`, `qwen2`, `qwen3`, `qwen3moe`, text-only `qwen35`, Qwen3-ASR's `qwen3vl` decoder, `gemma3`, `gpt2`, or dense causal `lfm2` layers. For a split model, pass the first `*-00001-of-*.gguf` file to `-m` and keep the remaining shards in the same directory. Qwen3.5 alternates gated full attention with Gated DeltaNet. The CPU updates its recurrent state, and the selected backend runs its projections.
 - F32, F16, BF16, Q4_0, Q4_1, Q5_0, Q5_1, Q8_0, Q2_K, Q3_K, Q4_K, Q5_K, Q6_K, IQ4_NL, and IQ4_XS weights. F16 and BF16 weights are expanded to F32. The CPU reads quantized matrices from the memory-mapped GGUF. Vulkan, CUDA, and Metal upload packed blocks and decode them during the matrix-vector product.
 - The defaults are 12 GiB for the total mapped GGUF size, 768 MiB for decoded host weights, 12 GiB for GPU weights, and 128 MiB for the KV cache and recurrent state per context. Override them in MiB with `--model-budget-mib`, `--host-weight-budget-mib`, `--gpu-budget-mib`, and `--cache-budget-mib`, or set the byte limits in V `engine.ModelOptions`. Start Qwen3.5 with `-c 256` for short prompts.
 - Qwen3.5 0.8B, 2B, 4B, and 9B text models, Qwen3 0.6B, and DeepSeek-R1-Distill-Qwen 1.5B were tested on CPU and on Apple M4 with Vulkan. [Model downloads and examples](models/README.md)

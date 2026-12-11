@@ -22,6 +22,11 @@ VISION_FILES = {
     "91_cat.png": "0114454ebe3620fd130e727997d9ad9b21a441d242b60e0f756f9623cbc54148",
     "11_truck.png": "2935c6e3f3d4d78284e8ab4fb89f271c057b77956f6fc3c43daf3d6374296108",
 }
+AUDIO_FILES = {
+    "Qwen3-ASR-0.6B-Q8_0.gguf": "05c9e10cecb37f6fc0cac0e786195dba82f12c15021f0b8a09473dbf3b6f090d",
+    "mmproj-Qwen3-ASR-0.6B-Q8_0.gguf": "3b5e371a03e7d14bc1b5a66f38ff3c5eec3a99b3f96deb72b3814da9adafb16d",
+    "jfk.wav": "59dfb9a4acb36fe2a2affc14bacbee2920ff435cb13cc314a08c13f66ba7860e",
+}
 CASES = [
     ("stories", "stories260K.gguf", "270cba1bd5109f42d03350f60406024560464db173c0e387d91f0426d3bd256d",
      "Once upon a time", 32),
@@ -130,6 +135,17 @@ def vision_test_image():
     )
 
 
+def save_projected_rows(result, stem):
+    for index, chunk in enumerate(result["chunks"]):
+        if "embedding" in chunk:
+            values = chunk.pop("embedding")
+            file = f"{stem}-{index}.f32"
+            data = struct.pack(f"<{len(values)}f", *values)
+            (HERE / file).write_bytes(data)
+            chunk["embedding_file"] = file
+            chunk["sha256"] = hashlib.sha256(data).hexdigest()
+
+
 def write_vision_reference(probe, models, directory, parser):
     for name, expected in VISION_FILES.items():
         if digest(models / name) != expected:
@@ -146,17 +162,26 @@ def write_vision_reference(probe, models, directory, parser):
         arguments = [probe, models / "tinygemma3-Q8_0.gguf", models / "mmproj-tinygemma3.gguf",
                      prompt, str(context), "4", *images]
         result = json.loads(subprocess.check_output(arguments))
-        for index, chunk in enumerate(result["chunks"]):
-            if "embedding" in chunk:
-                values = chunk.pop("embedding")
-                file = f"vision-{name}-{index}.f32"
-                data = struct.pack(f"<{len(values)}f", *values)
-                (HERE / file).write_bytes(data)
-                chunk["embedding_file"] = file
-                chunk["sha256"] = hashlib.sha256(data).hexdigest()
+        save_projected_rows(result, f"vision-{name}")
         cases.append(dict(name=name, prompt=prompt, context=context, images=[image.name for image in images], **result))
     payload = dict(reference=REFERENCE, sha256=VISION_FILES, cases=cases)
     (HERE / "vision.json").write_text(json.dumps(payload, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+
+
+def write_audio_reference(probe, models, parser):
+    for name, expected in AUDIO_FILES.items():
+        if digest(models / name) != expected:
+            parser.error(f"unexpected SHA-256 for {models / name}")
+    model, projector, wav = AUDIO_FILES
+    prompt = ("<|im_start|>system\n<|im_end|>\n<|im_start|>user\n<__media__><|im_end|>\n"
+              "<|im_start|>assistant\n")
+    context = 256
+    result = json.loads(subprocess.check_output([probe, models / model, models / projector,
+                                                 prompt, str(context), "64", models / wav]))
+    save_projected_rows(result, "audio-jfk")
+    case = dict(name="jfk", prompt=prompt, context=context, audio=wav, **result)
+    payload = dict(reference=REFERENCE, sha256=AUDIO_FILES, cases=[case])
+    (HERE / "audio.json").write_text(json.dumps(payload, separators=(",", ":")) + "\n", encoding="utf-8")
 
 
 def main():
@@ -165,22 +190,26 @@ def main():
     parser.add_argument("build", type=Path)
     parser.add_argument("--models", type=Path, default=HERE.parent.parent / "models")
     parser.add_argument("--vision-models", type=Path, help="directory with the two TinyGemma3 GGUFs and test PNGs")
+    parser.add_argument("--audio-models", type=Path, help="directory with the two Qwen3-ASR GGUFs and jfk.wav")
     parser.add_argument("--case", choices=[case[0] for case in CASES] + ["samplers", "grammar", "embeddings",
                                                                       "lora", "lora-moe", "control-vector", "draft-rejection",
                                                                       "ngram-simple", "ngram-map", "ngram-mod",
                                                                       "ngram-cache", "dry", "dry-bpe", "adaptive",
                                                                       "infill", "infill-bpe", "infill-coder", "k-quants",
-                                                                      "iq4", "json-schema", "vision"],
+                                                                      "iq4", "json-schema", "vision", "audio"],
                         action="append")
     args = parser.parse_args()
     verify_checkout(args.checkout, parser)
     libraries = (args.build / "bin").resolve()
     with tempfile.TemporaryDirectory() as directory:
-        if not args.case or "vision" in args.case:
-            vision_probe = Path(directory) / "vision_probe"
-            build_probe(args.checkout, libraries, "vision_probe.c", vision_probe,
+        if not args.case or any(name in args.case for name in ("vision", "audio")):
+            media_probe = Path(directory) / "media_probe"
+            build_probe(args.checkout, libraries, "media_probe.c", media_probe,
                         link=("-I", args.checkout / "tools/mtmd", "-l", "mtmd"))
-            write_vision_reference(vision_probe, args.vision_models or args.models, directory, parser)
+            if not args.case or "vision" in args.case:
+                write_vision_reference(media_probe, args.vision_models or args.models, directory, parser)
+            if not args.case or "audio" in args.case:
+                write_audio_reference(media_probe, args.audio_models or args.models, parser)
         quant_cases = [name for name in ["k-quants", "iq4"] if not args.case or name in args.case]
         if quant_cases:
             quant_probe = Path(directory) / "k_quant_probe"
