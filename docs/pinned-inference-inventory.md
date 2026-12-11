@@ -10,7 +10,7 @@ V has inference layouts for 14 of 183 model architectures. Multimodal projector 
 | --- | --- |
 | `bitnet` | [BitNet b1.58-large Q2_K](../tests/reference/bitnet-large-q2-k.json), [TQ2_0 layers](../tests/reference/bitnet-large-tq2-0.json) |
 | `gemma` | [Gemma 2B Instruct Q4_0](../tests/reference/gemma-2b-it.json) |
-| `gemma-embedding` | [EmbeddingGemma 300M Q8_0](../tests/reference/embeddinggemma.json), [Symmetric local attention replay](../tests/reference/embeddinggemma-swa4.json) |
+| `gemma-embedding` | [EmbeddingGemma 300M Q8_0](../tests/reference/embeddinggemma.json), [Symmetric local attention replay](../tests/reference/embeddinggemma-swa4.json), [605-token Apple CPU replay](../tests/reference/embeddinggemma-long.json) |
 | `gemma2` | [Gemma 2 2B Instruct Q4_0](../tests/reference/gemma2-2b.json), [Gemma 2 local attention replay](../tests/reference/gemma2-2b-swa8.json) |
 | `gemma3` | [Gemma 3 270M Q8_0](../tests/reference/gemma3-270m.json), [TinyGemma3 vision](../tests/reference/vision.json) |
 | `gpt2` | [DistilGPT2 Q4_K_S](../tests/reference/gpt2.json), [DistilGPT2 mixed quantization](../tests/reference/compact-model.json), [Mixed IQ1 layers](../tests/reference/iq1-model.json), [Mixed IQ2 layers](../tests/reference/iq2-model.json), [Mixed IQ3 layers](../tests/reference/iq3-model.json), [TQ1_0](../tests/reference/gpt2-tq1-0.json), [TQ2_0](../tests/reference/gpt2-tq2-0.json) |

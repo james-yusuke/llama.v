@@ -113,11 +113,31 @@ fn test_embeddinggemma_matches_pinned_reference() ! {
 	assert compare_embedding_vectors(full, local).cosine < 0.995
 }
 
-fn compare_embeddinggemma(name string, models string, backend Backend) ![]f32 {
+fn test_embeddinggemma_long_apple_cpu_reference() ! {
+	$if macos {
+		models := os.getenv('LLAMA_V_EMBEDDING_GEMMA_MODELS')
+		if models != '' && os.getenv('LLAMA_V_EMBEDDING_GEMMA_LONG') == '1' {
+			compare_embeddinggemma('embeddinggemma-long', models, .cpu,
+				context:       1024
+				pooling_cases: 1
+				max_error:     0.0025
+			)!
+		}
+	}
+}
+
+@[params]
+struct EmbeddingReplayOptions {
+	context       int = 64
+	pooling_cases int = 4
+	max_error     f64 = 0.06
+}
+
+fn compare_embeddinggemma(name string, models string, backend Backend, options EmbeddingReplayOptions) ![]f32 {
 	fixture := os.join_path(@VMODROOT, 'tests', 'reference', name + '.json')
 	spec := json2.decode[EmbeddingReference](os.read_file(fixture)!)!
 	assert spec.reference == '1579b02545274244eb159d204218d8dfab37baf0'
-	assert spec.cases.len == 4
+	assert spec.cases.len == options.pooling_cases
 	mut model := open_model(os.join_path(models, spec.file), backend: backend)!
 	defer { model.close() or { panic(err) } }
 	assert model.architecture() == 'gemma-embedding'
@@ -125,8 +145,8 @@ fn compare_embeddinggemma(name string, models string, backend Backend) ![]f32 {
 	mapping := model.mappings[0]
 	assert mapping.size <= max_int
 	assert sha256.sum(unsafe { mapping.data.vbytes(int(mapping.size)) }).hex() == spec.sha256
-	tokens := model.tokenize(spec.prompt, 64)!
-	without_eos := model.tokenize(spec.prompt, 64, add_eos: false)!
+	tokens := model.tokenize(spec.prompt, options.context)!
+	without_eos := model.tokenize(spec.prompt, options.context, add_eos: false)!
 	assert tokens == spec.tokens
 	assert without_eos == spec.tokens[..spec.tokens.len - 1]
 	mut eog := []int{}
@@ -150,7 +170,7 @@ fn compare_embeddinggemma(name string, models string, backend Backend) ![]f32 {
 			max_relative_error = math.max(max_relative_error, error.relative_error)
 		}
 		eprintln('${name} ${frame.pooling}: cosine >= ${min_cosine}, relative L2 error <= ${max_relative_error}')
-		assert min_cosine >= 0.9985 && max_relative_error <= 0.06
+		assert min_cosine >= 0.9985 && max_relative_error <= options.max_error
 		if pooling == .mean {
 			mean = rows[0]
 		}

@@ -397,7 +397,7 @@ def main():
     parser.add_argument("--iq3-models", type=Path, default=HERE.parent.parent / ".build/port-reference/iq3-models",
                         help="output directory for the generated DistilGPT2 IQ3 fixture")
     parser.add_argument("--case", choices=[case[0] for case in CASES] + ["samplers", "grammar", "embeddings",
-                                                                      "embeddinggemma", "embeddinggemma-swa4",
+                                                                      "embeddinggemma", "embeddinggemma-swa4", "embeddinggemma-long",
                                                                       "lora", "lora-moe", "control-vector", "draft-rejection",
                                                                       "ngram-simple", "ngram-map", "ngram-mod",
                                                                       "ngram-cache", "dry", "dry-bpe", "adaptive",
@@ -494,6 +494,8 @@ def main():
             ("embeddinggemma", *EMBEDDING_GEMMA, "東京の電車"),
             ("embeddinggemma-swa4", *EMBEDDING_GEMMA_SWA4, "東京の電車"),
         ]
+        if args.case and "embeddinggemma-long" in args.case:
+            embedding_cases.append(("embeddinggemma-long", *EMBEDDING_GEMMA, " blue sky" * 300 + " over 東京。"))
         selected_embeddings = [case for case in embedding_cases if not args.case or case[0] in args.case]
         if selected_embeddings:
             embedding_probe = Path(directory) / "embedding_probe"
@@ -508,6 +510,8 @@ def main():
                 command = [embedding_probe, model, prompt]
                 if name != "embeddings":
                     command.append("portable")
+                if name == "embeddinggemma-long":
+                    command.append("mean")
                 result = json.loads(subprocess.check_output(command))
                 payload = dict(reference=REFERENCE, file=file, sha256=sha256, prompt=prompt, **result)
                 (HERE / f"{name}.json").write_text(json.dumps(payload, ensure_ascii=False, indent=2) + "\n",

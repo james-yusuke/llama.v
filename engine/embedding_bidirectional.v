@@ -57,6 +57,12 @@ fn (mut model Model) embed_bidirectional(tokens []int, pooling EmbeddingPooling,
 	)!
 	defer { context.close() }
 	mut backend := context.backend
+	$if macos {
+		// The pinned Apple BLAS backend keeps float activations for batches of 32 or more rows.
+		if positions >= 32 && backend.projector is CpuProjector {
+			backend.q8_activation_mode = .unrounded
+		}
+	}
 	activations := lora_activations(backend.loras, tokens)
 	mut selections := [][]LoraSelection{len: positions}
 	mut hidden := [][]f32{len: positions}

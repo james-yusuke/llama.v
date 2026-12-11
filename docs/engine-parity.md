@@ -333,6 +333,25 @@ python3 tests/reference/generate.py "$reference/upstream" "$reference/build" --m
 LLAMA_V_EMBEDDING_GEMMA_MODELS=models v -prod test engine/embedding_reference_test.v
 ```
 
+Apple BLAS in the pinned CPU build uses F32 activations for projections with
+at least 32 token rows. The V encoder uses F32 activations for its Q8_0
+projections at the same threshold on macOS CPU. The 605-token case crosses the
+published model's local window and matches every token ID. The relative L2
+error after mean pooling fell from 7.17% to 0.0502%, with cosine similarity
+0.99999987 on Apple M4. The same repeated phrase yielded relative errors of
+6.69% at 30 tokens and 0.57% at 32 tokens. The short quantized path still shows
+prompt-dependent differences. Long-input GPU parity is pending.
+[Pinned BLAS backend](https://github.com/ggml-org/llama.cpp/blob/1579b02545274244eb159d204218d8dfab37baf0/ggml/src/ggml-blas/ggml-blas.cpp) · [605-token Apple CPU replay](../tests/reference/embeddinggemma-long.json)
+
+Regenerate the long fixture with the pinned macOS build using Apple BLAS.
+
+```sh
+python3 tests/reference/generate.py "$reference/upstream" "$reference/build" --models models \
+  --case embeddinggemma-long
+LLAMA_V_EMBEDDING_GEMMA_MODELS=models LLAMA_V_EMBEDDING_GEMMA_LONG=1 \
+  v -prod test engine/embedding_reference_test.v
+```
+
 ### LoRA and control vectors
 
 Use `--case lora` and `--case lora-moe` to regenerate the synthetic adapters and

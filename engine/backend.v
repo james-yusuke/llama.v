@@ -22,12 +22,12 @@ enum Q8ActivationMode {
 
 @[heap]
 struct ProjectorHandle {
-	q8_activation_mode Q8ActivationMode
-	round_q4_0         bool
+	round_q4_0 bool
 mut:
-	loras          []LoraSelection
-	control_vector &ControlVector = unsafe { nil }
-	projector      Projector
+	q8_activation_mode Q8ActivationMode
+	loras              []LoraSelection
+	control_vector     &ControlVector = unsafe { nil }
+	projector          Projector
 }
 
 fn (model &Model) new_projector_handle(options ContextOptions) !&ProjectorHandle {
