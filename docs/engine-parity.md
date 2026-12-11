@@ -32,7 +32,7 @@ to compare the inventory with a clean checkout of the baseline revision.
 | Sampling and constraints | Greedy and seeded CPU distribution, Mirostat v1/v2, adaptive-p, configurable order, logit bias, repeat/frequency/presence and DRY penalties, top-n-sigma, top-k, typical, top-p, min-p, XTC, infill, and static and dynamic temperature. GBNF constrains generated tokens eagerly or after a token or literal trigger. JSON Schema converts to the same GBNF engine. Pinned comparisons check sampler traces, grammar and schema masks, and EOG. | Port backend sampling and regular-expression grammar triggers. Expand schema comparison to regex edge cases, one-sided integer limits, numeric constant spellings, overlapping `allOf` properties and further vocabularies. |
 | Adapters and embeddings | GGUF LoRA with token embedding, dense and routed expert weights, adapter switching with a populated cache, and aLoRA invocation matching. GGUF control vectors support scales, inclusive layer ranges and switching on an existing cache. Token embeddings support mean, CLS and last-token pooling. | Check adapters across more model architectures and port encoders and reranker pooling. |
 | Speculative decoding | Separate GGUF models propose greedy or probabilistic tokens. Token history proposals support `ngram-simple`, `ngram-map-k`, `ngram-map-k4v`, shared-index `ngram-mod`, and `ngram-cache` with pinned-format file persistence. Tests compare proposals, rejection, EOG, grammar and continuation after cache rollback. | Port model-specific draft architectures and compare their acceptance, rollback, and logits. |
-| Image and audio inference | TinyGemma3 uses Gemma 3 SigLIP image projection. Qwen3-VL-2B uses spatial M-RoPE and three DeepStack projections for image prompts. Qwen3-ASR-0.6B transcribes WAV and native FLAC. Reference tests check projected rows, text IDs, positions, EOG and fixed-sequence logits. | Verify larger checkpoints, port video and the remaining image and audio architectures and input formats, and verify draft-model decoding and embedding output for multimodal inputs. [Multimodal support](https://github.com/ggml-org/llama.cpp/blob/v1.1.1/docs/multimodal.md) |
+| Image and audio inference | TinyGemma3 uses Gemma 3 SigLIP image projection. Qwen3-VL-2B uses spatial M-RoPE and three DeepStack projections for image prompts. Qwen3-ASR-0.6B transcribes WAV, native FLAC, and MP3. Reference tests check projected rows, text IDs, positions, EOG and fixed-sequence logits. | Verify larger checkpoints, port video and the remaining image and audio architectures and input formats, and verify draft-model decoding and embedding output for multimodal inputs. [Multimodal support](https://github.com/ggml-org/llama.cpp/blob/v1.1.1/docs/multimodal.md) |
 
 ## Backend verification
 
@@ -418,7 +418,7 @@ channels and uses linear interpolation with a fourth-order low-pass filter
 to produce mono 16 kHz. Golden waveform tests compare every sample at
 8, 11.025, 16, 44.1, and 48 kHz, including all 256 codes of each G.711 encoding.
 The decoder also handles mono and stereo 4-bit Microsoft and IMA ADPCM.
-MP3 and additional audio containers remain pending. [Pinned audio loader](https://github.com/ggml-org/llama.cpp/blob/1579b02545274244eb159d204218d8dfab37baf0/tools/mtmd/mtmd-helper.cpp#L294) · [WAV waveform fixtures](../tests/reference/wav.json)
+[Pinned audio loader](https://github.com/ggml-org/llama.cpp/blob/1579b02545274244eb159d204218d8dfab37baf0/tools/mtmd/mtmd-helper.cpp#L294) · [WAV waveform fixtures](../tests/reference/wav.json)
 
 The 48 kHz ASR fixture recodes `jfk.wav` as stereo 24-bit WAVEFORMATEXTENSIBLE.
 It checks the resampled input through the audio projector and transcription
@@ -503,6 +503,45 @@ done
 python3 tests/reference/generate.py .build/port-reference/upstream .build/port-reference/build \
   --case wav --case audio-adpcm --audio-models models
 LLAMA_V_ASR_ADPCM_MODELS=models v -prod media_cli_test.v
+```
+
+#### MP3
+
+The V decoder implements MPEG-1, MPEG-2, and MPEG-2.5 Layer III. It reads
+mono and stereo frames, including CBR, VBR, and free-format streams. It
+uses Xing/Info frame counts and encoder delay and padding for gapless
+output. Frame parsing, the bit reservoir, Huffman decoding, and the
+synthesis filters run in V. MPEG Layers I and II and additional audio
+containers remain pending. [Pinned dr_mp3 implementation](https://github.com/ggml-org/llama.cpp/blob/1579b02545274244eb159d204218d8dfab37baf0/vendor/miniaudio/miniaudio.h#L93721) · [MP3 waveform fixtures](../tests/reference/mp3.json)
+
+The regular CI compares short waveform fixtures with pinned miniaudio.
+The optional Qwen3-ASR test uses 16 kHz mono CBR and 48 kHz stereo VBR
+versions of `jfk.wav`. FFmpeg 9.0.2 and its libmp3lame encoder produced
+the SHA-256-checked inputs.
+
+On Apple M4, the decoders produced 176,000 and 176,001 mono 16 kHz
+samples respectively. The maximum absolute sample difference was 0.000031.
+All four backends matched the prompt and the 30 greedy tokens through
+EOG for each clip. The 48 kHz MP3 fixture allows a projected-value error
+of 0.075. Feeding the pinned miniaudio PCM into the V projector still
+produced a maximum projected-value error of 0.06834 on Apple M4 CPU.
+
+| Apple M4 backend | Maximum projected-value error, 16/48 kHz | Maximum sampled logit error, 16/48 kHz |
+| --- | ---: | ---: |
+| CPU | 0.01893 / 0.06241 | 0.54738 / 0.54147 |
+| VTL Vulkan | 0.01532 / 0.02369 | 0.96854 / 0.74636 |
+| Metal | 0.00986 / 0.06498 | 0.65018 / 0.80369 |
+| OpenCL | 0.02185 / 0.01335 | 0.81764 / 0.83264 |
+
+```sh
+python3 tests/reference/wav_fixtures.py models/jfk.wav models/jfk-48k.wav
+ffmpeg -i models/jfk.wav -fflags +bitexact -flags:a +bitexact \
+  -c:a libmp3lame -b:a 48k models/jfk-16k.mp3
+ffmpeg -i models/jfk-48k.wav -fflags +bitexact -flags:a +bitexact \
+  -c:a libmp3lame -q:a 4 models/jfk-48k.mp3
+python3 tests/reference/generate.py .build/port-reference/upstream .build/port-reference/build \
+  --case mp3 --case audio-mp3 --audio-models models
+LLAMA_V_ASR_MP3_MODELS=models v -prod media_cli_test.v
 ```
 
 ## Baseline observations

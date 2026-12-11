@@ -7,7 +7,7 @@ pub:
 	max_samples int
 }
 
-// decode_audio recognizes little-endian RIFF/WAVE and native FLAC by signature.
+// decode_audio recognizes little-endian RIFF/WAVE, native FLAC, and MP3.
 // It returns mono 16 kHz samples for the audio projector.
 pub fn decode_audio(data []u8, options AudioDecodeOptions) ![]f32 {
 	if data.len >= 4 {
@@ -16,8 +16,11 @@ pub fn decode_audio(data []u8, options AudioDecodeOptions) ![]f32 {
 			'fLaC' { return decode_audio_flac(data, options) }
 			else {}
 		}
+		if data[..3].bytestr() == 'ID3' || (data[0] == 0xff && data[1] & 0xe0 == 0xe0) {
+			return decode_audio_mp3(data, options)
+		}
 	}
-	return error('expected a RIFF/WAVE or native FLAC file')
+	return error('expected a RIFF/WAVE, native FLAC, or MP3 file')
 }
 
 fn checked_audio_samples(frames u64, rate u32, max_samples int) !int {

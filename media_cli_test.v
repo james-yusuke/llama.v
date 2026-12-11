@@ -334,6 +334,13 @@ fn test_qwen3_asr_adpcm_matches_pinned_reference() ! {
 	}
 }
 
+fn test_qwen3_asr_mp3_matches_pinned_reference() ! {
+	model_directory := os.getenv('LLAMA_V_ASR_MP3_MODELS')
+	if model_directory != '' {
+		check_asr_reference(model_directory, 'audio-mp3.json', false)!
+	}
+}
+
 fn check_asr_reference(model_directory string, fixture_name string, flac bool) ! {
 	reference_directory := os.join_path(@VMODROOT, 'tests', 'reference')
 	fixture := json2.decode[MediaReference](os.read_file(os.join_path(reference_directory,
@@ -419,7 +426,9 @@ fn check_asr_clip(mut model engine.Model, model_directory string, reference_dire
 	} else {
 		f32(1.1)
 	}
-	assert embedding_error < 0.04
+	// Pinned PCM replay alone reaches 0.06834 for the stereo MP3 fixture.
+	projection_limit := if spec.name == 'jfk-48k-mp3' { f32(0.075) } else { f32(0.04) }
+	assert embedding_error < projection_limit
 	assert logit_error < logit_limit
 	assert matches == spec.frames.len
 	mut transcript := ''

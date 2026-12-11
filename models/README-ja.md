@@ -110,7 +110,7 @@ printf '%s  %s\n' \
 </details>
 
 <details>
-<summary>Qwen3-ASR-0.6B で WAV と FLAC を文字起こし</summary>
+<summary>Qwen3-ASR-0.6B で WAV、FLAC、MP3 を文字起こし</summary>
 
 ```bash
 revision=b98bf4381df3b400b929dcaff0dc83b6dafe221b
@@ -142,6 +142,9 @@ flac --verify --no-padding --no-seektable -o models/jfk-48k.flac models/jfk-48k.
 
 WAV は Microsoft ADPCM と IMA ADPCM にも対応します。`models/jfk.wav` から
 各形式の比較用ファイルを作る手順を掲載しています。 [ADPCM の比較手順](../docs/engine-parity.md#wav-adpcm)
+
+MP3（MPEG Layer III）も `--audio` に直接渡せます。モノラル CBR と
+ステレオ VBR の比較用ファイルを作る手順を掲載しています。 [MP3 の比較手順](../docs/engine-parity.md#mp3)
 
 </details>
 

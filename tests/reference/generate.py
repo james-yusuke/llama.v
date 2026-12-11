@@ -11,6 +11,7 @@ import tempfile
 from control_vector_fixture import write_control_vector_fixtures
 from flac_fixtures import flac_decoder_cases
 from lora_fixture import write_lora_fixtures
+from mp3_fixtures import mp3_decoder_cases
 from wav_fixtures import wav_decoder_cases, write_jfk_48k
 
 REFERENCE = "1579b02545274244eb159d204218d8dfab37baf0"
@@ -41,6 +42,10 @@ AUDIO_FILES = {
 ADPCM_AUDIO_FILES = {
     "jfk-adpcm_ima_wav.wav": "d41e88236b103cc55b3915936bfcb82f16f06366cf7bdc8a7074d47eb730170f",
     "jfk-adpcm_ms.wav": "3d4748fae65e9deb118525af2e1d12456212e8d392843474abed8046412f566e",
+}
+MP3_AUDIO_FILES = {
+    "jfk-16k.mp3": "826644cfd276a4066ceb5cefd2a31453d502fba967ed568d6054c1efc17eb1f9",
+    "jfk-48k.mp3": "f7ff8002f1df6e9d169e5a4303f9dc123ee07b2556585d3cb6dd0318524fb077",
 }
 CASES = [
     ("stories", "stories260K.gguf", "270cba1bd5109f42d03350f60406024560464db173c0e387d91f0426d3bd256d",
@@ -193,8 +198,8 @@ def write_vision_reference(probe, models, directory, parser):
 
 def write_audio_reference(probe, models, directory, parser, variant):
     checksums = dict(AUDIO_FILES)
-    if variant == "audio-adpcm":
-        checksums.update(ADPCM_AUDIO_FILES)
+    converted = {"audio-adpcm": ADPCM_AUDIO_FILES, "audio-mp3": MP3_AUDIO_FILES}.get(variant, {})
+    checksums.update(converted)
     for name, expected in checksums.items():
         if digest(models / name) != expected:
             parser.error(f"unexpected SHA-256 for {models / name}")
@@ -208,14 +213,15 @@ def write_audio_reference(probe, models, directory, parser, variant):
         write_jfk_48k(models / wav, wav_path)
         checksums[wav_path.name] = digest(wav_path)
         tracks = [wav_path]
-    elif variant == "audio-adpcm":
-        tracks = [models / name for name in ADPCM_AUDIO_FILES]
+    elif converted:
+        tracks = [models / name for name in converted]
     cases = []
     for wav_path in tracks:
         result = json.loads(subprocess.check_output([probe, models / model, models / projector,
                                                      prompt, str(context), "64", wav_path]))
-        save_projected_rows(result, f"audio-{wav_path.stem}")
-        cases.append(dict(name=wav_path.stem, prompt=prompt, context=context, audio=wav_path.name, **result))
+        name = f"{wav_path.stem}-mp3" if variant == "audio-mp3" else wav_path.stem
+        save_projected_rows(result, f"audio-{name}")
+        cases.append(dict(name=name, prompt=prompt, context=context, audio=wav_path.name, **result))
     payload = dict(reference=REFERENCE, sha256=checksums, cases=cases)
     (HERE / f"{variant}.json").write_text(json.dumps(payload, separators=(",", ":")) + "\n", encoding="utf-8")
 
@@ -224,10 +230,10 @@ def write_audio_decoder_references(checkout, directory, formats):
     probe = Path(directory) / "audio_decode_probe"
     include = checkout / "vendor" / "miniaudio"
     subprocess.run(["cc", "-O2", "-I", include, HERE / "audio_decode_probe.c", "-lm", "-o", probe], check=True)
-    inputs = {"wav": wav_decoder_cases, "flac": flac_decoder_cases}
+    inputs = {"wav": wav_decoder_cases(), "flac": flac_decoder_cases(), "mp3": mp3_decoder_cases(directory)}
     for format_name in formats:
         cases = []
-        for name, data in inputs[format_name]():
+        for name, data in inputs[format_name]:
             source = Path(directory) / f"{name}.{format_name}"
             source.write_bytes(data)
             samples = json.loads(subprocess.check_output([probe, source]))
@@ -274,16 +280,17 @@ def main():
                                                                       "ngram-cache", "dry", "dry-bpe", "adaptive",
                                                                       "infill", "infill-bpe", "infill-coder", "k-quants",
                                                                       "iq4", "json-schema", "vision", "qwen3vl-vision", "audio",
-                                                                      "audio-resampled", "audio-adpcm", "wav", "flac"],
+                                                                      "audio-resampled", "audio-adpcm", "audio-mp3",
+                                                                      "wav", "flac", "mp3"],
                         action="append")
     args = parser.parse_args()
     verify_checkout(args.checkout, parser)
     libraries = (args.build / "bin").resolve()
     with tempfile.TemporaryDirectory() as directory:
-        audio_formats = [name for name in ("wav", "flac") if not args.case or name in args.case]
+        audio_formats = [name for name in ("wav", "flac", "mp3") if not args.case or name in args.case]
         if audio_formats:
             write_audio_decoder_references(args.checkout, directory, audio_formats)
-        audio_cases = [name for name in ("audio", "audio-resampled", "audio-adpcm")
+        audio_cases = [name for name in ("audio", "audio-resampled", "audio-adpcm", "audio-mp3")
                        if not args.case or name in args.case]
         if audio_cases or not args.case or {"vision", "qwen3vl-vision"}.intersection(args.case):
             media_probe = Path(directory) / "media_probe"

@@ -12,7 +12,7 @@ const usage = 'Usage: llama-v -m MODEL.gguf [options]
   -p, --prompt TEXT      Text to continue (default: empty)
       --mmproj PATH      Vision or audio projector GGUF
       --image PATH       Load an image for a <__media__> prompt marker (repeatable)
-      --audio PATH       Load a WAV or FLAC clip for a <__media__> prompt marker (repeatable)
+      --audio PATH       Load a WAV, FLAC, or MP3 clip for a <__media__> marker (repeatable)
   -n, --n-predict N|auto Maximum new tokens (default: 32), or generate to EOS
   -c, --ctx-size N       Context size in tokens (default: model maximum)
       --auto            Same as -n auto, bounded by context and cache size
