@@ -162,12 +162,7 @@ fn (projector &Gemma4Vision) encode(image RgbImage, mut backend ProjectorHandle)
 		return error('RGB buffer length does not match the image dimensions')
 	}
 	c := projector.config
-	size := gemma4_vision_image_size(image.width, image.height, c.patch * c.merge)
-	image_pixel_count(size.width, size.height)!
-	grid := ImageGrid{ width: size.width / c.patch, height: size.height / c.patch }
-	if grid.width > projector.x_positions.rows || grid.height > projector.y_positions.rows {
-		return error('Gemma 4 vision patches exceed the position tables')
-	}
+	size, grid := projector.frame_grid(image.width, image.height)!
 	pixels := resample_image(image, size, size, 2)
 	mut hidden := [][]f32{cap: grid.width * grid.height}
 	for y in 0 .. grid.height {
@@ -204,6 +199,17 @@ fn (projector &Gemma4Vision) encode(image RgbImage, mut backend ProjectorHandle)
 		layer.encode(mut hidden, grid.width, shape, x_angles, y_angles, mut backend)!
 	}
 	return ImageEmbedding{ rows: projector.pool(hidden, grid, mut backend)! }
+}
+
+fn (projector &Gemma4Vision) frame_grid(width int, height int) !(ImageGrid, ImageGrid) {
+	c := projector.config
+	size := gemma4_vision_image_size(width, height, c.patch * c.merge)
+	image_pixel_count(size.width, size.height)!
+	grid := ImageGrid{ width: size.width / c.patch, height: size.height / c.patch }
+	if grid.width > projector.x_positions.rows || grid.height > projector.y_positions.rows {
+		return error('Gemma 4 vision patches exceed the position tables')
+	}
+	return size, grid
 }
 
 fn gemma4_vision_angles(size int, width int) []EncoderRotary {

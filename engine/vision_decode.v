@@ -28,8 +28,7 @@ pub fn (mut model Model) prepare_image_prompt(prompt string, images []ImageEmbed
 		return error('image prompts require an open image-capable model')
 	}
 	return ImagePrompt{
-		data: model.tokenize_media_prompt(prompt, images.map(MediaEmbedding{ rows: it.rows, grid: it.grid, kind: .image }),
-			limit)!
+		data: model.tokenize_media_prompt(prompt, images.map(MediaInput(it)), limit)!
 	}
 }
 

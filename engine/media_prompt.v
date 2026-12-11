@@ -11,8 +11,9 @@ enum MediaKind {
 }
 
 struct MediaPromptChunk {
-	tokens    []int
 	embedding MediaEmbedding
+mut:
+	tokens []int
 }
 
 struct ImageGrid {
@@ -33,19 +34,21 @@ fn (embedding MediaEmbedding) rope_offset() int {
 	return embedding.rows.len - math.max(embedding.grid.width, embedding.grid.height)
 }
 
-// MediaInput is one projected image or audio clip.
-pub type MediaInput = AudioEmbedding | ImageEmbedding
+// MediaInput is one projected image, audio clip or video.
+pub type MediaInput = AudioEmbedding | ImageEmbedding | VideoEmbedding
 
-fn (input MediaInput) embedding() MediaEmbedding {
+pub fn (input MediaInput) row_count() int {
 	return match input {
-		ImageEmbedding { MediaEmbedding{ rows: input.rows, grid: input.grid, kind: .image } }
-		AudioEmbedding { MediaEmbedding{ rows: input.rows, kind: .audio } }
+		ImageEmbedding { input.row_count() }
+		AudioEmbedding { input.row_count() }
+		VideoEmbedding { input.row_count() }
 	}
 }
 
 // MediaPrompt contains text and projected media in prompt order.
 @[noinit]
 pub struct MediaPrompt {
+mut:
 	chunks      []MediaPromptChunk
 	positions   []int
 	text_tokens []int
@@ -74,8 +77,7 @@ pub fn (mut model Model) prepare_media_prompt(prompt string, inputs []MediaInput
 	if model.closed || model.arch != 'gemma-embedding2' {
 		return error('multimodal embeddings require an open EmbeddingGemma 2 model')
 	}
-	return model.tokenize_media_prompt(prompt, inputs.map(it.embedding()), math.min(limit,
-		model.config.context))
+	return model.tokenize_media_prompt(prompt, inputs, math.min(limit, model.config.context))
 }
 
 struct MediaDelimiters {
@@ -107,7 +109,7 @@ fn (model &Model) media_delimiters(kind MediaKind) !MediaDelimiters {
 	}
 }
 
-fn (model &Model) tokenize_media_prompt(prompt string, inputs []MediaEmbedding, limit int) !MediaPrompt {
+fn (model &Model) tokenize_media_prompt(prompt string, inputs []MediaInput, limit int) !MediaPrompt {
 	if inputs.len == 0 || limit <= 0 || inputs.len > limit {
 		return error('provide media embeddings and a positive prompt capacity')
 	}
@@ -115,44 +117,72 @@ fn (model &Model) tokenize_media_prompt(prompt string, inputs []MediaEmbedding, 
 	if fragments.len != inputs.len + 1 {
 		return error('prompt requires one <__media__> marker per media input')
 	}
+	mut result := MediaPrompt{ vocabulary: &model.tokenizer }
+	if model.tokenizer.add_bos {
+		result.append_prompt_tokens([model.tokenizer.bos], limit)!
+	}
 	mut delimiters := map[MediaKind]MediaDelimiters{}
-	mut chunks := []MediaPromptChunk{}
-	mut positions := []int{}
-	mut text_tokens := []int{}
-	mut rope_offset := 0
-	mut end := 0
 	for i, fragment in fragments {
-		mut tokens := if i == 0 { []int{} } else { [end] }
-		tokens << model.tokenizer.encode_with_bos(fragment, limit - positions.len - tokens.len, i == 0)!
-		if i < inputs.len {
-			kind := inputs[i].kind
-			markers := delimiters[kind] or {
-				pair := model.media_delimiters(kind)!
-				delimiters[kind] = pair
-				pair
+		model.append_prompt_text(mut result, fragment, limit)!
+		if i == inputs.len {
+			break
+		}
+		input := inputs[i]
+		kind := if input is AudioEmbedding { MediaKind.audio } else { MediaKind.image }
+		labels := delimiters[kind] or {
+			pair := model.media_delimiters(kind)!
+			delimiters[kind] = pair
+			pair
+		}
+		match input {
+			ImageEmbedding {
+				model.append_prompt_embedding(mut result, MediaEmbedding{ rows: input.rows, grid: input.grid, kind: .image },
+					labels, limit)!
 			}
-			tokens << markers.begin
-			end = markers.end
-		} else if model.tokenizer.add_eos {
-			tokens << model.tokenizer.eos
-		}
-		if tokens.len > limit - positions.len {
-			return error('media prompt exceeds the ${limit}-token context')
-		}
-		if tokens.len > 0 {
-			chunks << MediaPromptChunk{ tokens: tokens }
-			positions << tokens
-			text_tokens << tokens
-		}
-		if i < inputs.len {
-			embedding := inputs[i]
-			model.validate_media_rows(embedding, limit - positions.len)!
-			chunks << MediaPromptChunk{ embedding: embedding }
-			positions << []int{len: embedding.rows.len, init: -1}
-			rope_offset += embedding.rope_offset()
+			AudioEmbedding {
+				model.append_prompt_embedding(mut result, MediaEmbedding{ rows: input.rows, kind: .audio },
+					labels, limit)!
+			}
+			VideoEmbedding {
+				model.append_prompt_video(mut result, input, labels, limit)!
+			}
 		}
 	}
-	return MediaPrompt{ chunks: chunks, positions: positions, text_tokens: text_tokens, vocabulary: &model.tokenizer, rope_offset: rope_offset }
+	if model.tokenizer.add_eos {
+		result.append_prompt_tokens([model.tokenizer.eos], limit)!
+	}
+	return result
+}
+
+fn (mut prompt MediaPrompt) append_prompt_tokens(tokens []int, limit int) ! {
+	if tokens.len > limit - prompt.positions.len {
+		return error('media prompt exceeds the ${limit}-token context')
+	}
+	if tokens.len == 0 {
+		return
+	}
+	last := prompt.chunks.len - 1
+	if last >= 0 && prompt.chunks[last].tokens.len > 0 {
+		prompt.chunks[last].tokens << tokens
+	} else {
+		prompt.chunks << MediaPromptChunk{ tokens: tokens }
+	}
+	prompt.positions << tokens
+	prompt.text_tokens << tokens
+}
+
+fn (model &Model) append_prompt_text(mut prompt MediaPrompt, text string, limit int) ! {
+	tokens := model.tokenizer.encode_with_bos(text, limit - prompt.positions.len, false)!
+	prompt.append_prompt_tokens(tokens, limit)!
+}
+
+fn (model &Model) append_prompt_embedding(mut prompt MediaPrompt, embedding MediaEmbedding, labels MediaDelimiters, limit int) ! {
+	prompt.append_prompt_tokens([labels.begin], limit)!
+	model.validate_media_rows(embedding, limit - prompt.positions.len)!
+	prompt.chunks << MediaPromptChunk{ embedding: embedding }
+	prompt.positions << []int{len: embedding.rows.len, init: -1}
+	prompt.rope_offset += embedding.rope_offset()
+	prompt.append_prompt_tokens([labels.end], limit)!
 }
 
 fn (tokenizer &Tokenizer) media_delimiter(label string) !int {

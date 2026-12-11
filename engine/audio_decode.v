@@ -23,8 +23,7 @@ pub fn (mut model Model) prepare_audio_prompt(prompt string, inputs []AudioEmbed
 		return error('audio prompts require an open audio-capable model')
 	}
 	return AudioPrompt{
-		data: model.tokenize_media_prompt(prompt, inputs.map(MediaEmbedding{ rows: it.rows, kind: .audio }),
-			limit)!
+		data: model.tokenize_media_prompt(prompt, inputs.map(MediaInput(it)), limit)!
 	}
 }
 

@@ -14,7 +14,7 @@ flowchart LR
     choose -->|"BitNet を試す"| bitnet["BitNet b1.58-large 700M"]
     choose -->|"質問への回答を生成"| chat["初代 Gemma 2B / Gemma 2 2B / Gemma 3 270M Instruct<br/>SmolLM2-135M-Instruct<br/>Qwen2.5-0.5B-Instruct<br/>Llama 3.2 1B Instruct<br/>Phi-3 Mini 4K / 128K Instruct"]
     choose -->|"文章の埋め込みを生成"| embedding["EmbeddingGemma 300M / EmbeddingGemma 2"]
-    choose -->|"文章・画像・音声をまとめて埋め込む"| media_embedding["EmbeddingGemma 2 + mmproj"]
+    choose -->|"文章・画像・音声・動画を埋め込む"| media_embedding["EmbeddingGemma 2 + mmproj"]
     choose -->|"コードの穴を埋める"| coder["Qwen2.5-Coder-0.5B"]
     choose -->|"画像付き推論を試す"| vision["TinyGemma3 + mmproj<br/>Qwen3-VL-2B + mmproj"]
     choose -->|"音声を文字起こし"| asr["Qwen3-ASR-0.6B + mmproj"]
@@ -232,7 +232,7 @@ L2 正規化済みの768次元ベクトルが JSON で1本返ります。検索�
 </details>
 
 <details>
-<summary>EmbeddingGemma 2 で文章・画像・音声の埋め込みを生成</summary>
+<summary>EmbeddingGemma 2 で文章・画像・音声・動画の埋め込みを生成</summary>
 
 ```bash
 revision=6ea3e3a309d12a4779cfda98b8c19800d2d5da71
@@ -272,6 +272,19 @@ printf '%s  %s\n' '0531309472a6bc6f4b146c3736eee7795ec9db1903c25490d3c937490cef6
   --image photo.png --audio speech.wav -c 2048 \
   -p '写真 <__media__> と録音 <__media__>'
 ```
+
+動画も同じ画像射影モデルを使います。FFmpeg と FFprobe を `PATH` に追加するか、
+`--video-ffmpeg-bin-dir` に両方のコマンドがあるディレクトリを指定します。
+
+```bash
+./llama-v -m "models/$file" --embedding --mmproj "models/$projector" \
+  --video clip.mp4 --video-fps 2 -c 4096 -p '動画 <__media__>'
+```
+
+既定では毎秒4フレームを抽出し、5秒間隔で時刻ラベルを入れます。
+`--video-timestamp-interval-ms 0` で時刻ラベルを省略できます。
+各 `--video` はフレームをまとめて1つのマーカーに対応します。
+動画の映像を使い、別の音声を加える場合は `--audio` を指定します。
 
 CLI は既定で L2 正規化済みの768次元ベクトルを JSON で1本返します。入力がコンテキストに収まらないときは `-c` を増やします。 [モデルカード](https://huggingface.co/google/embeddinggemma-2)
 

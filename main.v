@@ -13,6 +13,10 @@ const usage = 'Usage: llama-v -m MODEL.gguf [options]
       --mmproj PATH      Vision and/or audio projector GGUF
       --image PATH       Load an image for a <__media__> prompt marker (repeatable)
       --audio PATH       Load a WAV, FLAC, or MPEG audio clip for a <__media__> marker (repeatable)
+      --video PATH       Load sampled video frames for a <__media__> marker (repeatable, requires --embedding)
+      --video-fps FPS    Sample video at this rate (default: 4, non-positive: source rate)
+      --video-timestamp-interval-ms N  Timestamp interval (default: 5000, non-positive: disabled)
+      --video-ffmpeg-bin-dir DIR       Find ffmpeg and ffprobe in this directory
   -n, --n-predict N|auto Maximum new tokens (default: 32), or generate to EOS
   -c, --ctx-size N       Context size in tokens (default: model maximum)
       --auto            Same as -n auto, bounded by context and cache size
@@ -76,6 +80,7 @@ mut:
 	prompt         string
 	mmproj         string
 	media          []MediaFile
+	video_options  CliVideoOptions
 	predict        ?int
 	context        int
 	sampling       engine.SamplerOptions
@@ -146,7 +151,9 @@ fn parse_options(args []string) !Options {
 				}
 				i += 2
 			}
-			'-m', '--model', '-p', '--prompt', '--mmproj', '--image', '--audio', '-n', '--n-predict',
+			'-m', '--model', '-p', '--prompt', '--mmproj', '--image', '--audio', '--video',
+			'--video-fps', '--video-timestamp-interval-ms', '--video-ffmpeg-bin-dir', '-n',
+			'--n-predict',
 			'-c',
 			'--ctx-size', '--temp',
 			'--seed', '--top-k', '--top-p', '--min-p', '--min-keep', '--typical', '--typical-p',
@@ -185,6 +192,18 @@ fn parse_options(args []string) !Options {
 					'--mmproj' { opts.mmproj = value }
 					'--image' { opts.media << MediaFile{ kind: .image, path: value } }
 					'--audio' { opts.media << MediaFile{ kind: .audio, path: value } }
+					'--video' { opts.media << MediaFile{ kind: .video, path: value } }
+					'--video-fps' {
+						fps := f32(strconv.atof64(value)!)
+						if math.is_nan(fps) || math.is_inf(fps, 0) {
+							return error('--video-fps requires a finite frame rate')
+						}
+						opts.video_options.fps = fps
+					}
+					'--video-timestamp-interval-ms' {
+						opts.video_options.timestamp_interval_ms = strconv.parse_int(value, 10, 64)!
+					}
+					'--video-ffmpeg-bin-dir' { opts.video_options.bin_dir = value }
 					'-n', '--n-predict' {
 						opts.predict = if value == 'auto' {
 							automatic_tokens
@@ -330,9 +349,12 @@ fn parse_options(args []string) !Options {
 	if !opts.embedding && opts.media.any(it.kind == .image) && opts.media.any(it.kind == .audio) {
 		return error('using --image and --audio together requires --embedding')
 	}
+	if !opts.embedding && opts.media.any(it.kind == .video) {
+		return error('--video requires --embedding')
+	}
 	has_media := opts.media.len > 0
 	if has_media != (opts.mmproj != '') {
-		return error('pair --mmproj with --image or --audio')
+		return error('pair --mmproj with --image, --audio or --video')
 	}
 	if has_media && opts.draft_model != '' {
 		return error('media prompts cannot use a separate draft model')
@@ -395,7 +417,7 @@ fn run(opts Options) ! {
 		embedding_options := engine.EmbeddingOptions{ ...opts.embed_options, loras: loras, control_vector: control_vector }
 		rows := if opts.media.len > 0 {
 			prompt := prepare_cli_embedding_prompt(mut model, opts.prompt, opts.mmproj, opts.media,
-				context)!
+				context, opts.video_options)!
 			model.embed_media_prompt(prompt, embedding_options)!
 		} else {
 			tokens := model.tokenize(opts.prompt, context)!

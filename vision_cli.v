@@ -40,16 +40,21 @@ fn project_cli_images(mut model engine.Model, mmproj string, paths []string, max
 	mut images := []engine.ImageEmbedding{cap: paths.len}
 	mut remaining := max_rows
 	for path in paths {
-		if remaining < 1 {
-			return error('images exceed remaining context positions')
-		}
-		image := load_cli_image(path) or { return error('image ${path}: ${err}') }
-		projected := projector.encode(image)!
+		projected := project_cli_image(mut projector, path, remaining)!
 		remaining -= projected.row_count()
-		if remaining < 0 {
-			return error('images exceed remaining context positions')
-		}
 		images << projected
 	}
 	return images
+}
+
+fn project_cli_image(mut projector engine.VisionProjector, path string, remaining int) !engine.ImageEmbedding {
+	if remaining < 1 {
+		return error('images exceed remaining context positions')
+	}
+	image := load_cli_image(path) or { return error('image ${path}: ${err}') }
+	projected := projector.encode(image)!
+	if projected.row_count() > remaining {
+		return error('images exceed remaining context positions')
+	}
+	return projected
 }

@@ -14,7 +14,7 @@ flowchart LR
     choose -->|"Try BitNet"| bitnet["BitNet b1.58-large 700M"]
     choose -->|"Answer a prompt"| chat["Gemma 2B / Gemma 2 2B / Gemma 3 270M Instruct<br/>SmolLM2-135M-Instruct<br/>Qwen2.5-0.5B-Instruct<br/>Llama 3.2 1B Instruct<br/>Phi-3 Mini 4K / 128K Instruct"]
     choose -->|"Create text embeddings"| embedding["EmbeddingGemma 300M / EmbeddingGemma 2"]
-    choose -->|"Embed images, audio and text together"| media_embedding["EmbeddingGemma 2 + mmproj"]
+    choose -->|"Embed text, images, audio or video"| media_embedding["EmbeddingGemma 2 + mmproj"]
     choose -->|"Fill a code gap"| coder["Qwen2.5-Coder-0.5B"]
     choose -->|"Try an image prompt"| vision["TinyGemma3 + mmproj<br/>Qwen3-VL-2B + mmproj"]
     choose -->|"Transcribe speech"| asr["Qwen3-ASR-0.6B + mmproj"]
@@ -233,7 +233,7 @@ use the query and document prefixes appropriate for your task. [Model card](http
 </details>
 
 <details>
-<summary>EmbeddingGemma 2 text, image, and audio embeddings</summary>
+<summary>EmbeddingGemma 2 text, image, audio and video embeddings</summary>
 
 ```bash
 revision=6ea3e3a309d12a4779cfda98b8c19800d2d5da71
@@ -273,6 +273,19 @@ prompt has no markers, the files are placed before the text.
   --image photo.png --audio speech.wav -c 2048 \
   -p 'A photo <__media__> with a recording <__media__>'
 ```
+
+Video uses the same vision projector. Install FFmpeg and FFprobe on your
+`PATH` or point `--video-ffmpeg-bin-dir` at their directory.
+
+```bash
+./llama-v -m "models/$file" --embedding --mmproj "models/$projector" \
+  --video clip.mp4 --video-fps 2 -c 4096 -p 'A video <__media__>'
+```
+
+The default sample rate is four frames per second and the timestamp interval
+is five seconds. Set `--video-timestamp-interval-ms 0` to omit timestamps.
+Each `--video` and its sampled frames occupy one marker in the prompt. The
+visual stream supplies the frames, and `--audio` can add a separate recording.
 
 The CLI returns a single L2-normalized 768-dimensional vector by default. Use a larger `-c` when the input requires more positions. [Model card](https://huggingface.co/google/embeddinggemma-2)
 

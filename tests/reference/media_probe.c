@@ -63,14 +63,21 @@ int main(int argc, char ** argv) {
     if (!decoder || !media) return 1;
 
     mtmd_bitmap ** bitmaps = calloc(media_count, sizeof(*bitmaps));
+    mtmd_helper_video ** videos = calloc(media_count, sizeof(*videos));
     const int vocab_size = llama_vocab_n_tokens(llama_model_get_vocab(model));
     struct score * scores = malloc(vocab_size * sizeof(*scores));
-    if (!bitmaps || !scores) return 1;
+    if (!bitmaps || !videos || !scores) return 1;
+    mtmd_helper_init_opt opt = mtmd_helper_init_opt_default();
+    const char * fps = getenv("LLAMA_V_REFERENCE_VIDEO_FPS");
+    const char * interval = getenv("LLAMA_V_REFERENCE_VIDEO_TIMESTAMP_MS");
+    if (fps) opt.video_params.fps_target = strtof(fps, NULL);
+    if (interval) opt.video_params.timestamp_interval_ms = strtoll(interval, NULL, 10);
     for (int i = 0; i < media_count; ++i) {
         const struct mtmd_helper_bitmap_wrapper input = mtmd_helper_bitmap_init_from_file(
-            media, argv[6 + i], false, mtmd_helper_init_opt_default());
-        if (!input.bitmap || input.video_ctx) return 1;
+            media, argv[6 + i], false, opt);
+        if (!input.bitmap) return 1;
         bitmaps[i] = input.bitmap;
+        videos[i] = input.video_ctx;
     }
     mtmd_input_chunks * chunks = mtmd_input_chunks_init();
     const struct mtmd_input_text prompt = { argv[3], strlen(argv[3]), true, true };
@@ -157,8 +164,12 @@ int main(int argc, char ** argv) {
     }
     puts("]}");
     mtmd_input_chunks_free(chunks);
-    for (int i = 0; i < media_count; ++i) mtmd_bitmap_free(bitmaps[i]);
+    for (int i = 0; i < media_count; ++i) {
+        mtmd_bitmap_free(bitmaps[i]);
+        if (videos[i]) mtmd_helper_video_free(videos[i]);
+    }
     free(bitmaps);
+    free(videos);
     free(scores);
     mtmd_free(media);
     llama_free(decoder);

@@ -261,6 +261,20 @@ pub fn (mut projector VisionProjector) encode(image RgbImage) !ImageEmbedding {
 	}
 }
 
+// video_frame_token_count returns the number of projected rows for a Gemma 4 video frame.
+pub fn (projector &VisionProjector) video_frame_token_count(width int, height int) !int {
+	if projector.closed {
+		return error('vision projector is closed')
+	}
+	image_pixel_count(width, height)!
+	encoder := projector.encoder
+	if encoder is Gemma4Vision {
+		_, grid := encoder.frame_grid(width, height)!
+		return (grid.width / encoder.config.merge) * (grid.height / encoder.config.merge)
+	}
+	return error('video frame projection requires a Gemma 4 vision projector')
+}
+
 fn (projector &Gemma3Vision) encode(image RgbImage, mut backend ProjectorHandle) !ImageEmbedding {
 	c := projector.config
 	pixels := resize_gemma3_image(image, c.side)!

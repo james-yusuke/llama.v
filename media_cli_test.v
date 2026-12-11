@@ -6,6 +6,7 @@ import engine
 import json2
 import math
 import os
+import rand
 
 struct MediaScore {
 	id    int
@@ -26,25 +27,28 @@ struct MediaChunkReference {
 }
 
 struct MediaCase {
-	name            string
-	prompt          string
-	context         int
-	positions       int
-	images          []string
-	clips           []string
-	media           []string
-	audio           string
-	chunks          []MediaChunkReference
-	eog             []int
-	vocabulary_size int
-	frames          []MediaFrame
-	embedding       []f32
+	name               string
+	prompt             string
+	context            int
+	positions          int
+	images             []string
+	clips              []string
+	media              []string
+	video_fps          f32
+	video_timestamp_ms i64
+	audio              string
+	chunks             []MediaChunkReference
+	eog                []int
+	vocabulary_size    int
+	frames             []MediaFrame
+	embedding          []f32
 }
 
 struct MediaReference {
-	reference string
-	sha256    map[string]string
-	cases     []MediaCase
+	reference    string
+	sha256       map[string]string
+	cases        []MediaCase
+	video_sha256 string
 }
 
 fn test_image_flags_require_their_pair() ! {
@@ -76,6 +80,39 @@ fn test_embedding_media_flags_preserve_order_and_fill_missing_markers() ! {
 	assert prompt_with_media_markers('caption', opts.media.len) == '<__media__><__media__><__media__>caption'
 	text := '<__media__> beside <__media__> and <__media__>'
 	assert prompt_with_media_markers(text, opts.media.len) == text
+}
+
+fn test_video_options_and_display_geometry() ! {
+	opts := parse_options(['-m', 'e.gguf', '--embedding', '--mmproj', 'p.gguf', '--video', 'clip.mkv',
+		'--audio', 'speech.wav', '--video-fps', '2.5', '--video-timestamp-interval-ms', '0',
+		'--video-ffmpeg-bin-dir', 'tools'])!
+	assert opts.media == [MediaFile{ kind: .video, path: 'clip.mkv' },
+		MediaFile{ kind: .audio, path: 'speech.wav' }]
+	assert opts.video_options == CliVideoOptions{ fps: 2.5, timestamp_interval_ms: 0, bin_dir: 'tools' }
+	for args in [
+		['-m', 'e.gguf', '--video', 'clip.mkv'],
+		['-m', 'e.gguf', '--mmproj', 'p.gguf', '--video', 'clip.mkv'],
+		['-m', 'e.gguf', '--embedding', '--mmproj', 'p.gguf', '--video', 'clip.mkv', '--video-fps',
+			'NaN'],
+	] {
+		if _ := parse_options(args) {
+			assert false, 'accepted an invalid video configuration'
+		}
+	}
+	stream := VideoStream{
+		width:               64
+		height:              48
+		sample_aspect_ratio: '3:2'
+		r_frame_rate:        '24000/1001'
+		side_data_list:      [VideoStreamSideData{ rotation: -90 }]
+	}
+	format := stream.frame_format(4)!
+	assert format.width == 48 && format.height == 96
+	assert format.filter == 'fps=4.000000,scale=48:96'
+	native := stream.frame_format(0)!
+	assert math.abs(native.fps - f32(24000.0 / 1001.0)) < 0.00001
+	tie := stream.frame_format(0.0078125)!
+	assert tie.filter == 'fps=0.007812,scale=48:96'
 }
 
 fn vision_pattern(width int, height int) engine.RgbImage {
@@ -323,11 +360,11 @@ fn test_embeddinggemma2_mixed_media_matches_pinned_reference() ! {
 		kind: if it.ends_with('.png') { .image } else { .audio }
 		path: os.join_path(model_directory, it)
 	})
-	projected := project_cli_media(mut model, projector, files, first.context)!
+	projected := project_cli_media(mut model, projector, files, first.context, CliVideoOptions{})!
 	assert projected.len == 2 && projected[0] is engine.ImageEmbedding
 	assert projected[1] is engine.AudioEmbedding
 	if _ := prepare_cli_embedding_prompt(mut model, engine.media_marker, projector, files,
-		first.context) {
+		first.context, CliVideoOptions{}) {
 		assert false, 'accepted a mixed prompt with a missing marker'
 	}
 	mut inputs := map[string]engine.MediaInput{}
@@ -350,6 +387,7 @@ fn test_embeddinggemma2_mixed_media_matches_pinned_reference() ! {
 				rows := match media {
 					engine.ImageEmbedding { media.rows() }
 					engine.AudioEmbedding { media.rows() }
+					engine.VideoEmbedding { return error('unexpected video in mixed fixture') }
 				}
 				diff := compare_media_rows(references, rows, chunk)!
 				projection_error = math.max(projection_error, diff.rms_ratio)
@@ -363,6 +401,85 @@ fn test_embeddinggemma2_mixed_media_matches_pinned_reference() ! {
 		assert_media_eog(mut model, spec)
 		if _ := model.prepare_media_prompt(spec.prompt, ordered, prompt.token_count() - 1) {
 			assert false, 'accepted a mixed prompt beyond its context limit'
+		}
+		actual := model.embed_media_prompt(prompt)!
+		assert actual.len == 1 && actual[0].len == 768 && spec.embedding.len == 768
+		pooled_error := relative_embedding_error(actual[0], spec.embedding)
+		eprintln('${spec.name} ${backend}: projection relative L2 ${projection_error}, pooled relative L2 ${pooled_error}')
+		assert projection_error <= 0.10
+		assert pooled_error <= 0.06
+	}
+}
+
+fn video_test_data() []u8 {
+	mut data := 'YUV4MPEG2 W64 H48 F4:1 Ip A1:1 C444\n'.bytes()
+	for frame in 0 .. 4 {
+		data << 'FRAME\n'.bytes()
+		for plane in 0 .. 3 {
+			for y in 0 .. 48 {
+				for x in 0 .. 64 {
+					data << u8((x * 3 + y * 5 + frame * 37 + plane * 43) % 196 + 30)
+				}
+			}
+		}
+	}
+	return data
+}
+
+fn test_embeddinggemma2_video_matches_pinned_reference() ! {
+	model_directory := os.getenv('LLAMA_V_EMBEDDING_GEMMA2_VIDEO_MODELS')
+	if model_directory == '' {
+		return
+	}
+	backend := engine.parse_backend(os.getenv_opt('LLAMA_V_EMBEDDING_GEMMA2_VIDEO_BACKEND') or { 'cpu' })!
+	references := os.join_path(@VMODROOT, 'tests', 'reference')
+	fixture := json2.decode[MediaReference](os.read_file(os.join_path(references,
+		'embeddinggemma2-video.json'))!)!
+	assert fixture.reference == '1579b02545274244eb159d204218d8dfab37baf0'
+	for file, digest in fixture.sha256 {
+		assert digest_media_file(os.join_path(model_directory, file))! == digest
+	}
+	data := video_test_data()
+	assert sha256.sum(data).hex() == fixture.video_sha256
+	path := os.join_path(os.temp_dir(), 'llama-v-test-${rand.uuid_v4()}.y4m')
+	os.write_file_array(path, data)!
+	defer { os.rm(path) or {} }
+	mut model := engine.open_model(os.join_path(model_directory, 'embeddinggemma-2-Q8_0.gguf'),
+		backend: backend
+	)!
+	defer { model.close() or { panic(err) } }
+	mmproj := os.join_path(model_directory, 'mmproj-embeddinggemma-2-Q8_0.gguf')
+	files := [MediaFile{ kind: .video, path: path }]
+	if _ := project_cli_media(mut model, mmproj, files, 100, CliVideoOptions{}) {
+		assert false, 'accepted a video with too many sampled frames'
+	}
+	for spec in fixture.cases {
+		projected := project_cli_media(mut model, mmproj, files, spec.context,
+			CliVideoOptions{ fps: spec.video_fps, timestamp_interval_ms: spec.video_timestamp_ms })!
+		assert projected.len == 1
+		input := projected[0]
+		if input !is engine.VideoEmbedding {
+			return error('expected projected video frames')
+		}
+		mut index := 0
+		mut expected_tokens := []int{}
+		mut projection_error := f32(0)
+		for chunk in spec.chunks {
+			if chunk.rows == 0 {
+				expected_tokens << chunk.tokens
+			} else {
+				diff := compare_media_rows(references, input.frame_rows(index)!, chunk)!
+				projection_error = math.max(projection_error, diff.rms_ratio)
+				index++
+			}
+		}
+		assert index == input.frame_count()
+		prompt := model.prepare_media_prompt(spec.prompt, projected, spec.context)!
+		assert prompt.tokens() == expected_tokens
+		assert prompt.token_count() == spec.positions && prompt.position_count() == spec.positions
+		assert_media_eog(mut model, spec)
+		if _ := model.prepare_media_prompt(spec.prompt, projected, prompt.token_count() - 1) {
+			assert false, 'accepted a video prompt beyond its context limit'
 		}
 		actual := model.embed_media_prompt(prompt)!
 		assert actual.len == 1 && actual[0].len == 768 && spec.embedding.len == 768
