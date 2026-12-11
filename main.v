@@ -1,14 +1,23 @@
 module main
 
+import engine
+import json2
 import math
 import os
-import rand
 import strconv
 
 const usage = 'Usage: llama-v -m MODEL.gguf [options]
 
-  -m, --model PATH       Little-endian GGUF v3 model
+  -m, --model PATH       Little-endian GGUF v2/v3 model or its first shard
   -p, --prompt TEXT      Text to continue (default: empty)
+      --mmproj PATH      Vision and/or audio projector GGUF
+      --image PATH       Load an image for a <__media__> prompt marker (repeatable)
+      --audio PATH       Load a WAV, FLAC, or MPEG audio clip for a <__media__> marker (repeatable)
+      --audio-stream     Project audio files in streaming batches (Gemma 4 and EmbeddingGemma 2)
+      --video PATH       Load sampled video frames for a <__media__> marker (repeatable)
+      --video-fps FPS    Sample video at this rate (default: 4, non-positive: source rate)
+      --video-timestamp-interval-ms N  Timestamp interval (default: 5000, non-positive: disabled)
+      --video-ffmpeg-bin-dir DIR       Find ffmpeg and ffprobe in this directory
   -n, --n-predict N|auto Maximum new tokens (default: 32), or generate to EOS
   -c, --ctx-size N       Context size in tokens (default: model maximum)
       --auto            Same as -n auto, bounded by context and cache size
@@ -16,24 +25,106 @@ const usage = 'Usage: llama-v -m MODEL.gguf [options]
       --until-answer    Bound Qwen3-family thinking and continue the answer (default: auto)
       --temp T          Sampling temperature (default: 0, greedy)
       --seed N          Sampling seed (default: random)
-      --backend NAME    Use cpu (default), vulkan, or cuda for matrix-vector products
-      --gpu             Use the built-in GPU backend (Vulkan takes priority)
+      --embedding       Return embeddings as a JSON array
+      --pooling MODE    Use none, mean, cls, or last (default: model setting)
+      --embd-normalize N Use -1 for raw values, 0 for max scaling, or a positive p-norm (default: 2)
+' + sampler_usage + '
+      --grammar GBNF    Constrain generated tokens with a GBNF grammar
+      --grammar-file PATH Read the grammar from a file
+  -j, --json-schema JSON Constrain generation with a JSON Schema
+ -jf, --json-schema-file PATH Read the JSON Schema from a file
+      --grammar-root RULE Start rule (default: root)
+      --grammar-trigger-token ID   Apply the grammar from this token
+      --grammar-trigger-word TEXT  Apply the grammar from this literal text
+      --backend NAME    Use cpu (default), vulkan, cuda, metal, or opencl for matrix-vector products
+      --gpu             Use the first compiled GPU backend in the order Vulkan, CUDA, Metal, OpenCL
+      --model-draft PATH       Draft GGUF for speculative decoding
+      --spec-type MODE         draft-simple, ngram-simple, ngram-map-k, ngram-map-k4v, ngram-mod, ngram-cache, or none
+      --spec-draft-n-max N     Maximum draft tokens per verification (default: 3)
+      --spec-draft-n-min N     Minimum draft tokens to verify (default: 0)
+      --spec-draft-p-min P     Minimum top-10 draft probability (default: 0)
+      --spec-draft-sampling MODE   greedy or probabilistic (default: greedy)
+      --spec-ngram-simple-size-n N Lookup suffix length (default: 12)
+      --spec-ngram-simple-size-m N Maximum continuation length (default: 48)
+      --spec-ngram-map-k-size-n N  Indexed suffix length (default: 12)
+      --spec-ngram-map-k-size-m N  Indexed continuation length (default: 48)
+      --spec-ngram-map-k-min-hits N Key-only compatibility setting (default: 1)
+      --spec-ngram-map-k4v-size-n N    Indexed suffix length (default: 12)
+      --spec-ngram-map-k4v-size-m N    Indexed continuation length (default: 48)
+      --spec-ngram-map-k4v-min-hits N  Minimum key hits before drafting (default: 1)
+      --spec-ngram-mod-n-match N  Lookup suffix length (default: 24)
+      --spec-ngram-mod-n-max N    Maximum continuation length (default: 64)
+      --spec-ngram-mod-n-min N    Minimum continuation length on a miss (default: 48)
+      --lookup-cache-static PATH  Read a fixed corpus cache for ngram-cache
+      --lookup-cache-dynamic PATH Read and update a generation cache for ngram-cache
+      --lora PATH       Apply a LoRA adapter at scale 1
+      --lora-scaled PATH:SCALE Apply an adapter at the given scale
+      --control-vector PATH Apply a GGUF control vector at scale 1
+      --control-vector-scaled PATH:SCALE Apply a control vector at the given scale
+      --control-vector-layer-range START END Set the inclusive block range
+      --model-budget-mib N       Total mapped GGUF size (default: 12288)
+      --host-weight-budget-mib N Decoded host weights (default: 768)
+      --gpu-budget-mib N         GPU weights (default: 12288)
+      --cache-budget-mib N       Attention and recurrent cache per context (default: 128)
   -h, --help            Show usage'
 
 const automatic_tokens = -1
 
+struct AdapterFile {
+	path  string
+	scale f32 = 1
+}
+
 struct Options {
 mut:
-	model        string
-	prompt       string
-	predict      ?int
-	context      int
-	temperature  f64
-	seed         ?u32
-	backend      Backend
-	help         bool
-	thinking     bool
-	until_answer bool
+	model          string
+	prompt         string
+	mmproj         string
+	media          []MediaFile
+	video_options  CliVideoOptions
+	audio_stream   bool
+	predict        ?int
+	context        int
+	sampling       engine.SamplerOptions
+	engine         engine.ModelOptions
+	help           bool
+	thinking       bool
+	until_answer   bool
+	grammar        ?string
+	grammar_file   ?string
+	schema         ?string
+	schema_file    ?string
+	grammar_root   string = 'root'
+	triggers       engine.GrammarOptions
+	embedding      bool
+	embed_options  engine.EmbeddingOptions = engine.EmbeddingOptions{ normalization: 2 }
+	lora_files     []AdapterFile
+	control_files  []engine.ControlVectorSource
+	control_range  engine.ControlVectorOptions
+	draft_model    string
+	draft_options  engine.DraftModelOptions
+	spec_types     []string
+	ngram_options  engine.NgramDraftOptions
+	ngram_k        engine.NgramMapOptions = engine.NgramMapOptions{ key_only: true }
+	ngram_k4v      engine.NgramMapOptions
+	ngram_mod      engine.NgramModOptions
+	lookup_static  string
+	lookup_dynamic string
+	dry_breakers   ?[]string
+}
+
+interface HistoryDrafter {
+mut:
+	propose(history []int) ![]int
+	accept(count int)
+}
+
+fn budget_bytes(flag string, value string) !u64 {
+	mib := strconv.parse_uint(value, 10, 44)!
+	if mib == 0 {
+		return error('${flag} must be positive')
+	}
+	return mib * (1024 * 1024)
 }
 
 fn parse_options(args []string) !Options {
@@ -45,12 +136,54 @@ fn parse_options(args []string) !Options {
 				opts.help = true
 				return opts
 			}
-			'--gpu' { opts.backend = .gpu }
+			'--gpu' { opts.engine.backend = .gpu }
 			'--auto' { opts.predict = automatic_tokens }
 			'--thinking' { opts.thinking = true }
 			'--until-answer' { opts.until_answer = true }
-			'-m', '--model', '-p', '--prompt', '-n', '--n-predict', '-c', '--ctx-size', '--temp',
-			'--seed', '--backend' {
+			'--embedding', '--embeddings' { opts.embedding = true }
+			'--audio-stream' { opts.audio_stream = true }
+			'--control-vector-layer-range' {
+				if i + 2 >= args.len {
+					return error('${arg} requires START and END')
+				}
+				start := int(strconv.parse_int(args[i + 1], 10, 32)!)
+				end := int(strconv.parse_int(args[i + 2], 10, 32)!)
+				opts.control_range = engine.ControlVectorOptions{
+					start_layer: if start > 0 { start } else { 1 }
+					end_layer:   if end > 0 { end } else { 0 }
+				}
+				i += 2
+			}
+			'-m', '--model', '-p', '--prompt', '--mmproj', '--image', '--audio', '--video',
+			'--video-fps', '--video-timestamp-interval-ms', '--video-ffmpeg-bin-dir', '-n',
+			'--n-predict',
+			'-c',
+			'--ctx-size', '--temp',
+			'--seed', '--top-k', '--top-p', '--min-p', '--min-keep', '--typical', '--typical-p',
+			'--top-n-sigma', '--top-nsigma', '--xtc-probability', '--xtc-threshold',
+			'--dynatemp-range',
+			'--dynatemp-exp', '--repeat-last-n', '--repeat-penalty', '--frequency-penalty',
+			'--presence-penalty', '--samplers', '--logit-bias', '--mirostat', '--mirostat-tau',
+			'--mirostat-eta',
+			'--dry-multiplier', '--dry-base', '--dry-allowed-length', '--dry-penalty-last-n',
+			'--dry-sequence-breaker',
+			'--adaptive-target', '--adaptive-decay',
+			'--grammar', '--grammar-file', '--grammar-root', '--grammar-trigger-token',
+			'--grammar-trigger-word',
+			'-j', '--json-schema', '-jf', '--json-schema-file',
+			'--pooling', '--embd-normalize', '--lora', '--lora-scaled', '--control-vector',
+			'--control-vector-scaled',
+			'--backend', '--model-draft', '-md', '--spec-draft-model', '--spec-draft-n-max',
+			'--spec-draft-n-min', '--spec-draft-p-min', '--draft-p-min', '--spec-type',
+			'--spec-draft-sampling', '--spec-ngram-simple-size-n', '--spec-ngram-simple-size-m',
+			'--spec-ngram-map-k-size-n', '--spec-ngram-map-k-size-m', '--spec-ngram-map-k-min-hits',
+			'--spec-ngram-map-k4v-size-n', '--spec-ngram-map-k4v-size-m',
+			'--spec-ngram-map-k4v-min-hits',
+			'--spec-ngram-mod-n-match', '--spec-ngram-mod-n-min', '--spec-ngram-mod-n-max',
+			'--lookup-cache-static', '-lcs', '--lookup-cache-dynamic', '-lcd',
+			'--model-budget-mib',
+			'--host-weight-budget-mib',
+			'--gpu-budget-mib', '--cache-budget-mib' {
 				i++
 				if i >= args.len {
 					return error('${arg} requires a value')
@@ -59,6 +192,21 @@ fn parse_options(args []string) !Options {
 				match arg {
 					'-m', '--model' { opts.model = value }
 					'-p', '--prompt' { opts.prompt = value }
+					'--mmproj' { opts.mmproj = value }
+					'--image' { opts.media << MediaFile{ kind: .image, path: value } }
+					'--audio' { opts.media << MediaFile{ kind: .audio, path: value } }
+					'--video' { opts.media << MediaFile{ kind: .video, path: value } }
+					'--video-fps' {
+						fps := f32(strconv.atof64(value)!)
+						if math.is_nan(fps) || math.is_inf(fps, 0) {
+							return error('--video-fps requires a finite frame rate')
+						}
+						opts.video_options.fps = fps
+					}
+					'--video-timestamp-interval-ms' {
+						opts.video_options.timestamp_interval_ms = strconv.parse_int(value, 10, 64)!
+					}
+					'--video-ffmpeg-bin-dir' { opts.video_options.bin_dir = value }
 					'-n', '--n-predict' {
 						opts.predict = if value == 'auto' {
 							automatic_tokens
@@ -72,16 +220,127 @@ fn parse_options(args []string) !Options {
 							return error('${arg} must be positive')
 						}
 					}
-					'--temp' {
-						opts.temperature = strconv.atof64(value)!
-						if opts.temperature < 0 || math.is_nan(opts.temperature)
-							|| math.is_inf(opts.temperature, 0) {
-							return error('--temp must be a finite, non-negative number')
+					'--backend' { opts.engine.backend = engine.parse_backend(value)! }
+					'--model-draft', '-md', '--spec-draft-model' { opts.draft_model = value }
+					'--spec-draft-n-max' {
+						opts.draft_options.max_tokens = int(strconv.parse_uint(value, 10, 31)!)
+					}
+					'--spec-draft-n-min' {
+						opts.draft_options.min_tokens = int(strconv.parse_uint(value, 10, 31)!)
+					}
+					'--spec-draft-sampling' {
+						opts.draft_options.sampling = match value {
+							'greedy' { engine.DraftSampling.greedy }
+							'probabilistic' { engine.DraftSampling.probabilistic }
+							else {
+								return error('--spec-draft-sampling expects greedy or probabilistic')
+							}
 						}
 					}
-					'--seed' { opts.seed = u32(strconv.parse_uint(value, 10, 32)!) }
-					'--backend' { opts.backend = parse_backend(value)! }
-					else {}
+					'--spec-draft-p-min', '--draft-p-min' {
+						probability := strconv.atof64(value)!
+						if math.is_nan(probability) || probability < 0 || probability > 1 {
+							return error('--spec-draft-p-min must be between 0 and 1')
+						}
+						opts.draft_options.min_probability = f32(probability)
+					}
+					'--spec-type' {
+						for mode in value.split(',') {
+							if mode !in ['draft-simple', 'ngram-simple', 'ngram-map-k', 'ngram-map-k4v',
+								'ngram-mod', 'ngram-cache', 'none'] {
+								return error('unsupported speculative decoding type ${mode}')
+							}
+							opts.spec_types << mode
+						}
+					}
+					'--spec-ngram-simple-size-n', '--spec-ngram-simple-size-m' {
+						size := int(strconv.parse_uint(value, 10, 31)!)
+						if size < 1 || size > 1024 {
+							return error('${arg} must be between 1 and 1024')
+						}
+						if arg == '--spec-ngram-simple-size-n' {
+							opts.ngram_options.size_n = size
+						} else {
+							opts.ngram_options.size_m = size
+						}
+					}
+					'--spec-ngram-map-k-size-n', '--spec-ngram-map-k-size-m',
+					'--spec-ngram-map-k-min-hits', '--spec-ngram-map-k4v-size-n',
+					'--spec-ngram-map-k4v-size-m', '--spec-ngram-map-k4v-min-hits' {
+						mut settings := if arg.starts_with('--spec-ngram-map-k4v-') {
+							&opts.ngram_k4v
+						} else {
+							&opts.ngram_k
+						}
+						count := int(strconv.parse_uint(value, 10, 16)!)
+						if arg.ends_with('-min-hits') {
+							if count < 1 {
+								return error('${arg} must be positive')
+							}
+							settings.min_hits = count
+						} else {
+							if count < 1 || count > 1024 {
+								return error('${arg} must be between 1 and 1024')
+							}
+							if arg.ends_with('-size-n') {
+								settings.size_n = count
+							} else {
+								settings.size_m = count
+							}
+						}
+					}
+					'--spec-ngram-mod-n-match', '--spec-ngram-mod-n-min', '--spec-ngram-mod-n-max' {
+						count := int(strconv.parse_uint(value, 10, 31)!)
+						if count > 1024 || (arg == '--spec-ngram-mod-n-match' && count == 0) {
+							return error('invalid ${arg}: n-gram sizes must be within 0 to 1024 with a positive match length')
+						}
+						match arg {
+							'--spec-ngram-mod-n-match' { opts.ngram_mod.n_match = count }
+							'--spec-ngram-mod-n-min' { opts.ngram_mod.n_min = count }
+							else { opts.ngram_mod.n_max = count }
+						}
+					}
+					'--lookup-cache-static', '-lcs' { opts.lookup_static = value }
+					'--lookup-cache-dynamic', '-lcd' { opts.lookup_dynamic = value }
+					'--lora', '--lora-scaled' {
+						for item in value.split(',') {
+							opts.lora_files << parse_adapter_file(arg, item)!
+						}
+					}
+					'--control-vector', '--control-vector-scaled' {
+						for item in value.split(',') {
+							file := parse_adapter_file(arg, item)!
+							opts.control_files << engine.ControlVectorSource{ path: file.path, scale: file.scale }
+						}
+					}
+					'--grammar' { opts.grammar = value }
+					'--grammar-file' { opts.grammar_file = value }
+					'-j', '--json-schema' { opts.schema = value }
+					'-jf', '--json-schema-file' { opts.schema_file = value }
+					'--grammar-root' { opts.grammar_root = value }
+					'--grammar-trigger-token' {
+						opts.triggers.trigger_tokens << int(strconv.parse_uint(value, 10, 31)!)
+					}
+					'--grammar-trigger-word' { opts.triggers.trigger_words << value }
+					'--pooling' {
+						opts.embed_options.pooling = engine.parse_embedding_pooling(value)!
+					}
+					'--embd-normalize' {
+						norm := int(strconv.parse_int(value, 10, 32)!)
+						if norm < -1 {
+							return error('--embd-normalize must be -1 or greater')
+						}
+						opts.embed_options.normalization = norm
+					}
+					'--model-budget-mib' { opts.engine.max_model_bytes = budget_bytes(arg, value)! }
+					'--host-weight-budget-mib' {
+						opts.engine.max_decoded_weight_bytes = budget_bytes(arg, value)!
+					}
+					'--gpu-budget-mib' {
+						opts.engine.max_gpu_weight_bytes = budget_bytes(arg, value)!
+					}
+					'--cache-budget-mib' { opts.engine.max_cache_bytes = budget_bytes(arg, value)! }
+					else { parse_sampler_option(mut opts, arg, value)! }
 				}
 			}
 			else { return error('unknown argument ${arg}') }
@@ -90,69 +349,166 @@ fn parse_options(args []string) !Options {
 	if opts.model == '' {
 		return error('specify a model with --model')
 	}
+	if opts.audio_stream && !opts.media.any(it.kind == .audio) {
+		return error('--audio-stream requires --audio')
+	}
+	has_media := opts.media.len > 0
+	if has_media != (opts.mmproj != '') {
+		return error('pair --mmproj with --image, --audio or --video')
+	}
+	if has_media && opts.draft_model != '' {
+		return error('media prompts cannot use a separate draft model')
+	}
+	if 'draft-simple' in opts.spec_types && opts.draft_model == '' {
+		return error('draft-simple requires --model-draft')
+	}
+	if (opts.lookup_static != '' || opts.lookup_dynamic != '') && 'ngram-cache' !in opts.spec_types {
+		return error('lookup cache paths require --spec-type ngram-cache')
+	}
+	constraints := [opts.grammar, opts.grammar_file, opts.schema, opts.schema_file].filter(it != none).len
+	if constraints > 1 {
+		return error('use only one of --grammar, --grammar-file, --json-schema and --json-schema-file')
+	}
+	if constraints == 0
+		&& (opts.triggers.trigger_tokens.len > 0 || opts.triggers.trigger_words.len > 0) {
+		return error('grammar triggers require a grammar or JSON Schema')
+	}
 	return opts
 }
 
-fn sample(mut logits []f32, temperature f64) !int {
-	mut best := 0
-	for i, logit in logits {
-		if math.is_nan(logit) || math.is_inf(logit, 0) {
-			return error('inference produced non-finite logits')
-		}
-		if logit > logits[best] {
-			best = i
-		}
+fn parse_adapter_file(flag string, value string) !AdapterFile {
+	if value == '' {
+		return error('${flag} path must not be empty')
 	}
-	if temperature == 0 {
-		return best
+	if !flag.ends_with('-scaled') {
+		return AdapterFile{ path: value }
 	}
-	maximum := logits[best]
-	mut total := f64(0)
-	for i, logit in logits {
-		logits[i] = f32(math.exp((f64(logit) - maximum) / temperature))
-		total += logits[i]
+	split := value.last_index(':') or { return error('${flag} expects PATH:SCALE') }
+	if split == 0 || split == value.len - 1 {
+		return error('${flag} expects PATH:SCALE')
 	}
-	mut target := rand.f64() * total
-	for i, weight in logits {
-		target -= weight
-		if target < 0 {
-			return i
-		}
+	scale := f32(strconv.atof64(value[split + 1..])!)
+	if math.is_nan(scale) || math.is_inf(scale, 0) {
+		return error('${flag} scale must be finite')
 	}
-	return best
+	return AdapterFile{ path: value[..split], scale: scale }
 }
 
 fn run(opts Options) ! {
-	if !os.is_file(opts.model) {
-		return error('model file not found: ${opts.model}')
-	}
-	mut mapping := map_model(opts.model)!
+	mut model := engine.open_model(opts.model, opts.engine)!
 	defer {
-		mapping.close()
+		model.close() or { eprintln('llama-v: ${err}') }
 	}
-	g := read_gguf_region(mapping.data, mapping.size)!
-	architecture := g.value[string]('general.architecture')!
-	prompt_text := prepare_prompt(opts.prompt, architecture, opts.thinking || opts.until_answer)!
-	model := load_model(&g, opts.backend != .cpu)!
-	mut context := if opts.context == 0 { model.config.context } else { opts.context }
-	if context > model.config.context {
-		return error('--ctx-size exceeds the model context (${model.config.context})')
+	architecture := model.architecture()
+	opts.validate_media_model(architecture)!
+	mut context := if opts.context == 0 { model.context_limit() } else { opts.context }
+	if context > model.context_limit() {
+		return error('--ctx-size exceeds the model context (${model.context_limit()})')
+	}
+	mut loras := []engine.LoraSelection{cap: opts.lora_files.len}
+	for entry in opts.lora_files {
+		adapter := model.load_lora(entry.path)!
+		loras << engine.LoraSelection{ adapter: adapter, scale: entry.scale }
+	}
+	control_vector := if opts.control_files.len > 0 {
+		model.load_control_vectors(opts.control_files, opts.control_range)!
+	} else {
+		&engine.ControlVector(unsafe { nil })
+	}
+	if opts.embedding {
+		embedding_options := engine.EmbeddingOptions{ ...opts.embed_options, loras: loras, control_vector: control_vector }
+		rows := if opts.media.len > 0 {
+			prompt := prepare_cli_embedding_prompt(mut model, opts.prompt, opts.mmproj, opts.media,
+				context, opts.video_options,
+				stream: opts.audio_stream
+			)!
+			model.embed_media_prompt(prompt, embedding_options)!
+		} else {
+			tokens := model.tokenize(opts.prompt, context)!
+			model.embed(tokens, embedding_options)!
+		}
+		println(json2.encode(rows))
+		return
+	}
+	images := opts.media.filter(it.kind == .image).map(it.path)
+	audio := opts.media.filter(it.kind == .audio).map(it.path)
+	gemma4_media := architecture == 'gemma4' && opts.media.len > 0
+	mut grammar := if source := opts.grammar {
+		model.new_grammar(source, opts.grammar_root, opts.triggers)!
+	} else if path := opts.grammar_file {
+		model.new_grammar(os.read_file(path)!, opts.grammar_root, opts.triggers)!
+	} else if schema := opts.schema {
+		model.new_grammar(engine.json_schema_to_grammar(schema)!, opts.grammar_root, opts.triggers)!
+	} else if path := opts.schema_file {
+		model.new_grammar(engine.json_schema_to_grammar(os.read_file(path)!)!, opts.grammar_root,
+			opts.triggers)!
+	} else {
+		&engine.Grammar(unsafe { nil })
+	}
+	prompt_text := if gemma4_media {
+		text := prepare_prompt(opts.prompt, architecture, opts.thinking || opts.until_answer)!
+		gemma4_media_prompt_text(text, opts.media.len)
+	} else if audio.len > 0 {
+		audio_prompt_text(opts.prompt, audio.len)
+	} else {
+		prepare_prompt(opts.prompt, architecture, opts.thinking || opts.until_answer)!
 	}
 	predict := opts.predict or { if opts.until_answer { automatic_tokens } else { 32 } }
 	automatic := predict == automatic_tokens
 	if automatic {
 		// The last generated token is printed without writing it to the cache.
-		context = int(math.min(i64(context), model.config.max_cache_positions() + 1))
+		context = int(math.min(i64(context), model.max_cache_positions() + 1))
 		if context < 2 {
 			return error('inference cache has no room for a prompt and generated tokens')
 		}
 	}
-	prompt := model.tokenizer.encode(prompt_text, context)!
-	if prompt.len == 0 {
+	media_prompt := if gemma4_media {
+		?engine.MediaPrompt(prepare_cli_media_prompt(mut model, prompt_text, opts.mmproj,
+			opts.media, context, opts.video_options,
+			stream: opts.audio_stream
+		)!)
+	} else {
+		none
+	}
+	image_prompt := if !gemma4_media && images.len > 0 {
+		?engine.ImagePrompt(prepare_cli_image_prompt(mut model, prompt_text, opts.mmproj, images,
+			context)!)
+	} else {
+		none
+	}
+	audio_prompt := if !gemma4_media && audio.len > 0 {
+		?engine.AudioPrompt(prepare_cli_audio_prompt(mut model, prompt_text, opts.mmproj, audio,
+			context)!)
+	} else {
+		none
+	}
+	prompt := if prepared := media_prompt {
+		prepared.tokens()
+	} else if prepared := image_prompt {
+		prepared.tokens()
+	} else if prepared := audio_prompt {
+		prepared.tokens()
+	} else {
+		model.tokenize(prompt_text, context)!
+	}
+	prompt_positions := if prepared := media_prompt {
+		prepared.token_count()
+	} else if prepared := image_prompt {
+		prepared.token_count()
+	} else if prepared := audio_prompt {
+		prepared.token_count()
+	} else {
+		prompt.len
+	}
+	if prompt_positions == 0 {
 		return error('provide a prompt that produces at least one token')
 	}
-	steps := if automatic { context - prompt.len } else { math.min(predict, context - prompt.len) }
-	closing := if opts.until_answer { thinking_closure(&model.tokenizer, steps)! } else { []int{} }
+	steps := if automatic {
+		context - prompt_positions
+	} else {
+		math.min(predict, context - prompt_positions)
+	}
+	closing := if opts.until_answer { thinking_closure(mut model, steps)! } else { []int{} }
 	if steps == 0 {
 		println(prompt_text)
 		if automatic {
@@ -160,22 +516,59 @@ fn run(opts Options) ! {
 		}
 		return
 	}
-	cache_positions := prompt.len + steps - 1
-	mut cache := new_cache(model.config, cache_positions)!
-	mut backend := new_projector(opts.backend)!
+	mut sampling := opts.sampling
+	if sampling.repeat_last_n == -1 {
+		sampling.repeat_last_n = context
+	}
+	if stages := sampling.order {
+		if engine.SamplerStage.infill in stages {
+			sampling.infill_vocab = model.infill_vocabulary()!
+		}
+	}
+	if sampling.dry.multiplier != 0 && sampling.dry.last_n > 0 {
+		use_dry := if stages := sampling.order {
+			engine.SamplerStage.dry in stages
+		} else {
+			sampling.mirostat == 0
+		}
+		if use_dry {
+			breakers := opts.dry_breakers or { ['\n', ':', '"', '*'] }
+			sampling.dry.breakers = model.dry_breakers(breakers)!
+		}
+	}
+	mut sampler := engine.new_sampler(sampling)!
+	for id in prompt {
+		sampler.accept(id)
+	}
+	cache_positions := prompt_positions + steps - 1
+	mut session := model.new_context(cache_positions, control_vector: control_vector)!
 	defer {
-		backend.close()
+		session.close()
 	}
-	if seed := opts.seed {
-		rand.seed([seed, u32(0)])
+	mut logits := if prepared := media_prompt {
+		session.decode_media_prompt(prepared, loras)!
+	} else if prepared := image_prompt {
+		session.decode_image_prompt(prepared, loras)!
+	} else if prepared := audio_prompt {
+		session.decode_audio_prompt(prepared, loras)!
+	} else {
+		session.decode_prompt(prompt, loras)!
 	}
-	mut logits := []f32{}
-	for position, id in prompt {
-		logits = model.forward(id, position, cache_positions, position == prompt.len - 1,
-			mut cache, mut backend)!
+	mut draft_model := &engine.Model(unsafe { nil })
+	mut draft := &engine.DraftContext(unsafe { nil })
+	defer {
+		if !isnil(draft) {
+			draft.close()
+		}
+		if !isnil(draft_model) {
+			draft_model.close() or { eprintln('llama-v: ${err}') }
+		}
 	}
-	print(prompt_text)
-	flush_stdout()
+	if (opts.spec_types.len == 0 || 'draft-simple' in opts.spec_types)
+		&& opts.draft_model != '' && opts.draft_options.max_tokens > 0 {
+		draft_model = engine.open_model(opts.draft_model, opts.engine)!
+		draft = draft_model.new_draft_context(session, prompt, opts.draft_options)!
+	}
 	// Leave room for the closing marker and a share of the budget for the answer.
 	thinking_steps := math.min(thinking_token_limit, (steps - closing.len) * 3 / 4)
 	mut thinking := opts.until_answer
@@ -183,16 +576,91 @@ fn run(opts Options) ! {
 	mut answered := false
 	mut ended := false
 	mut answer_output := AnswerOutput{}
+	simple_ngram := 'ngram-simple' in opts.spec_types
+	mut history_drafters := []HistoryDrafter{cap: 4}
+	for mode in ['ngram-map-k', 'ngram-map-k4v'] {
+		if mode in opts.spec_types {
+			settings := if mode == 'ngram-map-k' { opts.ngram_k } else { opts.ngram_k4v }
+			mut index := engine.new_ngram_map(settings)!
+			index.begin(prompt.len - 1)!
+			history_drafters << index
+		}
+	}
+	if 'ngram-mod' in opts.spec_types {
+		mut index := engine.new_ngram_mod(opts.ngram_mod)!
+		index.begin(prompt[..prompt.len - 1])
+		history_drafters << index
+	}
+	mut lookup_cache := &engine.NgramCache(unsafe { nil })
+	if 'ngram-cache' in opts.spec_types {
+		lookup_cache = engine.new_ngram_cache(
+			static_path:  opts.lookup_static
+			dynamic_path: opts.lookup_dynamic
+		)!
+		history_drafters << lookup_cache
+	}
+	print(prompt_text)
+	flush_stdout()
+	use_ngram := simple_ngram || history_drafters.len > 0
+	mut history := if use_ngram { prompt.clone() } else { []int{} }
+	mut verified_tokens := []int{}
+	mut verified_index := 0
 	for i in 0 .. steps {
 		if thinking && closing_index == -1 && i >= thinking_steps {
 			closing_index = 0
 		}
-		mut id := if closing_index >= 0 {
+		// The last printable token can use the current logits without another
+		// cache slot. Reserve it for the ordinary path, as with a single model.
+		if verified_index == verified_tokens.len && steps - i > 2 && closing_index < 0 && !thinking {
+			mut proposal := if simple_ngram {
+				engine.ngram_draft(history, opts.ngram_options)!
+			} else {
+				[]int{}
+			}
+			mut proposed_by := -1
+			for i, mut index in history_drafters {
+				if proposal.len > 0 {
+					break
+				}
+				proposal = index.propose(history)!
+				if proposal.len > 0 {
+					proposed_by = i
+				}
+			}
+			if proposal.len > 0 {
+				length := math.min(proposal.len, steps - i - 2)
+				result := session.verify_draft(proposal[..length], mut sampler, grammar: grammar)!
+				if proposed_by >= 0 {
+					history_drafters[proposed_by].accept(result.accepted)
+				}
+				verified_tokens = result.tokens
+				verified_index = 0
+				if !isnil(draft) {
+					draft.advance(result.tokens[..result.tokens.len - int(result.ended)])!
+				}
+			} else if !isnil(draft) && draft.active() {
+				result := draft.step(mut session, mut sampler,
+					max_output_tokens: steps - i - 1
+					grammar:           grammar
+				)!
+				verified_tokens = result.tokens
+				verified_index = 0
+			}
+		}
+		verified := verified_index < verified_tokens.len
+		mut id := if verified {
+			token := verified_tokens[verified_index]
+			verified_index++
+			token
+		} else if closing_index >= 0 {
 			closing[closing_index]
 		} else {
-			sample(mut logits, opts.temperature)!
+			if !isnil(grammar) {
+				grammar.apply(mut logits)!
+			}
+			sampler.sample(logits)!
 		}
-		if closing_index == -1 && model.tokenizer.is_end(id) {
+		if closing_index == -1 && model.is_end(id) {
 			if !thinking {
 				ended = true
 				break
@@ -200,7 +668,10 @@ fn run(opts Options) ! {
 			closing_index = 0
 			id = closing[0]
 		}
-		piece := model.tokenizer.piece(id)
+		if !verified && !isnil(grammar) {
+			grammar.accept(id)!
+		}
+		piece := model.token_piece(id)
 		mut visible := piece
 		mut repeated := false
 		if closing_index >= 0 {
@@ -209,7 +680,7 @@ fn run(opts Options) ! {
 				closing_index = -1
 				thinking = false
 			}
-		} else if opts.until_answer && model.tokenizer.tokens[id] == thinking_end {
+		} else if opts.until_answer && model.token_label(id) == thinking_end {
 			// Some models repeat the closing marker after generating their answer.
 			if answered {
 				ended = true
@@ -229,14 +700,29 @@ fn run(opts Options) ! {
 			eprintln('llama-v: stopped at a repeated answer')
 			break
 		}
-		if i + 1 < steps {
-			logits = model.forward(id, prompt.len + i, cache_positions, true, mut cache,
-				mut backend)!
+		if use_ngram {
+			history << id
+		}
+		if verified {
+			if verified_index == verified_tokens.len && i + 1 < steps {
+				logits = session.logits()!
+			}
+		} else {
+			sampler.accept(id)
+			if i + 1 < steps {
+				logits = session.decode([id])!
+				if !isnil(draft) {
+					draft.advance([id])!
+				}
+			}
 		}
 	}
 	println(answer_output.tail())
 	if opts.until_answer && !answered {
 		return error('the model stopped before generating an answer after </think>')
+	}
+	if !isnil(lookup_cache) {
+		lookup_cache.save()!
 	}
 	if !ended && (automatic || opts.until_answer) {
 		if steps == context - prompt.len {

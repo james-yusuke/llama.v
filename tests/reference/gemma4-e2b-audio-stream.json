@@ -1,0 +1,110 @@
+{
+  "reference": "1579b02545274244eb159d204218d8dfab37baf0",
+  "sha256": {
+    "gemma-4-E2B-it-Q4_0.gguf": "8e30dff3ac4c8434c49a7036fa15564bdbb6044e42bf04550bf1a096ad7e6a52",
+    "mmproj-gemma-4-E2B-it-Q8_0.gguf": "9406f99c16d68cda4f1f0552192dcc99021ea1fc6d2fd50b1dc3ccf30d04b292",
+    "jfk.wav": "59dfb9a4acb36fe2a2affc14bacbee2920ff435cb13cc314a08c13f66ba7860e"
+  },
+  "cases": [
+    {
+      "name": "speech",
+      "samples": 32001,
+      "packet": 2171,
+      "pause": 3,
+      "step_ms": 320,
+      "width": 1536,
+      "begin": 256000,
+      "end": 258883,
+      "first_row": 0,
+      "rows_file": "gemma4-e2b-audio-stream-speech.f32",
+      "rows_sha256": "70f42500aedb1e3e77b327cc3ed3382705563dd91e98f7a2f8871cd3d3d42843",
+      "steps": [
+        {
+          "rows": 0,
+          "encoded": 0,
+          "flushed": 0
+        },
+        {
+          "rows": 0,
+          "encoded": 0,
+          "flushed": 0
+        },
+        {
+          "rows": 0,
+          "encoded": 0,
+          "flushed": 0
+        },
+        {
+          "rows": 14,
+          "encoded": 13,
+          "flushed": 13
+        },
+        {
+          "rows": 0,
+          "encoded": 13,
+          "flushed": 13
+        },
+        {
+          "rows": 0,
+          "encoded": 13,
+          "flushed": 13
+        },
+        {
+          "rows": 0,
+          "encoded": 13,
+          "flushed": 13
+        },
+        {
+          "rows": 12,
+          "encoded": 25,
+          "flushed": 13
+        },
+        {
+          "rows": 0,
+          "encoded": 25,
+          "flushed": 13
+        },
+        {
+          "rows": 0,
+          "encoded": 25,
+          "flushed": 13
+        },
+        {
+          "rows": 12,
+          "encoded": 37,
+          "flushed": 13
+        },
+        {
+          "rows": 0,
+          "encoded": 37,
+          "flushed": 13
+        },
+        {
+          "rows": 0,
+          "encoded": 37,
+          "flushed": 13
+        },
+        {
+          "rows": 0,
+          "encoded": 37,
+          "flushed": 13
+        },
+        {
+          "rows": 12,
+          "encoded": 49,
+          "flushed": 13
+        },
+        {
+          "rows": 2,
+          "encoded": 50,
+          "flushed": 50
+        },
+        {
+          "rows": -1,
+          "encoded": 50,
+          "flushed": 50
+        }
+      ]
+    }
+  ]
+}

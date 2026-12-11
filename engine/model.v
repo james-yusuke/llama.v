@@ -1,0 +1,1000 @@
+module engine
+
+import math
+import sync
+import vsl.float.float32
+
+enum RopeLayout {
+	interleaved
+	split_half
+}
+
+struct Config {
+	dim          int
+	hidden       int
+	heads        int
+	kv_heads     int
+	head_size    int
+	q_size       int
+	kv_size      int
+	layers       int
+	context      int
+	pooling      u32
+	epsilon      f32
+	rope_base    f32
+	rope_factor  f32 = 1
+	rope_width   int
+	rope_layout  RopeLayout
+	bitnet       bool
+	phi3         bool
+	phi3_rope    Phi3Rope
+	qwen3vl      Qwen3VLConfig
+	expert_count int
+	experts_used int
+	expert_scale f32
+	delta        DeltaConfig
+	short_conv   ShortConvConfig
+	gemma        GemmaConfig
+	gemma4       Gemma4Config
+
+	bidirectional    bool
+	embedding_gemma2 GemmaEmbedding2Config
+}
+
+fn (c Config) rope_frequencies() []f64 {
+	mut frequencies := []f64{len: c.rope_width / 2}
+	for i in 0 .. frequencies.len {
+		frequencies[i] = math.pow(c.rope_base, -2.0 * f64(i) / c.rope_width)
+	}
+	return frequencies
+}
+
+struct AttentionWeights {
+	wq       &WeightMatrix = unsafe { nil }
+	wk       &WeightMatrix = unsafe { nil }
+	wv       &WeightMatrix = unsafe { nil }
+	wqkv     &WeightMatrix = unsafe { nil }
+	qkv_bias []f32
+	q_bias   []f32
+	k_bias   []f32
+	v_bias   []f32
+	q_norm   []f32
+	k_norm   []f32
+	sub_norm []f32
+	wo       &WeightMatrix = unsafe { nil }
+	o_bias   []f32
+}
+
+struct Layer {
+	attn_norm       []f32
+	attn_norm_bias  []f32
+	post_attn_norm  []f32
+	window          int
+	attention       AttentionWeights
+	delta           &DeltaLayer     = unsafe { nil }
+	short_conv      &ShortConvLayer = unsafe { nil }
+	ffn_norm        []f32
+	ffn_norm_bias   []f32
+	post_ffn_norm   []f32
+	ffn             FeedForward
+	input_embedding PerLayerEmbedding
+	output_scale    ?f32
+}
+
+@[heap; noinit]
+pub struct Model {
+	arch                string
+	config              Config
+	tokenizer           Tokenizer
+	embedding           &WeightMatrix = unsafe { nil }
+	position_embedding  &WeightMatrix = unsafe { nil }
+	norm                []f32
+	norm_bias           []f32
+	classifier          &WeightMatrix = unsafe { nil }
+	classifier_bias     []f32
+	embedding_head      EmbeddingHead
+	gemma2_encoder      GemmaEmbedding2Weights
+	gemma4_inputs       Gemma4InputWeights
+	gemma4_rope_factors []f32
+	layers              []Layer
+	rope_freq           []f64
+	options             ModelOptions
+	shapes              map[string][]int
+mut:
+	mappings      []ModelMapping
+	lora_budget   ModelOptions
+	lora_adapters []&LoraAdapter
+	state_digest  []u8
+	lifecycle     &sync.Mutex = sync.new_mutex()
+	live_contexts int
+	closed        bool
+}
+
+fn read_config(g &Gguf, architecture string) !Config {
+	if architecture == 'gemma4' {
+		return read_gemma4_config(g)
+	}
+	dim := g.value[u32]('${architecture}.embedding_length')!
+	ffn_length := g.value[u32]('${architecture}.feed_forward_length')!
+	layers := g.value[u32]('${architecture}.block_count')!
+	if dim == 0 || dim > 8192 || layers == 0 || layers > 128 {
+		return error('invalid or unsupported ${architecture} model dimensions')
+	}
+	is_gemma_embedding2 := architecture == 'gemma-embedding2'
+	encoder := if is_gemma_embedding2 {
+		read_gemma_embedding2_config(g, int(dim), int(layers))!
+	} else {
+		GemmaEmbedding2Config{}
+	}
+	heads := if is_gemma_embedding2 {
+		u32(encoder.layers[0].heads)
+	} else {
+		g.value[u32]('${architecture}.attention.head_count')!
+	}
+	short_conv, kv_heads := if architecture == 'lfm2' {
+		read_short_conv_config(g, layers)!
+	} else if is_gemma_embedding2 {
+		ShortConvConfig{}, u32(encoder.layers[0].kv_heads)
+	} else {
+		ShortConvConfig{}, g.optional[u32]('${architecture}.attention.head_count_kv', heads)!
+	}
+	context := g.value[u32]('${architecture}.context_length')!
+	is_gpt2 := architecture == 'gpt2'
+	epsilon_suffix := if is_gpt2 { 'layer_norm_epsilon' } else { 'layer_norm_rms_epsilon' }
+	epsilon := g.value[f32]('${architecture}.attention.${epsilon_suffix}')!
+	rope_base := g.optional[f32]('${architecture}.rope.freq_base', 10000)!
+	if heads == 0 || kv_heads == 0 || heads % kv_heads != 0 || context == 0
+		|| context > 262144 || epsilon <= 0 || math.is_nan(epsilon) || math.is_inf(epsilon, 0)
+		|| rope_base <= 0 || math.is_nan(rope_base) || math.is_inf(rope_base, 0) {
+		return error('invalid or unsupported ${architecture} model parameters')
+	}
+	is_qwen3_moe := architecture == 'qwen3moe'
+	is_qwen35 := architecture == 'qwen35'
+	is_gemma3 := architecture == 'gemma3'
+	is_gemma2 := architecture == 'gemma2'
+	is_gemma_embedding := architecture == 'gemma-embedding' || is_gemma_embedding2
+	is_gemma := architecture == 'gemma' || is_gemma2 || is_gemma3 || is_gemma_embedding
+	is_bitnet := architecture == 'bitnet'
+	is_phi3 := architecture == 'phi3'
+	head_size := if is_gemma_embedding2 {
+		u32(encoder.layers[0].head_size)
+	} else {
+		g.optional[u32]('${architecture}.attention.key_length', dim / heads)!
+	}
+	rope_width := if is_gemma_embedding2 {
+		u32(encoder.layers[0].rope_width)
+	} else {
+		g.optional[u32]('${architecture}.rope.dimension_count', head_size)!
+	}
+	q_size := u64(head_size) * heads
+	// The pinned Phi-3 graph uses full attention even with a sliding-window hint.
+	sliding := if is_gemma_embedding {
+		g.value[u32]('${architecture}.attention.sliding_window')!
+	} else {
+		g.optional[u32]('${architecture}.attention.sliding_window', if is_gemma2 { 4096 } else { 0 })!
+	}
+	rope_scaling := g.optional[string]('${architecture}.rope.scaling.type', if is_gemma3 {
+		'linear'
+	} else {
+		'none'
+	})!
+	legacy_factor := g.optional[f32]('${architecture}.rope.scale_linear', 1)!
+	rope_factor := g.optional[f32]('${architecture}.rope.scaling.factor', legacy_factor)!
+	if head_size == 0 || head_size % 2 != 0 || q_size > u64(f32_weight_byte_limit / 4) / dim
+		|| (architecture in ['llama', 'qwen2', 'lfm2', 'gpt2', 'phi3', 'bitnet'] && q_size != dim)
+		|| rope_width == 0 || rope_width > head_size || rope_width % 2 != 0
+		|| (!is_qwen35 && !is_gemma_embedding2 && rope_width != head_size)
+		|| (!is_gemma_embedding2 && g.optional[u32]('${architecture}.attention.value_length', dim / heads)! != head_size)
+		|| (!is_gemma && !is_phi3 && !is_bitnet && (rope_scaling != 'none' || rope_factor != 1 || sliding != 0))
+		|| (is_gemma && rope_scaling !in ['none', 'linear'])
+		|| (is_bitnet && (rope_scaling !in ['none', 'linear'] || sliding != 0))
+		|| (is_phi3 && rope_scaling !in ['none', 'linear', 'longrope'])
+		|| rope_factor <= 0 || math.is_inf(rope_factor, 0) || math.is_nan(rope_factor) {
+		return error('unsupported ${architecture} attention dimensions or RoPE scaling')
+	}
+	expert_count := g.optional[u32]('${architecture}.expert_count', 0)!
+	experts_used := g.optional[u32]('${architecture}.expert_used_count', 0)!
+	if expert_count > 256 || experts_used > expert_count
+		|| ((expert_count > 0 || is_qwen3_moe) && experts_used == 0) {
+		return error('invalid MoE expert counts')
+	}
+	mut hidden := ffn_length
+	if is_qwen3_moe {
+		expert_length := g.optional[u32]('qwen3moe.expert_feed_forward_length', 0)!
+		hidden = if expert_length > 0 { expert_length } else { ffn_length / experts_used }
+	}
+	if hidden == 0 || hidden > 32768 {
+		return error('invalid or unsupported ${architecture} feed-forward width')
+	}
+	qwen3vl := if architecture == 'qwen3vl' {
+		read_qwen3vl_config(g, rope_width, layers)!
+	} else {
+		Qwen3VLConfig{}
+	}
+	mut expert_scale := f32(1)
+	if expert_count > 0 {
+		if architecture !in ['llama', 'qwen3moe']
+			|| g.optional[u32]('${architecture}.expert_group_count', 0)! > 1
+			|| g.optional[u32]('${architecture}.expert_shared_count', 0)! != 0 {
+			return error('MoE requires Llama or Qwen3 MoE layers with ungrouped, routed experts')
+		}
+		scale := g.optional[f32]('${architecture}.expert_weights_scale', 1)!
+		if scale < 0 || math.is_nan(scale) || math.is_inf(scale, 0) {
+			return error('invalid MoE expert weights scale')
+		}
+		if scale != 0 {
+			expert_scale = scale
+		}
+	}
+	config := Config{
+		dim:          int(dim)
+		hidden:       int(hidden)
+		heads:        int(heads)
+		kv_heads:     int(kv_heads)
+		head_size:    int(head_size)
+		q_size:       int(q_size)
+		kv_size:      int(u64(head_size) * kv_heads)
+		layers:       int(layers)
+		context:      int(context)
+		pooling:      g.optional[u32]('${architecture}.pooling_type', 0)!
+		epsilon:      epsilon
+		rope_base:    rope_base
+		rope_factor:  if rope_scaling == 'none' { f32(1) } else { rope_factor }
+		rope_width:   if is_gpt2 { 0 } else { int(rope_width) }
+		rope_layout:  if architecture == 'llama' { .interleaved } else { .split_half }
+		bitnet:       is_bitnet
+		phi3:         is_phi3
+		phi3_rope:    if is_phi3 { read_phi3_rope(g, rope_width, context)! } else { Phi3Rope{} }
+		qwen3vl:      qwen3vl
+		expert_count: int(expert_count)
+		experts_used: int(experts_used)
+		expert_scale: expert_scale
+		delta:        if is_qwen35 { read_delta_config(g)! } else { DeltaConfig{} }
+		short_conv:   short_conv
+
+		bidirectional:    is_gemma_embedding
+		embedding_gemma2: encoder
+	}
+	return if is_gemma {
+		Config{ ...config, gemma: read_gemma_config(g, architecture, config, sliding)! }
+	} else {
+		config
+	}
+}
+
+fn load_model(source &Gguf, options ModelOptions) !Model {
+	architecture := source.value[string]('general.architecture')!
+	if architecture !in ['llama', 'qwen2', 'qwen3', 'qwen3moe', 'qwen35', 'qwen3vl', 'lfm2', 'gpt2',
+		'gemma', 'gemma2', 'gemma3', 'gemma4', 'gemma-embedding', 'gemma-embedding2', 'phi3', 'bitnet'] {
+		return error('unsupported model architecture: ${architecture}')
+	}
+	lora_budget := source.check_weight_budget(options)!
+	layout := source.with_weight_scales()!
+	g := &layout
+	c := read_config(g, architecture)!
+	tokenizer := new_tokenizer(g)!
+	if architecture == 'gemma4' {
+		return load_gemma4_model(g, c, tokenizer, options, lora_budget)
+	}
+	vocab_size := tokenizer.tokens.len
+	embedding := g.matrix('token_embd.weight', vocab_size, c.dim)!
+	is_gpt2 := architecture == 'gpt2'
+	position_embedding := if is_gpt2 {
+		g.matrix('position_embd.weight', c.context, c.dim)!
+	} else {
+		&WeightMatrix(unsafe { nil })
+	}
+	norm_name := if architecture == 'lfm2' {
+		'token_embd_norm.weight'
+	} else {
+		'output_norm.weight'
+	}
+	norm := g.vector(norm_name, c.dim)!
+	norm_bias := if is_gpt2 { g.vector('output_norm.bias', c.dim)! } else { []f32{} }
+	tied_gemma := architecture in ['gemma', 'gemma2']
+	is_gemma_embedding2 := c.embedding_gemma2.layer_width > 0
+	has_output := !c.bitnet && !tied_gemma && !is_gemma_embedding2 && 'output.weight' in g.tensors
+	has_output_bias := is_gpt2 && 'output.bias' in g.tensors
+	classifier_bias := if has_output_bias { g.vector('output.bias', vocab_size)! } else { []f32{} }
+	classifier := if has_output {
+		g.matrix('output.weight', vocab_size, c.dim)!
+	} else {
+		embedding
+	}
+	embedding_head := if architecture == 'gemma-embedding' {
+		load_gemma_embedding_head(g, c.dim)!
+	} else {
+		EmbeddingHead{}
+	}
+	encoder2_weights := if is_gemma_embedding2 {
+		load_gemma_embedding2_weights(g, c)!
+	} else {
+		GemmaEmbedding2Weights{}
+	}
+	is_qwen35 := architecture == 'qwen35'
+	has_post_norm := architecture in ['gemma2', 'gemma3'] || c.bidirectional
+	ffn_norm_name := if is_qwen35 { 'post_attention_norm.weight' } else { 'ffn_norm.weight' }
+	has_attention_bias := architecture == 'qwen2'
+	has_qk_norm := architecture in ['qwen3', 'qwen3moe', 'qwen35', 'qwen3vl', 'lfm2', 'gemma3'] || c.bidirectional
+	dense_attention_count := 4 + 3 * int(has_attention_bias) + 2 * int(has_qk_norm)
+	ffn_tensor_count := if c.phi3 { 2 } else { 3 + int(c.expert_count > 0) }
+	mut expected_count := 2 + int(has_output) + 2 * int(is_gpt2) + int(has_output_bias)
+	expected_count += int(!isnil(embedding_head.first)) + int(!isnil(embedding_head.second))
+	expected_count += 3 * int(is_gemma_embedding2)
+	expected_count += int(c.phi3_rope.short_factors.len > 0) + int(c.phi3_rope.long_factors.len > 0)
+	mut rope_freq := c.rope_frequencies()
+	if architecture == 'llama' && 'rope_freqs.weight' in g.tensors {
+		factors := g.vector('rope_freqs.weight', rope_freq.len)!
+		for i, factor in factors {
+			if factor <= 0 || math.is_nan(factor) || math.is_inf(factor, 0) {
+				return error('invalid RoPE frequency factor at index ${i}')
+			}
+			rope_freq[i] /= f64(factor)
+		}
+		expected_count++
+	}
+	mut layers := []Layer{cap: c.layers}
+	for i in 0 .. c.layers {
+		prefix := 'blk.${i}.'
+		shape := c.encoder_attention(i)
+		recurrent := c.delta.recurrent(i)
+		convolution := c.short_conv.recurrent(i)
+		gemma_qkv := tied_gemma || architecture == 'gemma-embedding'
+		fused_attention := is_gpt2 || ((c.phi3 || gemma_qkv) && prefix + 'attn_qkv.weight' in g.tensors)
+		attention_count := if recurrent {
+			9
+		} else if convolution {
+			3
+		} else if fused_attention {
+			2 + 2 * int(has_qk_norm)
+		} else {
+			dense_attention_count
+		}
+		expected_count += if is_gpt2 {
+			12
+		} else {
+			attention_count + 2 + ffn_tensor_count
+		}
+		expected_count += 2 * int(has_post_norm || c.bitnet)
+		expected_count += 4 * int(is_gemma_embedding2)
+		mut attention_weights := if recurrent || convolution {
+			AttentionWeights{}
+		} else if fused_attention {
+			load_fused_attention(g, prefix, shape, is_gpt2, has_qk_norm)!
+		} else {
+			load_attention(g, prefix, shape, has_attention_bias, has_qk_norm)!
+		}
+		if gemma_qkv {
+			biases := gemma_attention_biases(g, prefix, c, fused_attention)!
+			expected_count += int(biases.qkv.len > 0) + int(biases.q.len > 0) +
+				int(biases.k.len > 0) + int(biases.v.len > 0)
+			attention_weights = AttentionWeights{
+				...attention_weights
+				qkv_bias: biases.qkv
+				q_bias:   biases.q
+				k_bias:   biases.k
+				v_bias:   biases.v
+			}
+		}
+		layers << Layer{
+			attn_norm:       g.vector(prefix + 'attn_norm.weight', c.dim)!
+			attn_norm_bias:  if is_gpt2 {
+				g.vector(prefix + 'attn_norm.bias', c.dim)!
+			} else {
+				[]f32{}
+			}
+			post_attn_norm:  if has_post_norm {
+				g.vector(prefix + 'post_attention_norm.weight', c.dim)!
+			} else {
+				[]f32{}
+			}
+			window:          c.gemma.window_at(i)
+			attention:       attention_weights
+			delta:           if recurrent {
+				load_delta_layer(g, prefix, c.dim, c.delta)!
+			} else {
+				unsafe { nil }
+			}
+			short_conv:      if convolution {
+				load_short_conv(g, prefix, c.dim, c.short_conv.kernel)!
+			} else {
+				unsafe { nil }
+			}
+			ffn_norm:        g.vector(prefix + ffn_norm_name, c.dim)!
+			ffn_norm_bias:   if is_gpt2 {
+				g.vector(prefix + 'ffn_norm.bias', c.dim)!
+			} else {
+				[]f32{}
+			}
+			post_ffn_norm:   if has_post_norm {
+				g.vector(prefix + 'post_ffw_norm.weight', c.dim)!
+			} else {
+				[]f32{}
+			}
+			ffn:             if is_gpt2 {
+				load_gpt2_feed_forward(g, prefix, c)!
+			} else {
+				load_feed_forward(g, prefix, c)!
+			}
+			input_embedding: if is_gemma_embedding2 {
+				load_per_layer_embedding(g, prefix, c)!
+			} else {
+				PerLayerEmbedding{}
+			}
+		}
+	}
+	if g.tensors.len != expected_count {
+		return error('model contains tensors outside the supported ${architecture} layout')
+	}
+	mut shapes := map[string][]int{}
+	for name, tensor in g.tensors {
+		shapes[name] = tensor.shape
+	}
+	return Model{
+		arch:               architecture
+		config:             c
+		tokenizer:          tokenizer
+		embedding:          embedding
+		position_embedding: position_embedding
+		norm:               norm
+		norm_bias:          norm_bias
+		classifier:         classifier
+		classifier_bias:    classifier_bias
+		embedding_head:     embedding_head
+		gemma2_encoder:     encoder2_weights
+		layers:             layers
+		rope_freq:          rope_freq
+		options:            options
+		shapes:             shapes
+		lora_budget:        lora_budget
+	}
+}
+
+fn load_attention(g &Gguf, prefix string, c Config, has_bias bool, has_qk_norm bool) !AttentionWeights {
+	query_rows := if c.delta.interval > 0 { 2 * c.q_size } else { c.q_size }
+	return AttentionWeights{
+		wq:       g.matrix(prefix + 'attn_q.weight', query_rows, c.dim)!
+		wk:       g.matrix(prefix + 'attn_k.weight', c.kv_size, c.dim)!
+		wv:       g.matrix(prefix + 'attn_v.weight', c.kv_size, c.dim)!
+		wo:       g.matrix(prefix + 'attn_output.weight', c.dim, c.q_size)!
+		q_bias:   if has_bias { g.vector(prefix + 'attn_q.bias', c.q_size)! } else { []f32{} }
+		k_bias:   if has_bias { g.vector(prefix + 'attn_k.bias', c.kv_size)! } else { []f32{} }
+		v_bias:   if has_bias { g.vector(prefix + 'attn_v.bias', c.kv_size)! } else { []f32{} }
+		q_norm:   if has_qk_norm {
+			g.vector(prefix + 'attn_q_norm.weight', c.head_size)!
+		} else {
+			[]f32{}
+		}
+		k_norm:   if has_qk_norm {
+			g.vector(prefix + 'attn_k_norm.weight', c.head_size)!
+		} else {
+			[]f32{}
+		}
+		sub_norm: if c.bitnet {
+			g.vector(prefix + 'attn_sub_norm.weight', c.q_size)!
+		} else {
+			[]f32{}
+		}
+	}
+}
+
+struct LayerState {
+mut:
+	history []f32
+	memory  []f32
+}
+
+struct KvCache {
+mut:
+	keys          []f32
+	values        []f32
+	recurrent     []LayerState
+	cells         []CacheCell
+	next_position int
+	shift_pending bool
+	shared        &SharedKvCache = unsafe { nil }
+	shared_rows   []int
+	rollback      RecurrentRollback
+}
+
+const cache_byte_limit = u64(128) * 1024 * 1024
+
+fn (c Config) cache_elements() (i64, i64) {
+	if c.gemma4.layers.len > 0 {
+		return i64(c.gemma4.cache_width), 0
+	}
+	if c.delta.interval > 0 {
+		attention_layers := c.layers / c.delta.interval
+		recurrent_elements := i64(c.layers - attention_layers) * (c.delta.history_size() + c.delta.memory_size())
+		return i64(attention_layers) * c.kv_size, recurrent_elements
+	}
+	return i64(c.layers - c.short_conv.count) * c.kv_size, i64(c.short_conv.count) * c.dim * (c.short_conv.kernel - 1)
+}
+
+fn (c Config) cache_layer_width(layer int) int {
+	if c.gemma4.layers.len > 0 {
+		shape := c.gemma4.layers[layer]
+		return if shape.cache_source == layer {
+			shape.attention.head_size * shape.attention.kv_heads
+		} else {
+			0
+		}
+	}
+	return if c.delta.recurrent(layer) || c.short_conv.recurrent(layer) { 0 } else { c.kv_size }
+}
+
+fn (c Config) max_cache_positions(max_bytes u64) i64 {
+	per_position, recurrent := c.cache_elements()
+	element_limit := i64(max_bytes / sizeof(f32))
+	if recurrent > element_limit {
+		return 0
+	}
+	return if per_position == 0 {
+		i64(c.context)
+	} else {
+		math.min(i64(c.context), math.min(i64(max_int) / per_position,
+			(element_limit - recurrent) / (2 * per_position)))
+	}
+}
+
+@[params]
+struct CacheOptions {
+	rollback_slots int
+}
+
+fn new_cache(c Config, positions int, max_bytes u64, options CacheOptions) !KvCache {
+	if options.rollback_slots < 0 {
+		return error('recurrent rollback slots cannot be negative')
+	}
+	slots := math.min(options.rollback_slots, positions - 1)
+	base, stride := c.rollback_elements(slots)
+	steps := stride * slots
+	extra_bytes := u64(base + steps) * sizeof(f32)
+	if base > max_int || steps > max_int || extra_bytes > max_bytes
+		|| i64(positions) > c.max_cache_positions(max_bytes - extra_bytes) {
+		return error('inference cache exceeds the model cache capacity with a ${max_bytes}-byte budget; choose a smaller --ctx-size')
+	}
+	per_position, _ := c.cache_elements()
+	elements := per_position * positions
+	mut recurrent := []LayerState{len: c.layers}
+	for index in 0 .. c.layers {
+		if c.delta.recurrent(index) {
+			recurrent[index] = LayerState{
+				history: []f32{len: c.delta.history_size()}
+				memory:  []f32{len: c.delta.memory_size()}
+			}
+		} else if c.short_conv.recurrent(index) {
+			recurrent[index] = LayerState{
+				history: []f32{len: c.dim * (c.short_conv.kernel - 1)}
+			}
+		}
+	}
+	return KvCache{
+		keys:      []f32{len: int(elements)}
+		values:    []f32{len: int(elements)}
+		recurrent: recurrent
+		rollback:  RecurrentRollback{
+			slots:  if stride > 0 { slots } else { 0 }
+			stride: int(stride)
+			base:   []f32{len: int(base)}
+			steps:  []f32{len: int(steps)}
+		}
+	}
+}
+
+@[direct_array_access]
+fn rms_scale(x []f32, epsilon f32) f32 {
+	mut squares := f64(0)
+	for value in x {
+		squares += f64(value) * value
+	}
+	return f32(1.0 / math.sqrt(squares / x.len + epsilon))
+}
+
+// GGML accumulates F32 products in F64 and rounds the mean before sqrt.
+@[direct_array_access]
+fn ggml_rms_scale(x []f32, epsilon f32) f32 {
+	mut squares := f64(0)
+	for value in x {
+		squares += f64(value * value)
+	}
+	mean := f32(squares / x.len)
+	return 1.0 / f32(math.sqrt(mean + epsilon))
+}
+
+@[params]
+struct RmsNormOptions {
+	round_variance bool
+}
+
+fn (options RmsNormOptions) scale(x []f32, epsilon f32) f32 {
+	return if options.round_variance { ggml_rms_scale(x, epsilon) } else { rms_scale(x, epsilon) }
+}
+
+@[direct_array_access]
+fn rms_norm(x []f32, weight []f32, epsilon f32, options RmsNormOptions) []f32 {
+	scale := options.scale(x, epsilon)
+	mut out := []f32{len: x.len}
+	for i, value in x {
+		out[i] = value * scale * weight[i]
+	}
+	return out
+}
+
+@[direct_array_access]
+fn rms_norm_heads(mut x []f32, weight []f32, epsilon f32, options RmsNormOptions) {
+	for start := 0; start < x.len; start += weight.len {
+		scale := options.scale(unsafe { x[start..start + weight.len] }, epsilon)
+		for i, value in weight {
+			x[start + i] = x[start + i] * scale * value
+		}
+	}
+}
+
+@[direct_array_access]
+fn rotate(mut x []f32, head_size int, layout RopeLayout, cosine []f32, sine []f32) {
+	stride, pair_offset := if layout == .split_half { 1, cosine.len } else { 2, 1 }
+	for start := 0; start < x.len; start += head_size {
+		for pair in 0 .. cosine.len {
+			i := start + pair * stride
+			j := i + pair_offset
+			first, second := x[i], x[j]
+			x[i] = first * cosine[pair] - second * sine[pair]
+			x[j] = first * sine[pair] + second * cosine[pair]
+		}
+	}
+}
+
+@[direct_array_access]
+fn softmax(mut values []f32) {
+	maximum := float32.max_unitary(values)
+	for i in 0 .. values.len {
+		values[i] -= maximum
+	}
+	float32.exp_unitary_to(mut values, values)
+	sum := float32.sum_unitary(values)
+	float32.scal_unitary(1.0 / sum, mut values)
+}
+
+@[params]
+struct AttentionMask {
+	cells          []CacheCell
+	rows           []int
+	first_position int
+}
+
+@[direct_array_access]
+fn attention(query []f32, keys []f32, values []f32, c Config, position int, mask AttentionMask) []f32 {
+	mut result := []f32{len: c.q_size}
+	mut scores := []f32{len: position + 1}
+	scale := if c.gemma.query_scale > 0 || c.phi3 {
+		f32(1)
+	} else {
+		f32(1.0 / math.sqrt(c.head_size))
+	}
+	group_size := c.heads / c.kv_heads
+	attention_cap := c.gemma.attention_cap
+	inverse_cap := if attention_cap > 0 { f32(1) / attention_cap } else { f32(0) }
+	for head in 0 .. c.heads {
+		q_start := head * c.head_size
+		q_head := unsafe { query[q_start..q_start + c.head_size] }
+		kv_head := head / group_size * c.head_size
+		for time in 0 .. position + 1 {
+			row := if mask.rows.len > 0 { mask.rows[time] } else { time }
+			if mask.cells.len > 0 && mask.cells[row].position < mask.first_position {
+				scores[time] = f32(math.inf(-1))
+				continue
+			}
+			offset := row * c.kv_size + kv_head
+			k_head := unsafe { keys[offset..offset + c.head_size] }
+			score := float32.dot_unitary(q_head, k_head) * scale
+			scores[time] = if attention_cap > 0 {
+				attention_cap * f32(math.tanh(score * inverse_cap))
+			} else {
+				score
+			}
+		}
+		softmax(mut scores)
+		mut out_head := unsafe { result[q_start..q_start + c.head_size] }
+		for time, weight in scores {
+			row := if mask.rows.len > 0 { mask.rows[time] } else { time }
+			offset := row * c.kv_size + kv_head
+			v_head := unsafe { values[offset..offset + c.head_size] }
+			float32.axpy_unitary(weight, v_head, mut out_head)
+		}
+	}
+	return result
+}
+
+fn (layer &AttentionWeights) project(normed []f32, c Config, position int, context int, cache_offset int, window int, cosine []f32, sine []f32, mut cache KvCache, mut backend Projector) ![]f32 {
+	stride, row := if isnil(cache.shared) {
+		context, position
+	} else {
+		cache.shared.capacity, cache.shared_rows[position]
+	}
+	layer_start := cache_offset * stride
+	q, gate := layer.cache_query(normed, c, layer_start + row * c.kv_size, cosine, sine,
+		mut cache, mut backend)!
+	return layer.project_cached(q, gate, c, position, position + 1, layer_start, window, cache, mut backend)
+}
+
+fn (layer &AttentionWeights) cache_query(normed []f32, c Config, token_start int, cosine []f32, sine []f32, mut cache KvCache, mut backend Projector) !([]f32, []f32) {
+	q, k, v, gate := layer.positioned_qkv(normed, c, cosine, sine, mut backend)!
+	cache.write_kv(token_start, k, v)
+	return q, gate
+}
+
+fn (mut cache KvCache) write_kv(token_start int, k []f32, v []f32) {
+	if isnil(cache.shared) {
+		for j in 0 .. k.len {
+			cache.keys[token_start + j] = k[j]
+			cache.values[token_start + j] = v[j]
+		}
+	} else {
+		for j in 0 .. k.len {
+			cache.shared.keys[token_start + j] = k[j]
+			cache.shared.values[token_start + j] = v[j]
+		}
+	}
+}
+
+fn (layer &AttentionWeights) positioned_qkv(normed []f32, c Config, cosine []f32, sine []f32, mut backend Projector) !([]f32, []f32, []f32, []f32) {
+	mut q, mut k, v := layer.project_qkv(normed, c, mut backend)!
+	mut gate := []f32{}
+	if c.delta.interval > 0 {
+		// Qwen3.5 stores query and output gate consecutively within each head.
+		gate = []f32{len: c.q_size}
+		for head in 0 .. c.heads {
+			start := head * c.head_size
+			for j in 0 .. c.head_size {
+				q[start + j] = q[2 * start + j]
+				gate[start + j] = q[2 * start + c.head_size + j]
+			}
+		}
+		q = unsafe { q[..c.q_size] }
+	}
+	if layer.q_norm.len > 0 {
+		round_variance := c.gemma.query_scale > 0 || c.qwen3vl.rope_axes.len > 0
+		rms_norm_heads(mut q, layer.q_norm, c.epsilon, round_variance: round_variance)
+		rms_norm_heads(mut k, layer.k_norm, c.epsilon, round_variance: round_variance)
+	}
+	rotate(mut q, c.head_size, c.rope_layout, cosine, sine)
+	rotate(mut k, c.head_size, c.rope_layout, cosine, sine)
+	if c.gemma.query_scale > 0 {
+		float32.scal_unitary(c.gemma.query_scale, mut q)
+	} else if c.phi3 {
+		float32.scal_unitary(f32(1) / math.sqrtf(f32(c.head_size)), mut q)
+	}
+	return q, k, v, gate
+}
+
+fn (layer &AttentionWeights) project_cached(query []f32, gate []f32, c Config, position int, end_position int, layer_start int, window int, cache &KvCache, mut backend Projector) ![]f32 {
+	mut attended := if isnil(cache.shared) {
+		attend_dense_cache(query, c, position, end_position, layer_start, window, cache)
+	} else {
+		end := layer_start + cache.shared.capacity * c.kv_size
+		attention(query, unsafe { cache.shared.keys[layer_start..end] },
+			unsafe { cache.shared.values[layer_start..end] }, c, end_position - 1,
+			cells:          if window > 0 { cache.shared.cells } else { []CacheCell{} }
+			rows:           cache.shared_rows
+			first_position: if window > 0 {
+				cache.logical_position(position) + 1 - window
+			} else {
+				0
+			}
+		)
+	}
+	for i, value in gate {
+		attended[i] *= sigmoid(value)
+	}
+	if layer.sub_norm.len > 0 {
+		attended = rms_norm(attended, layer.sub_norm, c.epsilon, round_variance: true)
+	}
+	mut output := backend.project(layer.wo, attended)!
+	add_bias(mut output, layer.o_bias)
+	return output
+}
+
+fn attend_dense_cache(query []f32, c Config, position int, end_position int, layer_start int, window int, cache &KvCache) []f32 {
+	end := layer_start + end_position * c.kv_size
+	mut first := 0
+	mut first_position := 0
+	mut cells := []CacheCell{}
+	if window > 0 {
+		if cache.cells.len > 0 {
+			cells = cache.cells[..end_position]
+			first_position = cache.logical_position(position) + 1 - window
+		} else {
+			first = math.max(0, position + 1 - window)
+		}
+	}
+	start := layer_start + first * c.kv_size
+	return attention(query, unsafe { cache.keys[start..end] }, unsafe { cache.values[start..end] },
+		c, end_position - first - 1,
+		cells:          cells
+		first_position: first_position
+	)
+}
+
+@[params]
+struct DecoderInput {
+	rope      ?MropePosition
+	deepstack []f32
+}
+
+fn (m &Model) forward(id int, position int, context int, need_logits bool, mut cache KvCache, mut backend ProjectorHandle, input DecoderInput) ![]f32 {
+	embedding := m.forward_embedding(id, position, context, need_logits, mut cache, mut backend,
+		input)!
+	if !need_logits {
+		return []f32{}
+	}
+	return m.project_logits(embedding, mut backend)
+}
+
+fn (m &Model) project_logits(embedding []f32, mut backend ProjectorHandle) ![]f32 {
+	mut logits := backend.project(m.classifier, embedding)!
+	add_bias(mut logits, m.classifier_bias)
+	softcap := m.config.gemma.logit_softcap
+	if softcap > 0 {
+		inverse_cap := f32(1) / softcap
+		for i, value in logits {
+			logits[i] = softcap * f32(math.tanh(value * inverse_cap))
+		}
+	}
+	return logits
+}
+
+fn rope_angles(frequencies []f64, position int) ([]f32, []f32) {
+	mut cosine := []f32{len: frequencies.len}
+	mut sine := []f32{len: frequencies.len}
+	for i, frequency in frequencies {
+		angle := frequency * position
+		cosine[i] = f32(math.cos(angle))
+		sine[i] = f32(math.sin(angle))
+	}
+	return cosine, sine
+}
+
+@[params]
+struct RopeAngleOptions {
+	amplitude         f32 = 1
+	frequency_factors []f32
+}
+
+fn ggml_rope_angles(width int, base f32, factor f32, position int, options RopeAngleOptions) ([]f32, []f32) {
+	mut cosine := []f32{len: width / 2}
+	mut sine := []f32{len: width / 2}
+	step := math.powf(base, -2.0 / f32(width))
+	scale := f32(1) / factor
+	mut theta := f32(position)
+	for i in 0 .. cosine.len {
+		divisor := if options.frequency_factors.len == 0 {
+			f32(1)
+		} else {
+			options.frequency_factors[i]
+		}
+		angle := (theta / divisor) * scale
+		cosine[i] = math.cosf(angle) * options.amplitude
+		sine[i] = math.sinf(angle) * options.amplitude
+		theta *= step
+	}
+	return cosine, sine
+}
+
+fn (m &Model) forward_embedding(id int, position int, context int, need_output bool, mut cache KvCache, mut backend ProjectorHandle, input DecoderInput) ![]f32 {
+	c := m.config
+	mut x := backend.embedding(m.embedding, id)!
+	if c.gemma.embedding_scale > 0 {
+		float32.scal_unitary(c.gemma.embedding_scale, mut x)
+	}
+	if c.gemma4.layers.len > 0 {
+		return m.forward_gemma4(mut x, id, position, context, need_output, mut cache, mut backend)
+	}
+	if !isnil(m.position_embedding) {
+		float32.axpy_unitary(1, m.position_embedding.row(cache.logical_position(position)), mut x)
+	}
+	return m.forward_hidden(mut x, position, context, need_output, mut cache, mut backend,
+		input)
+}
+
+fn (m &Model) decoder_angles(position int, context int, rope ?MropePosition) ([]f32, []f32) {
+	c := m.config
+	return if c.phi3 {
+		ggml_rope_angles(c.rope_width, c.rope_base, c.rope_factor, position,
+			amplitude:         c.phi3_rope.amplitude
+			frequency_factors: c.phi3_rope.factors(context)
+		)
+	} else if c.gemma.embedding_scale > 0 || c.bitnet {
+		ggml_rope_angles(c.rope_width, c.rope_base, c.rope_factor, position)
+	} else if c.qwen3vl.rope_axes.len > 0 {
+		c.qwen3vl.angles(c.rope_base, rope or { mrope_text_position(position) })
+	} else {
+		rope_angles(m.rope_freq, position)
+	}
+}
+
+fn (m &Model) forward_hidden(mut x []f32, position int, context int, need_output bool, mut cache KvCache, mut backend ProjectorHandle, input DecoderInput) ![]f32 {
+	c := m.config
+	norm_options := RmsNormOptions{
+		round_variance: c.gemma.embedding_scale > 0 || c.qwen3vl.rope_axes.len > 0 || c.phi3 || c.bitnet
+	}
+	logical_position := cache.logical_position(position)
+	cosine, sine := m.decoder_angles(logical_position, context, input.rope)
+	local_cosine, local_sine := if c.gemma.sliding_window > 0 {
+		ggml_rope_angles(c.rope_width, c.gemma.local_rope_base, c.gemma.local_rope_factor,
+			logical_position)
+	} else {
+		[]f32{}, []f32{}
+	}
+
+	mut cache_offset := 0
+	mut rollback_offset := cache.rollback.slot * cache.rollback.stride
+	for index, layer in m.layers {
+		normed := normalize(x, layer.attn_norm, layer.attn_norm_bias, c.epsilon, norm_options)
+		projected := if c.delta.recurrent(index) {
+			mut replay := []f32{}
+			if cache.rollback.slots > 0 && cache.rollback.slot >= 0 {
+				end := rollback_offset + c.delta.rollback_width()
+				replay = unsafe { cache.rollback.steps[rollback_offset..end] }
+				rollback_offset = end
+			}
+			layer.delta.project(normed, c.delta, c.epsilon, mut cache.recurrent[index], mut backend,
+				mut replay)!
+		} else if c.short_conv.recurrent(index) {
+			layer.short_conv.project(normed, c.short_conv.kernel, mut cache.recurrent[index], mut backend)!
+		} else {
+			layer_cosine, layer_sine := if layer.window > 0 {
+				local_cosine, local_sine
+			} else {
+				cosine, sine
+			}
+			value := layer.attention.project(normed, c, position, context, cache_offset, layer.window,
+				layer_cosine, layer_sine, mut cache, mut backend)!
+			cache_offset += c.kv_size
+			value
+		}
+		layer.finish(mut x, projected, c, index, norm_options, [], mut backend)!
+		if index < c.qwen3vl.deepstack_layers && input.deepstack.len > 0 {
+			start := index * c.dim
+			float32.axpy_unitary(1.0, input.deepstack[start..start + c.dim], mut x)
+		}
+	}
+
+	if !need_output {
+		return []f32{}
+	}
+	return normalize(x, m.norm, m.norm_bias, c.epsilon, norm_options)
+}
+
+fn (layer &Layer) finish(mut x []f32, projected []f32, c Config, index int, norm_options RmsNormOptions, per_layer_input []f32, mut backend ProjectorHandle) ! {
+	attention_output := if layer.post_attn_norm.len > 0 {
+		rms_norm(projected, layer.post_attn_norm, c.epsilon, norm_options)
+	} else {
+		projected
+	}
+	float32.axpy_unitary(1.0, attention_output, mut x)
+
+	ffn_input := normalize(x, layer.ffn_norm, layer.ffn_norm_bias, c.epsilon, norm_options)
+	ffn := layer.ffn
+	down := match ffn {
+		DenseFfn { ffn.project(ffn_input, mut backend)! }
+		GeluFfn { ffn.project(ffn_input, mut backend)! }
+		MoeFfn { ffn.project(ffn_input, c, mut backend)! }
+		Gemma4Moe { ffn.project(ffn_input, x, c, mut backend)! }
+	}
+	ffn_output := if layer.post_ffn_norm.len > 0 {
+		rms_norm(down, layer.post_ffn_norm, c.epsilon, norm_options)
+	} else {
+		down
+	}
+	float32.axpy_unitary(1.0, ffn_output, mut x)
+	if !isnil(layer.input_embedding.gate) {
+		layer.input_embedding.apply(mut x, per_layer_input, c.epsilon, mut backend)!
+	}
+	if scale := layer.output_scale {
+		float32.scal_unitary(scale, mut x)
+	}
+	if !isnil(backend.control_vector) {
+		backend.control_vector.apply(index, mut x)
+	}
+}

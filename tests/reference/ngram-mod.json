@@ -1,0 +1,515 @@
+{
+  "reference": "1579b02545274244eb159d204218d8dfab37baf0",
+  "cases": [
+    {
+      "name": "chained-draft-and-rejection-reset",
+      "n_match": 2,
+      "n_max": 4,
+      "n_min": 1,
+      "sequences": 1,
+      "steps": [
+        {
+          "sequence": 0,
+          "begin": true,
+          "accept": 0,
+          "history": [
+            99,
+            1,
+            2,
+            3,
+            1,
+            2,
+            3,
+            1,
+            2
+          ],
+          "draft": [
+            3,
+            1,
+            2,
+            3
+          ]
+        },
+        {
+          "sequence": 0,
+          "begin": false,
+          "accept": 0,
+          "history": [
+            99,
+            1,
+            2,
+            3,
+            1,
+            2,
+            3,
+            1,
+            2
+          ],
+          "draft": [
+            3,
+            1,
+            2,
+            3
+          ]
+        },
+        {
+          "sequence": 0,
+          "begin": false,
+          "accept": 0,
+          "history": [
+            99,
+            1,
+            2,
+            3,
+            1,
+            2,
+            3,
+            1,
+            2
+          ],
+          "draft": [
+            3,
+            1,
+            2,
+            3
+          ]
+        },
+        {
+          "sequence": 0,
+          "begin": false,
+          "accept": 0,
+          "history": [
+            99,
+            1,
+            2,
+            3,
+            1,
+            2,
+            3,
+            1,
+            2
+          ],
+          "draft": [
+            3,
+            1,
+            2,
+            3
+          ]
+        },
+        {
+          "sequence": 0,
+          "begin": false,
+          "accept": 0,
+          "history": [
+            99,
+            1,
+            2,
+            3,
+            1,
+            2,
+            3,
+            1,
+            2
+          ],
+          "draft": [
+            3,
+            1,
+            2,
+            3
+          ]
+        },
+        {
+          "sequence": 0,
+          "begin": false,
+          "accept": 0,
+          "history": [
+            99,
+            1,
+            2,
+            3,
+            1,
+            2,
+            3,
+            1,
+            2
+          ],
+          "draft": []
+        },
+        {
+          "sequence": 0,
+          "begin": true,
+          "accept": 4,
+          "history": [
+            99,
+            1,
+            2,
+            3,
+            1,
+            2,
+            3,
+            1,
+            2
+          ],
+          "draft": [
+            3,
+            1,
+            2,
+            3
+          ]
+        }
+      ]
+    },
+    {
+      "name": "chunked-update",
+      "n_match": 2,
+      "n_max": 3,
+      "n_min": 1,
+      "sequences": 1,
+      "steps": [
+        {
+          "sequence": 0,
+          "begin": true,
+          "accept": -1,
+          "history": [
+            5,
+            6
+          ],
+          "draft": []
+        },
+        {
+          "sequence": 0,
+          "begin": false,
+          "accept": 3,
+          "history": [
+            5,
+            6,
+            7,
+            5,
+            6,
+            7,
+            5,
+            6,
+            7,
+            5,
+            6,
+            7,
+            5,
+            6,
+            7,
+            5,
+            6,
+            7,
+            5,
+            6,
+            7,
+            5,
+            6,
+            7,
+            5,
+            6,
+            7,
+            5,
+            6,
+            7,
+            5,
+            6,
+            7,
+            5,
+            6,
+            7,
+            5,
+            6,
+            7,
+            5,
+            6
+          ],
+          "draft": [
+            7,
+            5,
+            6
+          ]
+        }
+      ]
+    },
+    {
+      "name": "minimum-on-miss",
+      "n_match": 2,
+      "n_max": 6,
+      "n_min": 4,
+      "sequences": 1,
+      "steps": [
+        {
+          "sequence": 0,
+          "begin": true,
+          "accept": -1,
+          "history": [
+            7,
+            8,
+            9,
+            0,
+            7,
+            8
+          ],
+          "draft": []
+        }
+      ]
+    },
+    {
+      "name": "collision-overwrites-token",
+      "n_match": 1,
+      "n_max": 1,
+      "n_min": 1,
+      "sequences": 1,
+      "steps": [
+        {
+          "sequence": 0,
+          "begin": true,
+          "accept": 1,
+          "history": [
+            7,
+            31,
+            4194311,
+            41,
+            55,
+            7
+          ],
+          "draft": [
+            41
+          ]
+        }
+      ]
+    },
+    {
+      "name": "shared-index-independent-feedback",
+      "n_match": 2,
+      "n_max": 4,
+      "n_min": 1,
+      "sequences": 2,
+      "steps": [
+        {
+          "sequence": 0,
+          "begin": true,
+          "accept": 0,
+          "history": [
+            99,
+            1,
+            2,
+            3,
+            1,
+            2,
+            3,
+            1,
+            2
+          ],
+          "draft": [
+            3,
+            1,
+            2,
+            3
+          ]
+        },
+        {
+          "sequence": 1,
+          "begin": true,
+          "accept": 0,
+          "history": [
+            77,
+            1,
+            2
+          ],
+          "draft": [
+            3,
+            1,
+            2,
+            3
+          ]
+        },
+        {
+          "sequence": 0,
+          "begin": false,
+          "accept": 0,
+          "history": [
+            99,
+            1,
+            2,
+            3,
+            1,
+            2,
+            3,
+            1,
+            2
+          ],
+          "draft": [
+            3,
+            1,
+            2,
+            3
+          ]
+        },
+        {
+          "sequence": 1,
+          "begin": false,
+          "accept": 0,
+          "history": [
+            77,
+            1,
+            2
+          ],
+          "draft": [
+            3,
+            1,
+            2,
+            3
+          ]
+        },
+        {
+          "sequence": 0,
+          "begin": false,
+          "accept": 0,
+          "history": [
+            99,
+            1,
+            2,
+            3,
+            1,
+            2,
+            3,
+            1,
+            2
+          ],
+          "draft": [
+            3,
+            1,
+            2,
+            3
+          ]
+        },
+        {
+          "sequence": 1,
+          "begin": false,
+          "accept": 0,
+          "history": [
+            77,
+            1,
+            2
+          ],
+          "draft": [
+            3,
+            1,
+            2,
+            3
+          ]
+        },
+        {
+          "sequence": 0,
+          "begin": false,
+          "accept": 0,
+          "history": [
+            99,
+            1,
+            2,
+            3,
+            1,
+            2,
+            3,
+            1,
+            2
+          ],
+          "draft": [
+            3,
+            1,
+            2,
+            3
+          ]
+        },
+        {
+          "sequence": 1,
+          "begin": false,
+          "accept": 0,
+          "history": [
+            77,
+            1,
+            2
+          ],
+          "draft": [
+            3,
+            1,
+            2,
+            3
+          ]
+        },
+        {
+          "sequence": 0,
+          "begin": false,
+          "accept": 0,
+          "history": [
+            99,
+            1,
+            2,
+            3,
+            1,
+            2,
+            3,
+            1,
+            2
+          ],
+          "draft": [
+            3,
+            1,
+            2,
+            3
+          ]
+        },
+        {
+          "sequence": 1,
+          "begin": false,
+          "accept": -1,
+          "history": [
+            77,
+            1,
+            2
+          ],
+          "draft": []
+        },
+        {
+          "sequence": 0,
+          "begin": true,
+          "accept": 4,
+          "history": [
+            99,
+            1,
+            2,
+            3,
+            1,
+            2,
+            3,
+            1,
+            2
+          ],
+          "draft": [
+            3,
+            1,
+            2,
+            3
+          ]
+        },
+        {
+          "sequence": 1,
+          "begin": false,
+          "accept": 4,
+          "history": [
+            77,
+            1,
+            2
+          ],
+          "draft": [
+            3,
+            1,
+            2,
+            3
+          ]
+        }
+      ]
+    }
+  ]
+}

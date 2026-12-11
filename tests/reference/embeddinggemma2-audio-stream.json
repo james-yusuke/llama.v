@@ -1,0 +1,515 @@
+{
+  "reference": "1579b02545274244eb159d204218d8dfab37baf0",
+  "sha256": {
+    "embeddinggemma-2-Q8_0.gguf": "2188ac1deca4b77dffefd603c2776a9d76d9d74ec01841392982ebb840b09135",
+    "mmproj-embeddinggemma-2-Q8_0.gguf": "0531309472a6bc6f4b146c3736eee7795ec9db1903c25490d3c937490cef6dd8",
+    "jfk.wav": "59dfb9a4acb36fe2a2affc14bacbee2920ff435cb13cc314a08c13f66ba7860e"
+  },
+  "cases": [
+    {
+      "name": "speech",
+      "samples": 176000,
+      "packet": 2171,
+      "pause": 3,
+      "step_ms": 320,
+      "width": 512,
+      "begin": 256000,
+      "end": 258883,
+      "first_row": 0,
+      "rows_file": "embeddinggemma2-audio-stream-speech.f32",
+      "rows_sha256": "09197cdfa067e7e2f2ca2542f59ea4d09a1b41f811aeddd4c8bf08d7cca4fbc5",
+      "steps": [
+        {
+          "rows": 0,
+          "encoded": 0,
+          "flushed": 0
+        },
+        {
+          "rows": 0,
+          "encoded": 0,
+          "flushed": 0
+        },
+        {
+          "rows": 0,
+          "encoded": 0,
+          "flushed": 0
+        },
+        {
+          "rows": 14,
+          "encoded": 13,
+          "flushed": 13
+        },
+        {
+          "rows": 0,
+          "encoded": 13,
+          "flushed": 13
+        },
+        {
+          "rows": 0,
+          "encoded": 13,
+          "flushed": 13
+        },
+        {
+          "rows": 0,
+          "encoded": 13,
+          "flushed": 13
+        },
+        {
+          "rows": 12,
+          "encoded": 25,
+          "flushed": 13
+        },
+        {
+          "rows": 0,
+          "encoded": 25,
+          "flushed": 13
+        },
+        {
+          "rows": 0,
+          "encoded": 25,
+          "flushed": 13
+        },
+        {
+          "rows": 12,
+          "encoded": 37,
+          "flushed": 13
+        },
+        {
+          "rows": 0,
+          "encoded": 37,
+          "flushed": 13
+        },
+        {
+          "rows": 0,
+          "encoded": 37,
+          "flushed": 13
+        },
+        {
+          "rows": 0,
+          "encoded": 37,
+          "flushed": 13
+        },
+        {
+          "rows": 12,
+          "encoded": 49,
+          "flushed": 13
+        },
+        {
+          "rows": 0,
+          "encoded": 49,
+          "flushed": 13
+        },
+        {
+          "rows": 0,
+          "encoded": 49,
+          "flushed": 13
+        },
+        {
+          "rows": 12,
+          "encoded": 61,
+          "flushed": 13
+        },
+        {
+          "rows": 0,
+          "encoded": 61,
+          "flushed": 13
+        },
+        {
+          "rows": 0,
+          "encoded": 61,
+          "flushed": 13
+        },
+        {
+          "rows": 0,
+          "encoded": 61,
+          "flushed": 13
+        },
+        {
+          "rows": 12,
+          "encoded": 73,
+          "flushed": 13
+        },
+        {
+          "rows": 0,
+          "encoded": 73,
+          "flushed": 13
+        },
+        {
+          "rows": 0,
+          "encoded": 73,
+          "flushed": 13
+        },
+        {
+          "rows": 0,
+          "encoded": 73,
+          "flushed": 13
+        },
+        {
+          "rows": 12,
+          "encoded": 85,
+          "flushed": 13
+        },
+        {
+          "rows": 0,
+          "encoded": 85,
+          "flushed": 13
+        },
+        {
+          "rows": 0,
+          "encoded": 85,
+          "flushed": 13
+        },
+        {
+          "rows": 12,
+          "encoded": 97,
+          "flushed": 13
+        },
+        {
+          "rows": 0,
+          "encoded": 97,
+          "flushed": 13
+        },
+        {
+          "rows": 0,
+          "encoded": 97,
+          "flushed": 13
+        },
+        {
+          "rows": 0,
+          "encoded": 97,
+          "flushed": 13
+        },
+        {
+          "rows": 12,
+          "encoded": 109,
+          "flushed": 13
+        },
+        {
+          "rows": 0,
+          "encoded": 109,
+          "flushed": 13
+        },
+        {
+          "rows": 0,
+          "encoded": 109,
+          "flushed": 13
+        },
+        {
+          "rows": 12,
+          "encoded": 121,
+          "flushed": 13
+        },
+        {
+          "rows": 0,
+          "encoded": 121,
+          "flushed": 13
+        },
+        {
+          "rows": 0,
+          "encoded": 121,
+          "flushed": 13
+        },
+        {
+          "rows": 0,
+          "encoded": 121,
+          "flushed": 13
+        },
+        {
+          "rows": 12,
+          "encoded": 133,
+          "flushed": 13
+        },
+        {
+          "rows": 0,
+          "encoded": 133,
+          "flushed": 13
+        },
+        {
+          "rows": 0,
+          "encoded": 133,
+          "flushed": 13
+        },
+        {
+          "rows": 12,
+          "encoded": 145,
+          "flushed": 13
+        },
+        {
+          "rows": 0,
+          "encoded": 145,
+          "flushed": 13
+        },
+        {
+          "rows": 0,
+          "encoded": 145,
+          "flushed": 13
+        },
+        {
+          "rows": 0,
+          "encoded": 145,
+          "flushed": 13
+        },
+        {
+          "rows": 12,
+          "encoded": 157,
+          "flushed": 13
+        },
+        {
+          "rows": 0,
+          "encoded": 157,
+          "flushed": 13
+        },
+        {
+          "rows": 0,
+          "encoded": 157,
+          "flushed": 13
+        },
+        {
+          "rows": 12,
+          "encoded": 169,
+          "flushed": 13
+        },
+        {
+          "rows": 0,
+          "encoded": 169,
+          "flushed": 13
+        },
+        {
+          "rows": 0,
+          "encoded": 169,
+          "flushed": 13
+        },
+        {
+          "rows": 0,
+          "encoded": 169,
+          "flushed": 13
+        },
+        {
+          "rows": 12,
+          "encoded": 181,
+          "flushed": 13
+        },
+        {
+          "rows": 0,
+          "encoded": 181,
+          "flushed": 13
+        },
+        {
+          "rows": 0,
+          "encoded": 181,
+          "flushed": 13
+        },
+        {
+          "rows": 12,
+          "encoded": 193,
+          "flushed": 13
+        },
+        {
+          "rows": 0,
+          "encoded": 193,
+          "flushed": 13
+        },
+        {
+          "rows": 0,
+          "encoded": 193,
+          "flushed": 13
+        },
+        {
+          "rows": 0,
+          "encoded": 193,
+          "flushed": 13
+        },
+        {
+          "rows": 12,
+          "encoded": 205,
+          "flushed": 13
+        },
+        {
+          "rows": 0,
+          "encoded": 205,
+          "flushed": 13
+        },
+        {
+          "rows": 0,
+          "encoded": 205,
+          "flushed": 13
+        },
+        {
+          "rows": 12,
+          "encoded": 217,
+          "flushed": 13
+        },
+        {
+          "rows": 0,
+          "encoded": 217,
+          "flushed": 13
+        },
+        {
+          "rows": 0,
+          "encoded": 217,
+          "flushed": 13
+        },
+        {
+          "rows": 0,
+          "encoded": 217,
+          "flushed": 13
+        },
+        {
+          "rows": 12,
+          "encoded": 229,
+          "flushed": 13
+        },
+        {
+          "rows": 0,
+          "encoded": 229,
+          "flushed": 13
+        },
+        {
+          "rows": 0,
+          "encoded": 229,
+          "flushed": 13
+        },
+        {
+          "rows": 0,
+          "encoded": 229,
+          "flushed": 13
+        },
+        {
+          "rows": 12,
+          "encoded": 241,
+          "flushed": 13
+        },
+        {
+          "rows": 0,
+          "encoded": 241,
+          "flushed": 13
+        },
+        {
+          "rows": 0,
+          "encoded": 241,
+          "flushed": 13
+        },
+        {
+          "rows": 12,
+          "encoded": 253,
+          "flushed": 13
+        },
+        {
+          "rows": 0,
+          "encoded": 253,
+          "flushed": 13
+        },
+        {
+          "rows": 0,
+          "encoded": 253,
+          "flushed": 13
+        },
+        {
+          "rows": 0,
+          "encoded": 253,
+          "flushed": 13
+        },
+        {
+          "rows": 12,
+          "encoded": 265,
+          "flushed": 13
+        },
+        {
+          "rows": 0,
+          "encoded": 265,
+          "flushed": 13
+        },
+        {
+          "rows": 0,
+          "encoded": 265,
+          "flushed": 13
+        },
+        {
+          "rows": 0,
+          "encoded": 265,
+          "flushed": 13
+        },
+        {
+          "rows": 11,
+          "encoded": 275,
+          "flushed": 275
+        },
+        {
+          "rows": -1,
+          "encoded": 275,
+          "flushed": 275
+        }
+      ]
+    },
+    {
+      "name": "segment-reset",
+      "samples": 482571,
+      "packet": 160003,
+      "pause": -1,
+      "step_ms": 640,
+      "width": 512,
+      "begin": 256000,
+      "end": 258883,
+      "first_row": 749,
+      "rows_file": "embeddinggemma2-audio-stream-segment-reset.f32",
+      "rows_sha256": "8e447c74500560b6ec912954b29cfe54e4beda29a303775f3ff6a84bad74af35",
+      "steps": [
+        {
+          "rows": 241,
+          "encoded": 240,
+          "flushed": 0
+        },
+        {
+          "rows": 240,
+          "encoded": 480,
+          "flushed": 0
+        },
+        {
+          "rows": 270,
+          "encoded": 750,
+          "flushed": 0
+        },
+        {
+          "rows": 0,
+          "encoded": 750,
+          "flushed": 0
+        },
+        {
+          "rows": 5,
+          "encoded": 754,
+          "flushed": 754
+        },
+        {
+          "rows": -1,
+          "encoded": 754,
+          "flushed": 754
+        }
+      ]
+    },
+    {
+      "name": "empty",
+      "samples": 0,
+      "packet": 2171,
+      "pause": -1,
+      "step_ms": 320,
+      "width": 512,
+      "begin": 256000,
+      "end": 258883,
+      "first_row": 0,
+      "rows_file": "embeddinggemma2-audio-stream-empty.f32",
+      "rows_sha256": "8e97c2cc6861632ff5e35f8917e5104a1bc0629b78144f0d0f09d361d08ddd78",
+      "steps": [
+        {
+          "rows": 2,
+          "encoded": 0,
+          "flushed": 0
+        },
+        {
+          "rows": -1,
+          "encoded": 0,
+          "flushed": 0
+        }
+      ]
+    }
+  ]
+}

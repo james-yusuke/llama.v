@@ -1,0 +1,221 @@
+module engine
+
+import vsl.blas
+import vsl.float.float32
+
+@[params]
+struct ProjectionOptions {
+	q8_1 ?Q8Activations
+}
+
+interface Projector {
+mut:
+	project(weight &WeightMatrix, input []f32, options ProjectionOptions) ![]f32
+	close()
+}
+
+enum Q8ActivationMode {
+	unrounded
+	rounded
+	opencl_integer
+}
+
+@[heap]
+struct ProjectorHandle {
+	round_q4_0 bool
+mut:
+	q8_activation_mode Q8ActivationMode
+	loras              []LoraSelection
+	control_vector     &ControlVector = unsafe { nil }
+	projector          Projector
+}
+
+fn (model &Model) new_projector_handle(options ContextOptions) !&ProjectorHandle {
+	loras := model.resolve_loras(options.loras)!
+	model.validate_control_vector(options.control_vector)!
+	return &ProjectorHandle{
+		q8_activation_mode: if model.config.gemma.embedding_scale > 0 {
+			.opencl_integer
+		} else if model.arch == 'qwen3vl' {
+			// Keep reconstructed GPU activations for the pinned Qwen3-VL image replay.
+			.rounded
+		} else {
+			.unrounded
+		}
+		round_q4_0:         model.arch in ['gemma', 'gemma2']
+			|| (model.arch == 'gemma4' && model.config.expert_count > 0)
+		projector:          new_projector(model.options.backend)!
+		loras:              loras
+		control_vector:     options.control_vector
+	}
+}
+
+fn (mut handle ProjectorHandle) project(weight &WeightMatrix, input []f32, options ProjectionOptions) ![]f32 {
+	mut output := handle.project_weight(weight, input, options)!
+	for selection in handle.loras {
+		pair := selection.adapter.weights[weight.name] or { continue }
+		delta := if weight.name == 'token_embd.weight' {
+			// The tied classifier uses the transpose of the embedding update.
+			latent := transpose_projection(pair.b[0], input)
+			handle.project_weight(pair.a[0], latent)!
+		} else {
+			latent := handle.project_weight(pair.a[weight.expert], input)!
+			handle.project_weight(pair.b[weight.expert], latent)!
+		}
+		float32.axpy_unitary(selection.weight_scale(pair.rank), delta, mut output)
+	}
+	return output
+}
+
+fn (mut handle ProjectorHandle) project_weight(weight &WeightMatrix, input []f32, options ProjectionOptions) ![]f32 {
+	mut output := handle.project_unscaled(weight, input, options)!
+	weight.apply_scales(mut output)
+	return output
+}
+
+fn (mut handle ProjectorHandle) project_unscaled(weight &WeightMatrix, input []f32, options ProjectionOptions) ![]f32 {
+	if options.q8_1 != none {
+		return handle.projector.project(weight, input, options)
+	}
+	if weight.kind in [.q4_1, .q5_1] {
+		if quantized := quantize_q8_32_activations(input, true) {
+			return handle.projector.project(weight, input, q8_1: quantized)
+		}
+	}
+	if (weight.kind == .q8_0 && handle.q8_activation_mode != .unrounded)
+		|| (weight.kind == .q4_0 && handle.round_q4_0) {
+		weight.check_input(input)!
+		if quantized := quantize_q8_0_activations(input) {
+			if handle.projector is CpuProjector {
+				return project_with_q8_0(weight, quantized)
+			}
+			$if opencl ? {
+				if weight.kind == .q8_0 && handle.q8_activation_mode == .opencl_integer {
+					if mut handle.projector is OpenClProjector {
+						return handle.projector.project_q8_0(weight, quantized)
+					}
+				}
+			}
+			return handle.projector.project(weight, expand_q8_activations(quantized, quant_block_size))
+		}
+	}
+	if handle.projector is CpuProjector
+		&& (weight.kind.uses_compact_block() || weight.kind.is_ternary() || weight.kind.uses_iq_codebook()
+			|| weight.kind in [.q2_k, .q3_k, .iq4_nl, .iq4_xs]) {
+		weight.check_input(input)!
+		if quantized := quantize_projection_input(weight.kind, input) {
+			if weight.kind.uses_iq_codebook() {
+				return project_iq(weight, quantized)
+			}
+			if weight.kind.is_ternary() {
+				return project_ternary(weight, quantized)
+			}
+			if weight.kind.uses_compact_block() {
+				return project_compact(weight, quantized)
+			}
+			if weight.kind in [.iq4_nl, .iq4_xs] {
+				return project_iq4(weight, quantized)
+			}
+			return project_small_k(weight, quantized)
+		}
+		return handle.projector.project(weight, input)
+	}
+	return handle.projector.project(weight, projection_activations(weight.kind, input))
+}
+
+fn (mut handle ProjectorHandle) embedding(weight &WeightMatrix, token int) ![]f32 {
+	mut output := weight.row(token)
+	for selection in handle.loras {
+		pair := selection.adapter.weights[weight.name] or { continue }
+		delta := handle.project_weight(pair.b[0], pair.a[0].row(token))!
+		float32.axpy_unitary(selection.weight_scale(pair.rank), delta, mut output)
+	}
+	return output
+}
+
+fn (mut handle ProjectorHandle) close() {
+	handle.projector.close()
+	handle.control_vector = unsafe { nil }
+}
+
+fn transpose_projection(weight &WeightMatrix, input []f32) []f32 {
+	mut output := []f32{len: weight.cols}
+	if weight.kind.is_quantized() {
+		for i, value in input {
+			float32.axpy_unitary(value, weight.row(i), mut output)
+		}
+	} else {
+		blas.sgemv(.trans, weight.rows, weight.cols, 1, weight.dense.data.data, weight.cols,
+			input, 1, 0, mut output, 1)
+	}
+	return output
+}
+
+pub enum Backend {
+	cpu
+	gpu
+	vulkan
+	cuda
+	metal
+	opencl
+}
+
+pub fn parse_backend(value string) !Backend {
+	return match value {
+		'cpu' { .cpu }
+		'vulkan' { .vulkan }
+		'cuda' { .cuda }
+		'metal' { .metal }
+		'opencl' { .opencl }
+		else { error('--backend must be cpu, vulkan, cuda, metal, or opencl') }
+	}
+}
+
+fn new_projector(backend Backend) !Projector {
+	match backend {
+		.cpu { return CpuProjector{} }
+		.vulkan { return new_vulkan_projector() }
+		.cuda { return new_cuda_projector() }
+		.opencl { return new_opencl_projector(false) }
+		.metal {
+			$if macos && metal ? {
+				return new_metal_projector()
+			} $else {
+				return error('--backend metal requires a macOS build with -d metal')
+			}
+		}
+		.gpu {
+			$if vulkan ? {
+				return new_vulkan_projector()
+			} $else $if cuda_driver ? {
+				return new_cuda_projector()
+			} $else $if macos && metal ? {
+				return new_metal_projector()
+			} $else $if opencl ? {
+				return new_opencl_projector(true)
+			} $else {
+				return error('--gpu requires a build with -d vulkan, -d cuda_driver, -d metal, or -d opencl')
+			}
+		}
+	}
+}
+
+struct CpuProjector {}
+
+fn (mut backend CpuProjector) project(weight &WeightMatrix, input []f32, options ProjectionOptions) ![]f32 {
+	weight.check_input(input)!
+	if quantized := options.q8_1 {
+		return project_affine_q8_1(weight, quantized)
+	}
+	if weight.kind.is_quantized() {
+		mut output := []f32{len: weight.rows}
+		project_quantized(weight.packed, weight.kind, input, mut output)!
+		return output
+	}
+	mut output := []f32{len: weight.rows}
+	blas.sgemv(.no_trans, weight.rows, weight.cols, 1.0, weight.dense.data.data, weight.cols,
+		input, 1, 0.0, mut output, 1)
+	return output
+}
+
+fn (mut backend CpuProjector) close() {}
