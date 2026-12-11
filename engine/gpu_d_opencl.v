@@ -53,7 +53,7 @@ fn new_opencl_projector(require_gpu bool) !Projector {
 	check_opencl(api.get_device_info(device, cl_device_max_alloc_size, sizeof(u64), &max_allocation,
 		unsafe { nil }), 'read maximum buffer size')!
 	backend.max_allocation = max_allocation
-	mut status := 0
+	mut status := i32(0)
 	properties := [cl_context_platform, uint(platform), 0]!
 	backend.context = api.create_context(&properties[0], 1, &device, unsafe { nil }, unsafe { nil },
 		&status)
@@ -92,7 +92,7 @@ fn (api &OpenClApi) projection_program(context voidptr, device voidptr) !voidptr
 	source := opencl_shader.to_string().replace('#include "gguf_matvec.h"', opencl_gguf_matvec.to_string())
 	length := uint(source.len)
 	pointer := &char(source.str)
-	mut status := 0
+	mut status := i32(0)
 	program := api.create_program(context, 1, &pointer, &length, &status)
 	check_opencl(status, 'create projection program')!
 	status = api.build_program(program, 1, &device, c'-cl-std=CL1.2', unsafe { nil }, unsafe { nil })
@@ -105,7 +105,7 @@ fn (api &OpenClApi) projection_program(context voidptr, device voidptr) !voidptr
 }
 
 fn (api &OpenClApi) projection_kernel(program voidptr, name &char) !voidptr {
-	mut status := 0
+	mut status := i32(0)
 	kernel := api.create_kernel(program, name, &status)
 	check_opencl(status, 'load projection kernel')!
 	return kernel
@@ -115,7 +115,7 @@ fn (backend &OpenClProjector) allocate(size uint, flags u64, data voidptr) !void
 	if u64(size) > backend.max_allocation {
 		return error('OpenCL buffer needs ${size} bytes, device limit is ${backend.max_allocation}')
 	}
-	mut status := 0
+	mut status := i32(0)
 	buffer := backend.api.create_buffer(backend.context, flags, size, data, &status)
 	check_opencl(status, 'allocate ${size} buffer bytes')!
 	return buffer

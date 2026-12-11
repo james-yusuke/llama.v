@@ -2,8 +2,8 @@ module engine
 
 import dl
 
-const cl_device_not_found = -1
-const cl_platform_not_found = -1001
+const cl_device_not_found = i32(-1)
+const cl_platform_not_found = i32(-1001)
 const cl_device_cpu = u64(1 << 1)
 const cl_device_gpu = u64(1 << 2)
 const cl_device_accelerator = u64(1 << 3)
@@ -18,22 +18,23 @@ const cl_mem_read_only = u64(1 << 2)
 const cl_mem_copy_host_ptr = u64(1 << 5)
 const cl_blocking = u32(1)
 
-type ClGetPlatforms = fn (u32, &voidptr, &u32) int
-type ClGetDevices = fn (voidptr, u64, u32, &voidptr, &u32) int
-type ClGetDeviceInfo = fn (voidptr, u32, uint, voidptr, &uint) int
-type ClCreateContext = fn (voidptr, u32, &voidptr, voidptr, voidptr, &int) voidptr
-type ClCreateQueue = fn (voidptr, voidptr, u64, &int) voidptr
-type ClCreateProgram = fn (voidptr, u32, &&char, &uint, &int) voidptr
-type ClBuildProgram = fn (voidptr, u32, &voidptr, &char, voidptr, voidptr) int
-type ClGetProgramBuildInfo = fn (voidptr, voidptr, u32, uint, voidptr, &uint) int
-type ClCreateKernel = fn (voidptr, &char, &int) voidptr
-type ClGetKernelWorkGroupInfo = fn (voidptr, voidptr, u32, uint, voidptr, &uint) int
-type ClCreateBuffer = fn (voidptr, u64, uint, voidptr, &int) voidptr
-type ClEnqueueBuffer = fn (voidptr, voidptr, u32, uint, uint, voidptr, u32, &voidptr, &voidptr) int
-type ClSetKernelArg = fn (voidptr, u32, uint, voidptr) int
-type ClEnqueueKernel = fn (voidptr, voidptr, u32, &uint, &uint, &uint, u32, &voidptr, &voidptr) int
-type ClFinish = fn (voidptr) int
-type ClRelease = fn (voidptr) int
+// OpenCL cl_int stays 32-bit on hosts where the V int is pointer-sized.
+type ClGetPlatforms = fn (u32, &voidptr, &u32) i32
+type ClGetDevices = fn (voidptr, u64, u32, &voidptr, &u32) i32
+type ClGetDeviceInfo = fn (voidptr, u32, uint, voidptr, &uint) i32
+type ClCreateContext = fn (voidptr, u32, &voidptr, voidptr, voidptr, &i32) voidptr
+type ClCreateQueue = fn (voidptr, voidptr, u64, &i32) voidptr
+type ClCreateProgram = fn (voidptr, u32, &&char, &uint, &i32) voidptr
+type ClBuildProgram = fn (voidptr, u32, &voidptr, &char, voidptr, voidptr) i32
+type ClGetProgramBuildInfo = fn (voidptr, voidptr, u32, uint, voidptr, &uint) i32
+type ClCreateKernel = fn (voidptr, &char, &i32) voidptr
+type ClGetKernelWorkGroupInfo = fn (voidptr, voidptr, u32, uint, voidptr, &uint) i32
+type ClCreateBuffer = fn (voidptr, u64, uint, voidptr, &i32) voidptr
+type ClEnqueueBuffer = fn (voidptr, voidptr, u32, uint, uint, voidptr, u32, &voidptr, &voidptr) i32
+type ClSetKernelArg = fn (voidptr, u32, uint, voidptr) i32
+type ClEnqueueKernel = fn (voidptr, voidptr, u32, &uint, &uint, &uint, u32, &voidptr, &voidptr) i32
+type ClFinish = fn (voidptr) i32
+type ClRelease = fn (voidptr) i32
 
 struct OpenClApi {
 	library                voidptr
@@ -115,7 +116,7 @@ fn bind_opencl_api(library voidptr) !OpenClApi {
 	}
 }
 
-fn check_opencl(status int, operation string) ! {
+fn check_opencl(status i32, operation string) ! {
 	if status != 0 {
 		return error('OpenCL ${operation} failed (status ${status})')
 	}
