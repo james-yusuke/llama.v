@@ -87,6 +87,10 @@ fn (mut context Context) flush_key_shifts() {
 
 fn (model &Model) rotate_cached_key_row(mut data []f32, row int, stride int, rope_capacity int, shift int) {
 	c := model.config
+	if c.gemma4.layers.len > 0 {
+		model.rotate_gemma4_cache(mut data, row, stride, shift)
+		return
+	}
 	if c.rope_width == 0 || (shift == 0 && (!c.phi3 || c.phi3_rope.amplitude == 1)) {
 		return
 	}
@@ -122,22 +126,23 @@ fn (mut context Context) edit_cache(cells []CacheCell, pending bool) ! {
 	}
 	if retained.len != context.position {
 		c := context.model.config
-		mut attention_index := 0
+		mut offset := 0
 		for layer in 0 .. c.layers {
-			if c.delta.recurrent(layer) || c.short_conv.recurrent(layer) {
+			width := c.cache_layer_width(layer)
+			if width == 0 {
 				continue
 			}
-			base := attention_index * context.capacity * c.kv_size
-			attention_index++
+			base := offset * context.capacity
+			offset += width
 			mut destination := 0
 			for row, cell in cells {
 				if cell.position < 0 {
 					continue
 				}
 				if destination != row {
-					from := base + row * c.kv_size
-					to := base + destination * c.kv_size
-					for i in 0 .. c.kv_size {
+					from := base + row * width
+					to := base + destination * width
+					for i in 0 .. width {
 						context.cache.keys[to + i] = context.cache.keys[from + i]
 						context.cache.values[to + i] = context.cache.values[from + i]
 					}

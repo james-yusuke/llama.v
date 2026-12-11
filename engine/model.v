@@ -35,6 +35,7 @@ struct Config {
 	delta        DeltaConfig
 	short_conv   ShortConvConfig
 	gemma        GemmaConfig
+	gemma4       Gemma4Config
 
 	bidirectional    bool
 	embedding_gemma2 GemmaEmbedding2Config
@@ -77,25 +78,28 @@ struct Layer {
 	post_ffn_norm   []f32
 	ffn             FeedForward
 	input_embedding PerLayerEmbedding
+	output_scale    ?f32
 }
 
 @[heap; noinit]
 pub struct Model {
-	arch               string
-	config             Config
-	tokenizer          Tokenizer
-	embedding          &WeightMatrix = unsafe { nil }
-	position_embedding &WeightMatrix = unsafe { nil }
-	norm               []f32
-	norm_bias          []f32
-	classifier         &WeightMatrix = unsafe { nil }
-	classifier_bias    []f32
-	embedding_head     EmbeddingHead
-	gemma2_encoder     GemmaEmbedding2Weights
-	layers             []Layer
-	rope_freq          []f64
-	options            ModelOptions
-	shapes             map[string][]int
+	arch                string
+	config              Config
+	tokenizer           Tokenizer
+	embedding           &WeightMatrix = unsafe { nil }
+	position_embedding  &WeightMatrix = unsafe { nil }
+	norm                []f32
+	norm_bias           []f32
+	classifier          &WeightMatrix = unsafe { nil }
+	classifier_bias     []f32
+	embedding_head      EmbeddingHead
+	gemma2_encoder      GemmaEmbedding2Weights
+	gemma4_inputs       Gemma4InputWeights
+	gemma4_rope_factors []f32
+	layers              []Layer
+	rope_freq           []f64
+	options             ModelOptions
+	shapes              map[string][]int
 mut:
 	mappings      []ModelMapping
 	lora_budget   ModelOptions
@@ -107,6 +111,9 @@ mut:
 }
 
 fn read_config(g &Gguf, architecture string) !Config {
+	if architecture == 'gemma4' {
+		return read_gemma4_config(g)
+	}
 	dim := g.value[u32]('${architecture}.embedding_length')!
 	ffn_length := g.value[u32]('${architecture}.feed_forward_length')!
 	layers := g.value[u32]('${architecture}.block_count')!
@@ -258,7 +265,7 @@ fn read_config(g &Gguf, architecture string) !Config {
 fn load_model(source &Gguf, options ModelOptions) !Model {
 	architecture := source.value[string]('general.architecture')!
 	if architecture !in ['llama', 'qwen2', 'qwen3', 'qwen3moe', 'qwen35', 'qwen3vl', 'lfm2', 'gpt2',
-		'gemma', 'gemma2', 'gemma3', 'gemma-embedding', 'gemma-embedding2', 'phi3', 'bitnet'] {
+		'gemma', 'gemma2', 'gemma3', 'gemma4', 'gemma-embedding', 'gemma-embedding2', 'phi3', 'bitnet'] {
 		return error('unsupported model architecture: ${architecture}')
 	}
 	lora_budget := source.check_weight_budget(options)!
@@ -266,6 +273,9 @@ fn load_model(source &Gguf, options ModelOptions) !Model {
 	g := &layout
 	c := read_config(g, architecture)!
 	tokenizer := new_tokenizer(g)!
+	if architecture == 'gemma4' {
+		return load_gemma4_model(g, c, tokenizer, options, lora_budget)
+	}
 	vocab_size := tokenizer.tokens.len
 	embedding := g.matrix('token_embd.weight', vocab_size, c.dim)!
 	is_gpt2 := architecture == 'gpt2'
@@ -490,12 +500,27 @@ mut:
 const cache_byte_limit = u64(128) * 1024 * 1024
 
 fn (c Config) cache_elements() (i64, i64) {
+	if c.gemma4.layers.len > 0 {
+		return i64(c.gemma4.cache_width), 0
+	}
 	if c.delta.interval > 0 {
 		attention_layers := c.layers / c.delta.interval
 		recurrent_elements := i64(c.layers - attention_layers) * (c.delta.history_size() + c.delta.memory_size())
 		return i64(attention_layers) * c.kv_size, recurrent_elements
 	}
 	return i64(c.layers - c.short_conv.count) * c.kv_size, i64(c.short_conv.count) * c.dim * (c.short_conv.kernel - 1)
+}
+
+fn (c Config) cache_layer_width(layer int) int {
+	if c.gemma4.layers.len > 0 {
+		shape := c.gemma4.layers[layer]
+		return if shape.cache_source == layer {
+			shape.attention.head_size * shape.attention.kv_heads
+		} else {
+			0
+		}
+	}
+	return if c.delta.recurrent(layer) || c.short_conv.recurrent(layer) { 0 } else { c.kv_size }
 }
 
 fn (c Config) max_cache_positions(max_bytes u64) i64 {
@@ -681,13 +706,13 @@ fn attention(query []f32, keys []f32, values []f32, c Config, position int, mask
 	return result
 }
 
-fn (layer &AttentionWeights) project(normed []f32, c Config, position int, context int, cache_index int, window int, cosine []f32, sine []f32, mut cache KvCache, mut backend Projector) ![]f32 {
+fn (layer &AttentionWeights) project(normed []f32, c Config, position int, context int, cache_offset int, window int, cosine []f32, sine []f32, mut cache KvCache, mut backend Projector) ![]f32 {
 	stride, row := if isnil(cache.shared) {
 		context, position
 	} else {
 		cache.shared.capacity, cache.shared_rows[position]
 	}
-	layer_start := cache_index * stride * c.kv_size
+	layer_start := cache_offset * stride
 	q, gate := layer.cache_query(normed, c, layer_start + row * c.kv_size, cosine, sine,
 		mut cache, mut backend)!
 	return layer.project_cached(q, gate, c, position, position + 1, layer_start, window, cache, mut backend)
@@ -695,18 +720,22 @@ fn (layer &AttentionWeights) project(normed []f32, c Config, position int, conte
 
 fn (layer &AttentionWeights) cache_query(normed []f32, c Config, token_start int, cosine []f32, sine []f32, mut cache KvCache, mut backend Projector) !([]f32, []f32) {
 	q, k, v, gate := layer.positioned_qkv(normed, c, cosine, sine, mut backend)!
+	cache.write_kv(token_start, k, v)
+	return q, gate
+}
+
+fn (mut cache KvCache) write_kv(token_start int, k []f32, v []f32) {
 	if isnil(cache.shared) {
-		for j in 0 .. c.kv_size {
+		for j in 0 .. k.len {
 			cache.keys[token_start + j] = k[j]
 			cache.values[token_start + j] = v[j]
 		}
 	} else {
-		for j in 0 .. c.kv_size {
+		for j in 0 .. k.len {
 			cache.shared.keys[token_start + j] = k[j]
 			cache.shared.values[token_start + j] = v[j]
 		}
 	}
-	return q, gate
 }
 
 fn (layer &AttentionWeights) positioned_qkv(normed []f32, c Config, cosine []f32, sine []f32, mut backend Projector) !([]f32, []f32, []f32, []f32) {
@@ -858,6 +887,9 @@ fn (m &Model) forward_embedding(id int, position int, context int, need_output b
 	if c.gemma.embedding_scale > 0 {
 		float32.scal_unitary(c.gemma.embedding_scale, mut x)
 	}
+	if c.gemma4.layers.len > 0 {
+		return m.forward_gemma4(mut x, id, position, context, need_output, mut cache, mut backend)
+	}
 	if !isnil(m.position_embedding) {
 		float32.axpy_unitary(1, m.position_embedding.row(cache.logical_position(position)), mut x)
 	}
@@ -895,7 +927,7 @@ fn (m &Model) forward_hidden(mut x []f32, position int, context int, need_output
 		[]f32{}, []f32{}
 	}
 
-	mut attention_index := 0
+	mut cache_offset := 0
 	mut rollback_offset := cache.rollback.slot * cache.rollback.stride
 	for index, layer in m.layers {
 		normed := normalize(x, layer.attn_norm, layer.attn_norm_bias, c.epsilon, norm_options)
@@ -916,9 +948,9 @@ fn (m &Model) forward_hidden(mut x []f32, position int, context int, need_output
 			} else {
 				cosine, sine
 			}
-			value := layer.attention.project(normed, c, position, context, attention_index, layer.window,
+			value := layer.attention.project(normed, c, position, context, cache_offset, layer.window,
 				layer_cosine, layer_sine, mut cache, mut backend)!
-			attention_index++
+			cache_offset += c.kv_size
 			value
 		}
 		layer.finish(mut x, projected, c, index, norm_options, [], mut backend)!
@@ -957,6 +989,9 @@ fn (layer &Layer) finish(mut x []f32, projected []f32, c Config, index int, norm
 	float32.axpy_unitary(1.0, ffn_output, mut x)
 	if !isnil(layer.input_embedding.gate) {
 		layer.input_embedding.apply(mut x, per_layer_input, c.epsilon, mut backend)!
+	}
+	if scale := layer.output_scale {
+		float32.scal_unitary(scale, mut x)
 	}
 	if !isnil(backend.control_vector) {
 		backend.control_vector.apply(index, mut x)

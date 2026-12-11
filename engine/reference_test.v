@@ -138,7 +138,7 @@ fn compare_cache_reference(name string, models string, logit_limit f32, shared_c
 			first, last := batch.sequence_position_range(id)!
 			assert [first, last] == frame.bounds[id], '${name}: bounds at operation ${index} for sequence ${id}'
 		}
-		if name == 'cache' && op.name in ['shift', 'divide', 'remove'] {
+		if name in ['cache', 'cache-gemma4'] && op.name in ['shift', 'divide', 'remove'] {
 			state := batch.save_sequence(op.id)!
 			batch.reset_sequence(op.id)!
 			batch.restore_sequence(op.id, state)!
@@ -488,6 +488,26 @@ fn test_gemma3_270m_reference() ! {
 	if os.getenv('LLAMA_V_GEMMA3_LONG_PARITY') == '1' {
 		limit := if reference_backend() == .vulkan { f32(1.6) } else { f32(1.5) }
 		compare_reference('gemma3-270m-swa', os.join_path(@VMODROOT, 'models'), limit)!
+	}
+}
+
+fn test_gemma4_e2b_reference() ! {
+	models := os.getenv('LLAMA_V_GEMMA4_MODELS')
+	if models != '' {
+		compare_reference('gemma4-e2b', models, f32(0.60))!
+	}
+	if long_models := os.getenv_opt('LLAMA_V_GEMMA4_LONG_MODELS') {
+		if long_models != '' {
+			compare_reference('gemma4-e2b-swa', long_models, f32(0.60))!
+		}
+	}
+}
+
+fn test_gemma4_cache_edits_match_pinned_reference() ! {
+	models := os.getenv('LLAMA_V_GEMMA4_CACHE_MODELS')
+	if models != '' {
+		compare_cache_reference('cache-gemma4', models, 0.60, 0)!
+		compare_cache_reference('cache-gemma4', models, 0.60, 64)!
 	}
 }
 

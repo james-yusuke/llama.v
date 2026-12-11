@@ -4,7 +4,7 @@ Source revision `1579b02545274244eb159d204218d8dfab37baf0` (llama.cpp v1.1.1). C
 
 ## GGUF model architectures
 
-V has inference layouts for 15 of 183 model architectures. Multimodal projector types are listed separately. [Architecture names](https://github.com/ggml-org/llama.cpp/blob/1579b02545274244eb159d204218d8dfab37baf0/src/llama-arch.cpp) · [Model dispatcher](https://github.com/ggml-org/llama.cpp/blob/1579b02545274244eb159d204218d8dfab37baf0/src/llama-model.cpp)
+V has inference layouts for 16 of 183 model architectures. Multimodal projector types are listed separately. [Architecture names](https://github.com/ggml-org/llama.cpp/blob/1579b02545274244eb159d204218d8dfab37baf0/src/llama-arch.cpp) · [Model dispatcher](https://github.com/ggml-org/llama.cpp/blob/1579b02545274244eb159d204218d8dfab37baf0/src/llama-model.cpp)
 
 | Architecture | Evidence |
 | --- | --- |
@@ -14,6 +14,7 @@ V has inference layouts for 15 of 183 model architectures. Multimodal projector 
 | `gemma-embedding2` | [EmbeddingGemma 2 Q8_0 text](../tests/reference/embeddinggemma2.json), [Symmetric local attention replay](../tests/reference/embeddinggemma2-swa4.json), [605-token Apple CPU](../tests/reference/embeddinggemma2-long.json), [605-token Apple CPU with shortened window](../tests/reference/embeddinggemma2-swa4-long.json), [Image embeddings](../tests/reference/embeddinggemma2-vision.json), [Audio embeddings](../tests/reference/embeddinggemma2-audio.json), [Mixed image, audio and text](../tests/reference/embeddinggemma2-mixed.json), [Video embeddings](../tests/reference/embeddinggemma2-video.json), [Gemma 4 audio streaming](../tests/reference/embeddinggemma2-audio-stream.json) |
 | `gemma2` | [Gemma 2 2B Instruct Q4_0](../tests/reference/gemma2-2b.json), [Gemma 2 local attention replay](../tests/reference/gemma2-2b-swa8.json) |
 | `gemma3` | [Gemma 3 270M Q8_0](../tests/reference/gemma3-270m.json), [TinyGemma3 vision](../tests/reference/vision.json) |
+| `gemma4` | [Gemma 4 E2B Instruct Q4_0 text](../tests/reference/gemma4-e2b.json), [541-token sliding-window replay](../tests/reference/gemma4-e2b-swa.json), [KV position edits](../tests/reference/cache-gemma4.json). MoE and media decoding pending. |
 | `gpt2` | [DistilGPT2 Q4_K_S](../tests/reference/gpt2.json), [DistilGPT2 mixed quantization](../tests/reference/compact-model.json), [Mixed IQ1 layers](../tests/reference/iq1-model.json), [Mixed IQ2 layers](../tests/reference/iq2-model.json), [Mixed IQ3 layers](../tests/reference/iq3-model.json), [TQ1_0](../tests/reference/gpt2-tq1-0.json), [TQ2_0](../tests/reference/gpt2-tq2-0.json) |
 | `lfm2` | [LFM2-350M Q4_0](../tests/reference/lfm2.json) |
 | `llama` | [stories260K F32](../tests/reference/stories.json), [stories260K Q4_1](../tests/reference/stories-q4-1.json), [stories260K Q5_1](../tests/reference/stories-q5-1.json), [Llama 3.2 1B Q4_0](../tests/reference/llama32.json), [SmolLM2 IQ1_S](../tests/reference/smollm-iq1-s.json), [SmolLM2 IQ1_M](../tests/reference/smollm-iq1-m.json), [SmolLM2 IQ2_XXS](../tests/reference/smollm-iq2-xxs.json), [SmolLM2 IQ2_XS](../tests/reference/smollm-iq2-xs.json), [SmolLM2 IQ2_S release](../tests/reference/smollm-iq2-s.json), [SmolLM2 IQ3_XXS](../tests/reference/smollm-iq3-xxs.json), [SmolLM2 IQ3_S](../tests/reference/smollm-iq3-s.json) |
@@ -25,7 +26,7 @@ V has inference layouts for 15 of 183 model architectures. Multimodal projector 
 | `qwen3vl` | [Qwen3-VL-2B images](../tests/reference/qwen3vl-vision.json), [Qwen3-ASR-0.6B WAV transcription](../tests/reference/audio.json), [48 kHz WAV transcription](../tests/reference/audio-resampled.json), [FLAC decoding and transcription](engine-parity.md#native-flac), [WAV ADPCM transcription](../tests/reference/audio-adpcm.json), [MP3 transcription](../tests/reference/audio-mp3.json), [MPEG Audio Layer I and II transcription](../tests/reference/audio-mpeg.json) |
 
 <details>
-<summary>Remaining architectures (168)</summary>
+<summary>Remaining architectures (167)</summary>
 
 `afmoe`, `apertus`, `arcee`, `arctic`, `arwkv7`, `baichuan`, `bailingmoe`, `bailingmoe2`
 
@@ -37,37 +38,37 @@ V has inference layouts for 15 of 183 model architectures. Multimodal projector 
 
 `dots1`, `dots3note`, `dream`, `eagle3`, `ergo`, `ernie4_5`, `ernie4_5-moe`, `eurobert`
 
-`exaone`, `exaone-moe`, `exaone4`, `falcon`, `falcon-h1`, `flint`, `gemma3n`, `gemma4`
+`exaone`, `exaone-moe`, `exaone4`, `falcon`, `falcon-h1`, `flint`, `gemma3n`, `gemma4-assistant`
 
-`gemma4-assistant`, `glm-dsa`, `glm4`, `glm4moe`, `glm5-next`, `gpt-oss`, `gptneox`, `granite`
+`glm-dsa`, `glm4`, `glm4moe`, `glm5-next`, `gpt-oss`, `gptneox`, `granite`, `granite_swa`
 
-`granite_swa`, `granitehybrid`, `granitemoe`, `graniteswitch`, `grok`, `grovemoe`, `hrm_text`, `hunyuan-dense`
+`granitehybrid`, `granitemoe`, `graniteswitch`, `grok`, `grovemoe`, `hrm_text`, `hunyuan-dense`, `hunyuan-moe`
 
-`hunyuan-moe`, `hunyuan_vl`, `hy_v3`, `hy_v4`, `hy_v4_flash`, `inkling2`, `inkling2_loop`, `internlm2`
+`hunyuan_vl`, `hy_v3`, `hy_v4`, `hy_v4_flash`, `inkling2`, `inkling2_loop`, `internlm2`, `jais`
 
-`jais`, `jais2`, `jamba`, `jina-bert-v2`, `jina-bert-v3`, `k2-horizon`, `kimi-k3`, `kimi-k31`
+`jais2`, `jamba`, `jina-bert-v2`, `jina-bert-v3`, `k2-horizon`, `kimi-k3`, `kimi-k31`, `kimi-linear`
 
-`kimi-linear`, `kokoro`, `kolibri1`, `laguna`, `lfm2moe`, `lfm3`, `limite`, `llada`
+`kokoro`, `kolibri1`, `laguna`, `lfm2moe`, `lfm3`, `limite`, `llada`, `llada-moe`
 
-`llada-moe`, `llama-embed`, `llama4`, `maincoder`, `maion-coder`, `mamba`, `mamba2`, `maple`
+`llama-embed`, `llama4`, `maincoder`, `maion-coder`, `mamba`, `mamba2`, `maple`, `mellum`
 
-`mellum`, `metis16`, `mimo2`, `minicpm`, `minicpm3`, `minicpm5_moe`, `minimax-01`, `minimax-m2`
+`metis16`, `mimo2`, `minicpm`, `minicpm3`, `minicpm5_moe`, `minimax-01`, `minimax-m2`, `minimax-m3`
 
-`minimax-m3`, `mistral-large4`, `mistral3`, `mistral4`, `modern-bert`, `moshi`, `mpt`, `muse-glimmer`
+`mistral-large4`, `mistral3`, `mistral4`, `modern-bert`, `moshi`, `mpt`, `muse-glimmer`, `muse-spark`
 
-`muse-spark`, `nanbeige`, `nemotron`, `nemotron_h`, `nemotron_h_moe`, `neo-bert`, `nomic-bert`, `nomic-bert-moe`
+`nanbeige`, `nemotron`, `nemotron_h`, `nemotron_h_moe`, `neo-bert`, `nomic-bert`, `nomic-bert-moe`, `olmo`
 
-`olmo`, `olmo2`, `olmoe`, `openelm`, `orion`, `paddleocr`, `pangu-embedded`, `phi2`
+`olmo2`, `olmoe`, `openelm`, `orion`, `paddleocr`, `pangu-embedded`, `phi2`, `phimoe`
 
-`phimoe`, `plamo`, `plamo2`, `plamo3`, `plm`, `pockettts`, `qwen`, `qwen2moe`
+`plamo`, `plamo2`, `plamo3`, `plm`, `pockettts`, `qwen`, `qwen2moe`, `qwen2vl`
 
-`qwen2vl`, `qwen35moe`, `qwen3next`, `qwen3tts`, `qwen3vlmoe`, `qwen4exp`, `raon1`, `refact`
+`qwen35moe`, `qwen3next`, `qwen3tts`, `qwen3vlmoe`, `qwen4exp`, `raon1`, `refact`, `ricursive`
 
-`ricursive`, `rnd1`, `rwkv6`, `rwkv6qwen2`, `rwkv7`, `seed_oss`, `sensenova_u1`, `smallthinker`
+`rnd1`, `rwkv6`, `rwkv6qwen2`, `rwkv7`, `seed_oss`, `sensenova_u1`, `smallthinker`, `smollm3`
 
-`smollm3`, `spark2_5`, `stablelm`, `starcoder`, `starcoder2`, `step35`, `t5`, `t5encoder`
+`spark2_5`, `stablelm`, `starcoder`, `starcoder2`, `step35`, `t5`, `t5encoder`, `talkie`
 
-`talkie`, `tiny-voca`, `vllm-decision2`, `wavtokenizer-dec`, `xing4_0`, `xverse`, `zaya1`, `zonos3`
+`tiny-voca`, `vllm-decision2`, `wavtokenizer-dec`, `xing4_0`, `xverse`, `zaya1`, `zonos3`
 
 </details>
 
@@ -102,28 +103,28 @@ V coverage recorded for 2 of 7 entries. [Pinned registry](https://github.com/ggm
 
 ## Byte-level BPE pre-tokenizer variants
 
-V coverage recorded for 5 of 69 entries. [Pinned registry](https://github.com/ggml-org/llama.cpp/blob/1579b02545274244eb159d204218d8dfab37baf0/src/llama-vocab.h)
+V coverage recorded for 6 of 69 entries. [Pinned registry](https://github.com/ggml-org/llama.cpp/blob/1579b02545274244eb159d204218d8dfab37baf0/src/llama-vocab.h)
 
-`GPT2`, `LLAMA3`, `QWEN2`, `QWEN35`, `SMOLLM`
+`GEMMA4`, `GPT2`, `LLAMA3`, `QWEN2`, `QWEN35`, `SMOLLM`
 
 <details>
-<summary>Remaining entries (64)</summary>
+<summary>Remaining entries (63)</summary>
 
 `AFMOE`, `BAILINGMOE`, `BLOOM`, `CHAMELEON`, `CHATGLM3`, `CHATGLM4`, `CODESHELL`, `COMMAND_R`
 
 `DBRX`, `DEEPSEEK3_LLM`, `DEEPSEEK_CODER`, `DEEPSEEK_LLM`, `DEFAULT`, `DOMYN_SMALL`, `EXAONE`, `EXAONE_MOE`
 
-`FALCON`, `FLINT`, `GEMMA4`, `GPT3_FINNISH`, `GPT4O`, `GRANITE_DOCLING`, `GRANITE_EMB_MULTI`, `GROK_2`
+`FALCON`, `FLINT`, `GPT3_FINNISH`, `GPT4O`, `GRANITE_DOCLING`, `GRANITE_EMB_MULTI`, `GROK_2`, `HUNYUAN`
 
-`HUNYUAN`, `HUNYUAN_DENSE`, `HY_V4`, `JAIS`, `JAIS2`, `JOYAI_LLM`, `K2_HORIZON`, `KIMI_K2`
+`HUNYUAN_DENSE`, `HY_V4`, `JAIS`, `JAIS2`, `JOYAI_LLM`, `K2_HORIZON`, `KIMI_K2`, `LAGUNA`
 
-`LAGUNA`, `LLAMA4`, `MELLUM2`, `MINERVA`, `MINICPM5`, `MINIMAX_M2`, `MMBERT`, `MPT`
+`LLAMA4`, `MELLUM2`, `MINERVA`, `MINICPM5`, `MINIMAX_M2`, `MMBERT`, `MPT`, `NEMOTRON_3_5_EMBD`
 
-`NEMOTRON_3_5_EMBD`, `OLMO`, `PIXTRAL`, `PORO`, `RAON`, `REFACT`, `SARVAM_MOE`, `SEED_CODER`
+`OLMO`, `PIXTRAL`, `PORO`, `RAON`, `REFACT`, `SARVAM_MOE`, `SEED_CODER`, `SMAUG`
 
-`SMAUG`, `SOLAR_OPEN`, `SOPRANO`, `SPARK2_5`, `STABLELM2`, `STARCODER`, `SUPERBPE`, `TEKKEN`
+`SOLAR_OPEN`, `SOPRANO`, `SPARK2_5`, `STABLELM2`, `STARCODER`, `SUPERBPE`, `TEKKEN`, `TEKKEN_NUM3`
 
-`TEKKEN_NUM3`, `TINY_AYA`, `TRILLION`, `UFAKZEKA`, `VIKING`, `WHITESPACE`, `YOUTU`, `ZONOS3`
+`TINY_AYA`, `TRILLION`, `UFAKZEKA`, `VIKING`, `WHITESPACE`, `YOUTU`, `ZONOS3`
 
 </details>
 

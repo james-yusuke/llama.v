@@ -146,15 +146,18 @@ struct PerLayerEmbedding {
 }
 
 fn load_per_layer_embedding(g &Gguf, prefix string, c Config) !PerLayerEmbedding {
-	width := c.embedding_gemma2.layer_width
 	scale := g.vector(prefix + 'layer_output_scale.weight', 1)![0]
 	if math.is_nan(scale) || math.is_inf(scale, 0) {
 		return error('invalid ${prefix}layer_output_scale.weight')
 	}
+	return read_per_layer_embedding(g, prefix, c.dim, c.embedding_gemma2.layer_width, scale)
+}
+
+fn read_per_layer_embedding(g &Gguf, prefix string, dim int, width int, scale f32) !PerLayerEmbedding {
 	return PerLayerEmbedding{
-		gate:         g.matrix(prefix + 'inp_gate.weight', width, c.dim)!
-		projection:   g.matrix(prefix + 'proj.weight', c.dim, width)!
-		norm:         g.vector(prefix + 'post_norm.weight', c.dim)!
+		gate:         g.matrix(prefix + 'inp_gate.weight', width, dim)!
+		projection:   g.matrix(prefix + 'proj.weight', dim, width)!
+		norm:         g.vector(prefix + 'post_norm.weight', dim)!
 		output_scale: scale
 	}
 }

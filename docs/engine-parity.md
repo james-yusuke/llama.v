@@ -8,10 +8,10 @@ while the shipped engine uses V, VTL/VSL and the platform GPU drivers.
 | Area | Current coverage |
 | --- | --- |
 | Model loading | Little-endian GGUF v2/v3 with 64-bit tensor offsets, sharded files, and storage layouts for all 36 pinned GGML tensor types. Tests check missing shards, metadata mismatches, duplicate names, range errors and offsets above 4 GiB. Mapped files, decoded weights, GPU weights and caches have configurable byte budgets. |
-| Model architectures | Llama, Qwen2, Qwen3, Qwen3 MoE, Qwen3.5 text, Qwen3-VL with DeepStack, Qwen3-ASR, Gemma, Gemma 2 and Gemma 3 text, EmbeddingGemma 300M text, EmbeddingGemma 2 text, images, audio clips and video, TinyGemma3 vision, GPT-2, Phi-3 Mini 4K and 128K, BitNet, and dense causal LFM2. |
+| Model architectures | Llama, Qwen2, Qwen3, Qwen3 MoE, Qwen3.5 text, Qwen3-VL with DeepStack, Qwen3-ASR, Gemma, Gemma 2 and Gemma 3 text, dense Gemma 4 text, EmbeddingGemma 300M text, EmbeddingGemma 2 text, images, audio clips and video, TinyGemma3 vision, GPT-2, Phi-3 Mini 4K and 128K, BitNet, and dense causal LFM2. |
 | Weights | F32, F16, BF16, F8_E4M3, Q1_0, Q2_0, Q4_0, Q4_1, Q5_0, Q5_1, Q8_0, Q2_K, Q3_K, Q4_K, Q5_K, Q6_K, IQ1_S, IQ1_M, IQ2_XXS, IQ2_XS, IQ2_S, IQ3_XXS, IQ3_S, IQ4_NL, IQ4_XS, TQ1_0, TQ2_0, MXFP4, and NVFP4. F16, BF16, and F8_E4M3 use F32 projection storage. Q4_1 and Q5_1 round activations to Q8_1. K-quant, IQ1, IQ2, IQ3, IQ4_XS, TQ1_0, and TQ2_0 projections round activations to Q8_K. IQ4_NL, Q1_0, Q2_0, MXFP4, and NVFP4 use Q8_0 rounding. The CPU uses integer inner products for Q4_1, Q5_1, Q2_K, Q3_K, IQ1, IQ2, IQ3, both IQ4 formats, Q1_0, Q2_0, TQ1_0, TQ2_0, MXFP4, and NVFP4. |
-| Tokenization | SentencePiece-style Llama and byte-level BPE, including Llama 3 and GPT-2. End-of-generation IDs match the recorded model fixtures. |
-| Inference state | V contexts keep a dense F32 KV cache and recurrent state for Qwen3.5 and LFM2. Gemma 2 and Gemma 3 local layers mask cached tokens outside the sliding window. Batch contexts keep separate caches and positions per sequence. |
+| Tokenization | SentencePiece-style Llama and byte-level BPE, including Llama 3, Gemma 4 and GPT-2. End-of-generation IDs match the recorded model fixtures. |
+| Inference state | V contexts keep an F32 KV cache and recurrent state for Qwen3.5 and LFM2. Gemma 2, Gemma 3 and Gemma 4 local layers mask cached tokens outside the sliding window. Gemma 4 layers can share KV storage and use different row widths. Batch contexts track cache rows and positions per sequence. |
 
 ## Completion checks
 
@@ -1095,6 +1095,44 @@ matching greedy selections on Apple M4.
 Expanding the same Q8_0 weights to F32 in both engines reduced the CPU
 conversation error to 0.03085. The remaining Q8_0 errors include differences
 in accumulation between the packed CPU and GPU kernels.
+
+### Gemma 4 E2B Instruct
+
+The dense text decoder loads per-layer token embeddings and projects the
+initial model embedding to every layer. Local and global attention use
+different head widths. Full-attention layers apply proportional RoPE using
+the factors from the GGUF. The last 20 layers of E2B reuse the KV rows of
+earlier layers with the corresponding attention type. Prompt rows without a
+requested output stop after the last layer that writes KV. The port also
+applies value RMS normalization, layer output scales and the final logit
+softcap. [Pinned Gemma 4 graph](https://github.com/ggml-org/llama.cpp/blob/1579b02545274244eb159d204218d8dfab37baf0/src/models/gemma4.cpp) · [GGUF and model license](../models/README.md#download-and-run)
+
+The short fixture matches prompt IDs, EOG IDs, and all eight greedy token
+selections on Apple M4. It compares the top 16 pinned logits at every step.
+The CPU replay with 541 prompt tokens crosses the 512-token sliding window.
+A separate CPU replay shifts and removes KV positions and checks state
+round trips with both per-sequence and shared batch-cache allocation.
+[Short prompt](../tests/reference/gemma4-e2b.json) · [Sliding-window prompt](../tests/reference/gemma4-e2b-swa.json) · [Cache edits](../tests/reference/cache-gemma4.json)
+
+| Apple M4 backend | Short maximum absolute logit error | Sliding-window maximum error | Cache-edit maximum error |
+| --- | ---: | ---: | ---: |
+| CPU | 0.2839 | 0.2249 | 0.3071 |
+| Vulkan (MoltenVK) | 0.2696 | — | — |
+| Metal | 0.2796 | — | — |
+| OpenCL | 0.2669 | — | — |
+
+Gemma 4 MoE, image and audio decoding, and the separate assistant architecture
+remain to be ported. Only the published E2B Instruct Q4_0 weights were used for
+these model comparisons.
+
+```sh
+reference=.build/port-reference
+python3 tests/reference/generate.py "$reference/upstream" "$reference/build" --models models \
+  --case gemma4-e2b --case gemma4-e2b-swa --case cache-gemma4
+LLAMA_V_GEMMA4_MODELS=models LLAMA_V_GEMMA4_LONG_MODELS=models LLAMA_V_GEMMA4_CACHE_MODELS=models \
+  v -prod test engine/reference_test.v
+LLAMA_V_GEMMA4_MODELS=models LLAMA_V_TEST_METAL=1 v -prod -d metal test engine/reference_test.v
+```
 
 ### GPT-2
 

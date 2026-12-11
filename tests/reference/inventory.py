@@ -29,6 +29,9 @@ MODEL_EVIDENCE = {
               "[Gemma 2 local attention replay](../tests/reference/gemma2-2b-swa8.json)",
     "gemma3": "[Gemma 3 270M Q8_0](../tests/reference/gemma3-270m.json), "
               "[TinyGemma3 vision](../tests/reference/vision.json)",
+    "gemma4": "[Gemma 4 E2B Instruct Q4_0 text](../tests/reference/gemma4-e2b.json), "
+              "[541-token sliding-window replay](../tests/reference/gemma4-e2b-swa.json), "
+              "[KV position edits](../tests/reference/cache-gemma4.json). MoE and media decoding pending.",
     "gpt2": "[DistilGPT2 Q4_K_S](../tests/reference/gpt2.json), "
             "[DistilGPT2 mixed quantization](../tests/reference/compact-model.json), "
             "[Mixed IQ1 layers](../tests/reference/iq1-model.json), "
@@ -67,7 +70,7 @@ WEIGHTS = {"F32", "F16", "BF16", "Q1_0", "Q2_0", "Q4_0", "Q4_1", "Q5_0", "Q5_1",
            "MXFP4", "NVFP4", "F8_E4M3", "TQ1_0", "TQ2_0"}
 AUXILIARY_TENSORS = {"Q8_1", "Q8_K", "I8", "I16", "I32", "I64", "F64"}
 VOCAB = {"SPM", "BPE"}
-PRETOKENIZERS = {"GPT2", "LLAMA3", "QWEN2", "QWEN35", "SMOLLM"}
+PRETOKENIZERS = {"GPT2", "LLAMA3", "QWEN2", "QWEN35", "SMOLLM", "GEMMA4"}
 PROJECTORS = {"gemma3", "gemma4a", "gemma4v", "qwen3a", "qwen3vl_merger"}
 BACKENDS = {"CPU", "CUDA", "METAL", "OpenCL", "Vulkan"}
 

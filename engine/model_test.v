@@ -25,6 +25,41 @@ fn test_rope_pairs_within_each_head() {
 	assert split_half == [f32(-3), 2, 1, 4, -7, 6, 5, 8]
 }
 
+fn test_gemma4_shared_cache_uses_the_matching_attention_width() ! {
+	g := Gguf{
+		meta: {
+			'gemma4.embedding_length':                 Metadata(u32(16))
+			'gemma4.block_count':                      u32(4)
+			'gemma4.context_length':                   u32(32)
+			'gemma4.embedding_length_per_layer_input': u32(4)
+			'gemma4.attention.shared_kv_layers':       u32(2)
+			'gemma4.attention.layer_norm_rms_epsilon': f32(0.000001)
+			'gemma4.attention.sliding_window':         u32(8)
+			'gemma4.attention.sliding_window_pattern': [true, false, true, false]
+			'gemma4.attention.key_length':             u32(8)
+			'gemma4.attention.value_length':           u32(8)
+			'gemma4.attention.key_length_swa':         u32(4)
+			'gemma4.attention.value_length_swa':       u32(4)
+			'gemma4.attention.head_count':             u32(4)
+			'gemma4.attention.head_count_kv':          [u32(2), 1, 2, 1]
+			'gemma4.feed_forward_length':              [u32(32), 32, 64, 64]
+		}
+	}
+	c := read_config(&g, 'gemma4')!
+	assert c.gemma4.layers.map(it.cache_source) == [0, 1, 0, 1]
+	assert c.gemma4.layers.map(it.cache_offset) == [0, 8, 0, 8]
+	assert c.gemma4.layers.map(it.hidden) == [32, 32, 64, 64]
+	assert c.gemma4.cache_width == 16
+	cache := new_cache(c, 32, cache_byte_limit)!
+	assert cache.keys.len == 32 * 16 && cache.values.len == cache.keys.len
+	mut invalid_meta := g.meta.clone()
+	invalid_meta['gemma4.attention.head_count_kv'] = [u32(2), 1, 1, 1]
+	bad := Gguf{ meta: invalid_meta }
+	if _ := read_config(&bad, 'gemma4') {
+		assert false, 'accepted shared KV with a different head count'
+	}
+}
+
 fn test_qwen3_moe_uses_expert_and_attention_widths() ! {
 	g := Gguf{
 		meta: {

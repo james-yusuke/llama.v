@@ -83,32 +83,38 @@ fn (context &Context) snapshot_size(position int, header_size int, has_logits bo
 fn (context &Context) snapshot_cache(position int) [][]f32 {
 	mut arrays := [][]f32{}
 	c := context.model.config
+	mut offset := 0
 	if !isnil(context.cache.shared) {
 		pool := context.cache.shared
 		for layer in 0 .. c.layers {
-			base := layer * pool.capacity * c.kv_size
+			width := c.cache_layer_width(layer)
+			if width == 0 {
+				continue
+			}
+			base := offset * pool.capacity
+			offset += width
 			for slot in context.cache.shared_rows {
-				start := base + slot * c.kv_size
-				arrays << unsafe { pool.keys[start..start + c.kv_size] }
+				start := base + slot * width
+				arrays << unsafe { pool.keys[start..start + width] }
 			}
 			for slot in context.cache.shared_rows {
-				start := base + slot * c.kv_size
-				arrays << unsafe { pool.values[start..start + c.kv_size] }
+				start := base + slot * width
+				arrays << unsafe { pool.values[start..start + width] }
 			}
 		}
 		return arrays
 	}
-	mut cache_index := 0
 	for layer, state in context.cache.recurrent {
+		width := c.cache_layer_width(layer)
 		if c.delta.recurrent(layer) || c.short_conv.recurrent(layer) {
 			arrays << state.history
 			arrays << state.memory
-		} else {
-			start := cache_index * context.capacity * c.kv_size
-			end := start + position * c.kv_size
+		} else if width > 0 {
+			start := offset * context.capacity
+			end := start + position * width
 			arrays << unsafe { context.cache.keys[start..end] }
 			arrays << unsafe { context.cache.values[start..end] }
-			cache_index++
+			offset += width
 		}
 	}
 	return arrays

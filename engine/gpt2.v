@@ -84,7 +84,7 @@ fn (layer &AttentionWeights) project_qkv(normed []f32, c Config, mut backend Pro
 	}
 	mut q := backend.project(layer.wq, normed)!
 	mut k := backend.project(layer.wk, normed)!
-	mut v := backend.project(layer.wv, normed)!
+	mut v := if isnil(layer.wv) { k.clone() } else { backend.project(layer.wv, normed)! }
 	add_bias(mut q, layer.q_bias)
 	add_bias(mut k, layer.k_bias)
 	add_bias(mut v, layer.v_bias)

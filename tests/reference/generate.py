@@ -26,7 +26,12 @@ GEMMA3 = (
 GEMMA2 = (
     "gemma-2-2b-it-Q4_0.gguf", "2c1a93b3dfaaff7345ef184956f3adc78e37e6a3a4fd7bddb25bff01607ef12c",
 )
+GEMMA4_E2B = (
+    "gemma-4-E2B-it-Q4_0.gguf", "8e30dff3ac4c8434c49a7036fa15564bdbb6044e42bf04550bf1a096ad7e6a52",
+)
 GEMMA_CHAT_PROMPT = "<start_of_turn>user\nWhat is the capital of France? Answer in one word.<end_of_turn>\n<start_of_turn>model\n"
+GEMMA4_E2B_SUFFIX = "<turn|>\n<|turn>model\n<|channel>thought\n<channel|>"
+GEMMA4_E2B_PROMPT = "<|turn>user\nWhat is 2 + 2?  答えだけ。" + GEMMA4_E2B_SUFFIX
 EMBEDDING_GEMMA = (
     "embeddinggemma-300M-Q8_0.gguf", "b5ce9d77a3fc4b3b39ccb5643c36777911cc4eb46a66962eadfa3f5f60490d63",
 )
@@ -148,6 +153,10 @@ CASES = [
      GEMMA_CHAT_PROMPT, 64),
     ("gemma3-270m", *GEMMA3,
      "<start_of_turn>user\nWhat is 2 + 2?  答えだけ。\n\n<end_of_turn>\n<start_of_turn>model\n", 64),
+    ("gemma4-e2b", *GEMMA4_E2B, GEMMA4_E2B_PROMPT, 64),
+    ("gemma4-e2b-swa", *GEMMA4_E2B,
+     "<|turn>user\nRemember the word apricot." + " blue sky" * 258
+     + "\nWhat word should you remember?" + GEMMA4_E2B_SUFFIX, 576),
     ("gemma3-270m-swa", *GEMMA3, "<start_of_turn>user\nRemember the word apricot."
      + " Rain snow wind sun." * 101
      + "\nWhat word should you remember?<end_of_turn>\n<start_of_turn>model\n", 640),
@@ -192,6 +201,10 @@ CACHE_CASES = {
     "cache": ("stories", CACHE_OPERATIONS),
     "cache-shared": ("stories", CACHE_SHARED_OPERATIONS),
     "cache-swa": ("gemma3-270m", CACHE_SWA_OPERATIONS),
+    "cache-gemma4": ("gemma4-e2b", [
+        ("prefill", 0, 0, 0, 0), ("shift", 0, 0, 3, 3), ("remove", 0, 7, 9, 0),
+        ("decode", 0, 0, 0, 236743), ("decode", 0, 0, 0, 106),
+    ]),
     "cache-longrope": ("phi3-mini-128k-long", [op for op in CACHE_OPERATIONS if op[1] == 0]),
     "cache-rollback-qwen35": ("qwen35", CACHE_ROLLBACK_OPERATIONS),
     "cache-rollback-lfm2": ("lfm2", CACHE_ROLLBACK_OPERATIONS),
@@ -866,9 +879,10 @@ def main():
                 "stories": 8, "stories-q4-1": 8, "stories-q5-1": 8, "llama32": 6,
                 "gpt2-tq1-0": 6, "gpt2-tq2-0": 6, "gemma-2b-it": 8,
                 "gemma2-2b": 8, "gemma2-2b-swa8": 8, "gemma3-270m-swa": 2,
+                "gemma4-e2b": 8, "gemma4-e2b-swa": 2,
             }.get(name, 4)
             command = [probe, model, prompt, str(context), str(frames)]
-            if portable or name.startswith(("gemma-", "gemma2-")):
+            if portable or name.startswith(("gemma-", "gemma2-", "gemma4-")):
                 command.append("portable")
             result = json.loads(subprocess.check_output(command))
             payload = dict(reference=REFERENCE, file=file, sha256=sha256, prompt=prompt, context=context, **result)

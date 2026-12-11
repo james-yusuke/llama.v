@@ -165,9 +165,11 @@ fn (mut r Reader) metadata(key string) !Metadata {
 					}
 					return heads
 				}
-				'gemma-embedding2.attention.head_count', 'gemma-embedding2.attention.head_count_kv' {
+				'gemma-embedding2.attention.head_count', 'gemma-embedding2.attention.head_count_kv',
+				'gemma4.attention.head_count', 'gemma4.attention.head_count_kv',
+				'gemma4.feed_forward_length' {
 					if item_kind !in [u32(4), 5] || count > 128 {
-						return error('invalid ${key} head counts')
+						return error('invalid layer dimensions in ${key}')
 					}
 					mut heads := []u32{len: int(count)}
 					for i in 0 .. heads.len {
@@ -183,7 +185,8 @@ fn (mut r Reader) metadata(key string) !Metadata {
 				}
 				'gemma2.attention.sliding_window_pattern', 'gemma3.attention.sliding_window_pattern',
 				'gemma-embedding.attention.sliding_window_pattern',
-				'gemma-embedding2.attention.sliding_window_pattern' {
+				'gemma-embedding2.attention.sliding_window_pattern',
+				'gemma4.attention.sliding_window_pattern' {
 					if item_kind !in [u32(4), 5, 7] || count > 128 {
 						return error('invalid form of ${key}')
 					}
