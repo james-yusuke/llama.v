@@ -4,6 +4,16 @@ import os
 import math
 import vtl
 
+fn test_edited_sliding_window_masks_by_position() {
+	config := Config{ heads: 1, kv_heads: 1, head_size: 1, q_size: 1, kv_size: 1 }
+	cells := [CacheCell{ position: 8 }, CacheCell{ position: 3 }, CacheCell{ position: 9 }]
+	result := attention([f32(1)], [f32(0), 0, 0], [f32(2), 20, 4], config, 2,
+		cells:          cells
+		first_position: 8
+	)
+	assert result == [f32(3)]
+}
+
 fn test_rope_pairs_within_each_head() {
 	mut interleaved := [f32(1), 2, 3, 4, 5, 6, 7, 8]
 	mut split_half := interleaved.clone()

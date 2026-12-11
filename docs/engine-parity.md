@@ -27,8 +27,8 @@ to compare the inventory with a clean checkout of the baseline revision.
 | Feature | Current implementation | Required comparison |
 | --- | --- | --- |
 | Model loading and inference | Supported text models and weights listed above | Exercise the pinned GGUF versions, tensor kinds, tokenizer families and inference architectures. Compare token IDs, end conditions, tensor operations and fixed-sequence logits. |
-| Batches and sequences | Selected logit positions, interleaved sequences with independent caches, and whole-prefix copy between sequence slots. Tests compare with standalone contexts. | Verify range removal, position shifts and cache sharing for common prefixes where upstream supports them. |
-| State save and restore | V snapshots include the position, final logits, F32 KV cache and recurrent state. A batch context can save and restore one sequence independently. | Compare additional state types and upstream sequence operations as they are ported. |
+| Batches and sequences | Selected logit positions, interleaved sequences with independent caches, and whole-prefix copy between sequence slots. Text batch tests cover range removal, position edits and continuation. | Port shared prefix cells, range copy, recurrent rollback and automatic sliding-window cache reuse. |
+| State save and restore | V snapshots include the position, final logits, F32 KV cache and recurrent state. A batch context can save and restore one sequence independently, including edited positions and pending key rotations. | Compare additional state types and upstream sequence operations as they are ported. |
 | Sampling and constraints | Greedy and seeded CPU distribution, Mirostat v1/v2, adaptive-p, configurable order, logit bias, repeat/frequency/presence and DRY penalties, top-n-sigma, top-k, typical, top-p, min-p, XTC, infill, and static and dynamic temperature. GBNF constrains generated tokens eagerly or after a token or literal trigger. JSON Schema converts to the same GBNF engine. Pinned comparisons check sampler traces, grammar and schema masks, and EOG. | Port backend sampling and regular-expression grammar triggers. Expand schema comparison to regex edge cases, one-sided integer limits, numeric constant spellings, overlapping `allOf` properties and further vocabularies. |
 | Adapters and embeddings | GGUF LoRA with token embedding, dense and routed expert weights, adapter switching with a populated cache, and aLoRA invocation matching. GGUF control vectors support scales, inclusive layer ranges and switching on an existing cache. Token embeddings support mean, CLS and last-token pooling. | Check adapters across more model architectures and port encoders and reranker pooling. |
 | Speculative decoding | Separate GGUF models propose greedy or probabilistic tokens. Token history proposals support `ngram-simple`, `ngram-map-k`, `ngram-map-k4v`, shared-index `ngram-mod`, and `ngram-cache` with pinned-format file persistence. Tests compare proposals, rejection, EOG, grammar and continuation after cache rollback. | Port model-specific draft architectures and compare their acceptance, rollback, and logits. |
@@ -101,6 +101,44 @@ are within 0.5 in both engines. IQ4_XS uses an absolute OpenCL limit of 0.9.
 
 ```sh
 LLAMA_V_TEST_OPENCL=1 v -prod -d opencl test engine/projection_test.v engine/reference_test.v
+```
+
+## Batch cache edits
+
+`BatchContext` accepts half-open ranges `[start, end)` for removal, addition and
+integer division of positions. A negative bound opens that side of the range.
+Adding a negative offset evicts rows that move below zero. A range can have gaps,
+and division can place several cached rows at the same position. The position
+query returns the inclusive minimum and maximum, or `(-1, -1)` for an empty
+slot. The next input token uses the maximum plus one. [Pinned memory API](https://github.com/ggml-org/llama.cpp/blob/1579b02545274244eb159d204218d8dfab37baf0/include/llama.h#L781-L848)
+
+The port compacts removed rows, applies position edits to cached keys before
+the next batch decode, and uses logical positions for Gemma 3's local
+attention mask. Snapshots of an edited sequence retain its positions and any
+pending key rotations. Restore them into a batch sequence slot.
+
+The pinned test compares position bounds, output positions, greedy IDs and the
+top 16 reference logits after each decode. The bundled stories260K fixture
+exercises two interleaved sequences, holes, duplicate positions, negative
+eviction and reuse of an emptied slot. Optional fixtures use Gemma 3's 512-token
+attention window and Phi-3 Mini 128K's long factors. The pinned CPU probe uses
+F32 keys and values and disables architecture-specific weight repacking. On
+Apple M4, the probe with repacking enabled changed one Phi-3 greedy selection
+after combined division and shifting. [Pinned model parameters](https://github.com/ggml-org/llama.cpp/blob/1579b02545274244eb159d204218d8dfab37baf0/include/llama.h#L357-L365)
+
+| Apple M4 replay | Greedy IDs matched | Maximum sampled logit error |
+| --- | ---: | ---: |
+| stories260K F32, CPU | 6 / 6 | 0.00000572 |
+| stories260K F32, VTL Vulkan | 6 / 6 | 0.00000954 |
+| stories260K F32, Metal | 6 / 6 | 0.00000763 |
+| stories260K F32, OpenCL | 6 / 6 | 0.00000668 |
+| Gemma 3 270M Q8_0, CPU | 2 / 2 | 2.15593 |
+| Phi-3 Mini 128K Q4_K_M, CPU | 4 / 4 | 2.43613 |
+
+```sh
+python3 tests/reference/generate.py .build/port-reference/upstream .build/port-reference/build --case cache
+v -prod engine/reference_test.v
+LLAMA_V_CACHE_EDIT_MODELS=models v -prod engine/reference_test.v
 ```
 
 ## Reproduce the reference

@@ -96,11 +96,15 @@ pub fn (mut batch BatchContext) decode(tokens []BatchToken) ![]SequenceLogits {
 		if pending[token.sequence_id] > sequence.capacity - sequence.position {
 			return error('batch exceeds the remaining positions for sequence ${token.sequence_id}')
 		}
+		if i64(sequence.next_token_position()) + pending[token.sequence_id] > sequence.token_position_limit() {
+			return error('batch exceeds the position limit for sequence ${token.sequence_id}')
+		}
 	}
+	batch.flush_key_shifts()
 	mut outputs := []SequenceLogits{}
 	for token in tokens {
 		mut sequence := batch.sequence(token.sequence_id)!
-		position := sequence.position
+		position := sequence.next_token_position()
 		pending[token.sequence_id]--
 		logits := sequence.decode_token(token.token_id, token.output, pending[token.sequence_id] == 0)!
 		if token.output {
@@ -141,6 +145,7 @@ pub fn (mut batch BatchContext) copy_sequence(source_id int, destination_id int)
 	destination.last_logits = source.last_logits.clone()
 	destination.position = source.position
 	destination.rope_offset = source.rope_offset
+	destination.cache.set_cells(source.cache.cells.clone(), source.cache.shift_pending)
 	destination.failed = false
 }
 

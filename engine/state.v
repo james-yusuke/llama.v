@@ -7,8 +7,10 @@ import math
 const state_magic = 'LVST'
 const state_version = u32(1)
 const mrope_state_version = u32(2)
+const edited_cache_state_version = u32(3)
 const state_header_size = 12 + sha256.size
 const mrope_state_header_size = state_header_size + 4
+const edited_cache_header_size = state_header_size + 4
 const state_hash_chunk = u64(1024 * 1024)
 
 fn (mut model Model) snapshot_digest() ![]u8 {
@@ -97,15 +99,17 @@ fn (context &Context) snapshot_cache(position int) [][]f32 {
 	return arrays
 }
 
-// Save the position, KV cache, recurrent state and last logits as native V state bytes.
+// Save the positions, KV cache, recurrent state and last logits as native V state bytes.
 pub fn (mut context Context) save_state() ![]u8 {
 	if context.closed || context.failed {
 		return error('cannot save a closed or failed context')
 	}
-	version, header_size := if context.rope_offset == 0 {
-		state_version, state_header_size
-	} else {
+	version, header_size := if context.cache.cells.len > 0 {
+		edited_cache_state_version, edited_cache_header_size + context.position * 8
+	} else if context.rope_offset != 0 {
 		mrope_state_version, mrope_state_header_size
+	} else {
+		state_version, state_header_size
 	}
 	size := context.snapshot_size(context.position, header_size)!
 	model_digest := context.snapshot_digest(context.position)!
@@ -120,6 +124,13 @@ pub fn (mut context Context) save_state() ![]u8 {
 	}
 	if version == mrope_state_version {
 		binary.little_endian_put_u32_at(mut data, u32(context.rope_offset), state_header_size)
+	} else if version == edited_cache_state_version {
+		binary.little_endian_put_u32_at(mut data, u32(context.cache.shift_pending), state_header_size)
+		for i, cell in context.cache.cells {
+			offset := edited_cache_header_size + i * 8
+			binary.little_endian_put_u32_at(mut data, u32(cell.position), offset)
+			binary.little_endian_put_u32_at(mut data, u32(cell.shift), offset + 4)
+		}
 	}
 	mut arrays := context.snapshot_cache(context.position)
 	arrays << context.last_logits
@@ -145,14 +156,15 @@ pub fn (mut context Context) restore_state(data []u8) ! {
 		return error('unsupported context snapshot header')
 	}
 	version := binary.little_endian_u32_at(data, 4)
-	header_size := match version {
-		state_version { state_header_size }
-		mrope_state_version { mrope_state_header_size }
-		else { return error('unsupported context snapshot version') }
-	}
 	position := binary.little_endian_u32_at(data, 8)
 	if position > u32(context.capacity) {
 		return error('snapshot exceeds the destination context capacity')
+	}
+	header_size := match version {
+		state_version { state_header_size }
+		mrope_state_version { mrope_state_header_size }
+		edited_cache_state_version { edited_cache_header_size + int(position) * 8 }
+		else { return error('unsupported context snapshot version') }
 	}
 	if data.len != context.snapshot_size(int(position), header_size)! {
 		return error('invalid context snapshot size')
@@ -169,6 +181,11 @@ pub fn (mut context Context) restore_state(data []u8) ! {
 	if version == mrope_state_version
 		&& (rope_offset == 0 || rope_offset >= position || context.model.config.qwen3vl.rope_axes.len == 0) {
 		return error('invalid M-RoPE offset in context snapshot')
+	}
+	cells, pending := if version == edited_cache_state_version {
+		context.restore_cache_cells(data, int(position))!
+	} else {
+		[]CacheCell{}, false
 	}
 	model_digest := context.snapshot_digest(int(position))!
 	if data[12..state_header_size] != model_digest {
@@ -190,5 +207,30 @@ pub fn (mut context Context) restore_state(data []u8) ! {
 	}
 	context.position = int(position)
 	context.rope_offset = int(rope_offset)
+	context.cache.set_cells(cells, pending)
 	context.failed = false
+}
+
+fn (context &Context) restore_cache_cells(data []u8, count int) !([]CacheCell, bool) {
+	if context.owns_backend {
+		return error('restore an edited sequence snapshot in a batch context')
+	}
+	flags := binary.little_endian_u32_at(data, state_header_size)
+	_, recurrent := context.model.config.cache_elements()
+	if count == 0 || flags > 1 || recurrent > 0 || (flags == 1
+		&& context.model.config.qwen3vl.rope_axes.len > 0) {
+		return error('invalid edited cache in context snapshot')
+	}
+	mut cells := []CacheCell{cap: count}
+	limit := u32(context.token_position_limit())
+	for i in 0 .. count {
+		offset := edited_cache_header_size + i * 8
+		position := binary.little_endian_u32_at(data, offset)
+		shift := int(i32(binary.little_endian_u32_at(data, offset + 4)))
+		if position >= limit || (flags == 0 && shift != 0) {
+			return error('invalid KV position or shift in context snapshot')
+		}
+		cells << CacheCell{ position: int(position), shift: shift }
+	}
+	return cells, flags == 1
 }

@@ -88,6 +88,23 @@ INFILL_CODER = (
     "Qwen2.5-Coder-0.5B-Q4_0.gguf", "04ec983399a8d71f858d0fbe1f125aabacfe0b240dadd80bef5c11c5f3d79a42",
     "<|fim_prefix|>def add(a, b):\n    <|fim_suffix|>\n\nprint(add(2, 3))\n<|fim_middle|>",
 )
+CACHE_OPERATIONS = [
+    ("prefill", 0, 0, 0, 0), ("prefill", 1, 0, 0, 0),
+    ("remove", 0, 3, 5, 0), ("decode", 0, 0, 0, 42),
+    ("shift", 0, 5, -1, -2), ("decode", 1, 0, 0, 100), ("decode", 0, 0, 0, 100),
+    ("divide", 0, 3, -1, 2), ("shift", 0, -1, 2, -1), ("decode", 0, 0, 0, 276),
+    ("keep", 0, 0, 0, 0), ("decode", 1, 0, 0, 1),
+    ("remove", 0, -1, -1, 0), ("decode", 0, 0, 0, 1),
+]
+CACHE_SWA_OPERATIONS = [
+    ("prefill", 0, 0, 0, 0), ("shift", 0, 4, 6, 5), ("decode", 0, 0, 0, 100),
+    ("shift", 0, -1, 3, 512), ("remove", 0, 512, 513, 0), ("decode", 0, 0, 0, 42),
+]
+CACHE_CASES = {
+    "cache": ("stories", CACHE_OPERATIONS),
+    "cache-swa": ("gemma3-270m", CACHE_SWA_OPERATIONS),
+    "cache-longrope": ("phi3-mini-128k-long", [op for op in CACHE_OPERATIONS if op[1] == 0]),
+}
 GRAMMARS = [
     ("recursive", 'root ::= "[" entry ("," entry){0,2} "]"\nentry ::= root | [0-9]\n',
      "root", ["[", "[", "2", "]", ",", "3", "]"]),
@@ -288,7 +305,8 @@ def main():
                                                                       "infill", "infill-bpe", "infill-coder", "k-quants",
                                                                       "iq4", "json-schema", "vision", "qwen3vl-vision", "audio",
                                                                       "audio-resampled", "audio-adpcm", "audio-mp3",
-                                                                      "audio-mpeg", "wav", "flac", "mp3", "mpeg"],
+                                                                      "audio-mpeg", "wav", "flac", "mp3", "mpeg"]
+                        + list(CACHE_CASES),
                         action="append")
     args = parser.parse_args()
     verify_checkout(args.checkout, parser)
@@ -368,6 +386,26 @@ def main():
             result = json.loads(subprocess.check_output([embedding_probe, model, prompt]))
             payload = dict(reference=REFERENCE, file=file, sha256=sha256, prompt=prompt, **result)
             (HERE / "embeddings.json").write_text(json.dumps(payload, indent=2) + "\n", encoding="utf-8")
+        cache_cases = [name for name in CACHE_CASES if not args.case or name in args.case]
+        if cache_cases:
+            cache_probe = Path(directory) / "cache_probe"
+            build_probe(args.checkout, libraries, "cache_probe.c", cache_probe)
+            for name in cache_cases:
+                case, operations = CACHE_CASES[name]
+                _, file, sha256, prompt, context = next(case_data for case_data in CASES if case_data[0] == case)
+                if case == "stories":
+                    prompt = "Once upon a time there was a little girl"
+                model = args.models / file
+                if digest(model) != sha256:
+                    parser.error(f"unexpected SHA-256 for {model}")
+                actions = [":".join(map(str, fields)) for fields in operations]
+                command = [cache_probe, model, prompt, str(context), *actions]
+                result = json.loads(subprocess.check_output(command))
+                payload = dict(reference=REFERENCE, file=file, sha256=sha256, prompt=prompt, context=context,
+                               operations=[dict(zip(("name", "id", "start", "end", "argument"), fields))
+                                           for fields in operations], **result)
+                (HERE / f"{name}.json").write_text(json.dumps(payload, ensure_ascii=False, separators=(",", ":"))
+                                                   + "\n", encoding="utf-8")
         lora_cases = [name for name in ["lora", "lora-moe"] if not args.case or name in args.case]
         if lora_cases:
             lora_probe = Path(directory) / "lora_probe"

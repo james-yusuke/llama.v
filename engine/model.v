@@ -389,9 +389,12 @@ mut:
 
 struct KvCache {
 mut:
-	keys      []f32
-	values    []f32
-	recurrent []LayerState
+	keys          []f32
+	values        []f32
+	recurrent     []LayerState
+	cells         []CacheCell
+	next_position int
+	shift_pending bool
 }
 
 const cache_byte_limit = u64(128) * 1024 * 1024
@@ -519,8 +522,14 @@ fn softmax(mut values []f32) {
 	float32.scal_unitary(1.0 / sum, mut values)
 }
 
+@[params]
+struct AttentionMask {
+	cells          []CacheCell
+	first_position int
+}
+
 @[direct_array_access]
-fn attention(query []f32, keys []f32, values []f32, c Config, position int) []f32 {
+fn attention(query []f32, keys []f32, values []f32, c Config, position int, mask AttentionMask) []f32 {
 	mut result := []f32{len: c.q_size}
 	mut scores := []f32{len: position + 1}
 	scale := if c.gemma3.query_scale > 0 || c.phi3 {
@@ -534,6 +543,10 @@ fn attention(query []f32, keys []f32, values []f32, c Config, position int) []f3
 		q_head := unsafe { query[q_start..q_start + c.head_size] }
 		kv_head := head / group_size * c.head_size
 		for time in 0 .. position + 1 {
+			if mask.cells.len > 0 && mask.cells[time].position < mask.first_position {
+				scores[time] = f32(math.inf(-1))
+				continue
+			}
 			offset := time * c.kv_size + kv_head
 			k_head := unsafe { keys[offset..offset + c.head_size] }
 			scores[time] = float32.dot_unitary(q_head, k_head) * scale
@@ -592,10 +605,23 @@ fn (layer &AttentionWeights) cache_query(normed []f32, c Config, token_start int
 
 fn (layer &AttentionWeights) project_cached(query []f32, gate []f32, c Config, position int, end_position int, layer_start int, window int, cache &KvCache, mut backend Projector) ![]f32 {
 	end := layer_start + end_position * c.kv_size
-	first := if window > 0 { math.max(0, position + 1 - window) } else { 0 }
+	mut first := 0
+	mut first_position := 0
+	mut cells := []CacheCell{}
+	if window > 0 {
+		if cache.cells.len > 0 {
+			cells = cache.cells[..end_position]
+			first_position = cache.logical_position(position) + 1 - window
+		} else {
+			first = math.max(0, position + 1 - window)
+		}
+	}
 	start := layer_start + first * c.kv_size
-	mut attended := attention(query, unsafe { cache.keys[start..end] }, unsafe { cache.values[start..end] },
-		c, end_position - first - 1)
+	mut attended := attention(query, unsafe { cache.keys[start..end] },
+		unsafe { cache.values[start..end] }, c, end_position - first - 1,
+		cells:          cells
+		first_position: first_position
+	)
 	for i, value in gate {
 		attended[i] *= sigmoid(value)
 	}
@@ -676,16 +702,15 @@ fn (m &Model) forward_embedding(id int, position int, context int, need_output b
 		float32.scal_unitary(c.gemma3.embedding_scale, mut x)
 	}
 	if !isnil(m.position_embedding) {
-		float32.axpy_unitary(1, m.position_embedding.row(position), mut x)
+		float32.axpy_unitary(1, m.position_embedding.row(cache.logical_position(position)), mut x)
 	}
 	return m.forward_hidden(mut x, position, context, need_output, mut cache, mut backend,
 		input)
 }
 
-fn (m &Model) forward_hidden(mut x []f32, position int, context int, need_output bool, mut cache KvCache, mut backend ProjectorHandle, input DecoderInput) ![]f32 {
+fn (m &Model) decoder_angles(position int, context int, rope ?MropePosition) ([]f32, []f32) {
 	c := m.config
-	norm_options := RmsNormOptions{ round_variance: c.gemma3.embedding_scale > 0 || c.qwen3vl.rope_axes.len > 0 || c.phi3 }
-	cosine, sine := if c.phi3 {
+	return if c.phi3 {
 		ggml_rope_angles(c.rope_width, c.rope_base, c.rope_factor, position,
 			amplitude:         c.phi3_rope.amplitude
 			frequency_factors: c.phi3_rope.factors(context)
@@ -693,13 +718,19 @@ fn (m &Model) forward_hidden(mut x []f32, position int, context int, need_output
 	} else if c.gemma3.embedding_scale > 0 {
 		ggml_rope_angles(c.rope_width, c.rope_base, c.rope_factor, position)
 	} else if c.qwen3vl.rope_axes.len > 0 {
-		rope := input.rope or { mrope_text_position(position) }
-		c.qwen3vl.angles(c.rope_base, rope)
+		c.qwen3vl.angles(c.rope_base, rope or { mrope_text_position(position) })
 	} else {
 		rope_angles(m.rope_freq, position)
 	}
+}
+
+fn (m &Model) forward_hidden(mut x []f32, position int, context int, need_output bool, mut cache KvCache, mut backend ProjectorHandle, input DecoderInput) ![]f32 {
+	c := m.config
+	norm_options := RmsNormOptions{ round_variance: c.gemma3.embedding_scale > 0 || c.qwen3vl.rope_axes.len > 0 || c.phi3 }
+	logical_position := cache.logical_position(position)
+	cosine, sine := m.decoder_angles(logical_position, context, input.rope)
 	local_cosine, local_sine := if c.gemma3.sliding_window > 0 {
-		ggml_rope_angles(c.rope_width, c.gemma3.local_rope_base, 1, position)
+		ggml_rope_angles(c.rope_width, c.gemma3.local_rope_base, 1, logical_position)
 	} else {
 		[]f32{}, []f32{}
 	}

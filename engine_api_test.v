@@ -158,6 +158,48 @@ fn test_batch_context_keeps_sequences_independent() ! {
 	}
 }
 
+fn test_batch_cache_copy_and_rejected_edits() ! {
+	mut model := engine.open_model(os.join_path(@VMODROOT, 'models', 'stories260K.gguf'))!
+	defer { model.close() or { panic(err) } }
+	mut batch := model.new_batch_context({
+		0: 8
+		1: 8
+	})!
+	defer { batch.close() }
+	tokens := model.tokenize('Once upon a time', 8)!
+	batch.decode(tokens.map(engine.BatchToken{ token_id: it }))!
+	batch.shift_sequence_positions(0, 2, -1, 3)!
+	batch.copy_sequence(0, 1)!
+	first_copy := batch.save_sequence(0)!
+	second_copy := batch.save_sequence(1)!
+	assert first_copy == second_copy
+	mut rejects := 0
+	batch.shift_sequence_positions(0, 2, -1, int(max_i32)) or { rejects++ }
+	batch.divide_sequence_positions(1, -1, -1, 0) or { rejects++ }
+	assert rejects == 2
+	first_after := batch.save_sequence(0)!
+	second_after := batch.save_sequence(1)!
+	assert first_after == first_copy && second_after == second_copy
+	frames := batch.decode([
+		engine.BatchToken{ sequence_id: 1, token_id: tokens[1], output: true },
+		engine.BatchToken{ sequence_id: 0, token_id: tokens[1], output: true },
+	])!
+	assert frames[0].position == tokens.len + 3
+	assert frames[0].position == frames[1].position && frames[0].logits == frames[1].logits
+	batch.shift_sequence_positions(1, frames[0].position, -1, int(max_i32) - 1 - frames[0].position)!
+	before := batch.save_sequence(0)!
+	if _ := batch.decode([engine.BatchToken{ sequence_id: 0, token_id: tokens[2] },
+		engine.BatchToken{ sequence_id: 1, token_id: tokens[2] }]) {
+		assert false, 'an exhausted position range must reject the entire batch'
+	}
+	after := batch.save_sequence(0)!
+	assert after == before
+	batch.keep_sequence(0)!
+	first, last := batch.sequence_position_range(1)!
+	assert first == -1 && last == -1
+	batch.decode([engine.BatchToken{ sequence_id: 1, token_id: tokens[0] }])!
+}
+
 fn test_batch_context_checks_the_combined_cache_budget() ! {
 	mut model := engine.open_model(os.join_path(@VMODROOT, 'models', 'stories260K.gguf'),
 		max_cache_bytes: 4096

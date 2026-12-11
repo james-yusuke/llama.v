@@ -205,9 +205,14 @@ fn (mut context Context) decode_tokens(tokens []int, output_mask []bool, activat
 }
 
 fn (mut context Context) decode_token(id int, output bool, remember bool) ![]f32 {
+	position := context.next_token_position()
+	if context.cache.cells.len > 0 {
+		context.cache.cells << CacheCell{ position: position }
+		context.cache.next_position++
+	}
 	logits := context.model.forward(id, context.position, context.capacity, output || remember,
 		mut context.cache, mut context.backend,
-		rope: mrope_text_position(context.position - context.rope_offset)
+		rope: mrope_text_position(position - context.rope_offset)
 	) or {
 		context.failed = true
 		return err
@@ -243,6 +248,7 @@ pub fn (mut context Context) reset() ! {
 	}
 	context.position = 0
 	context.rope_offset = 0
+	context.cache.set_cells([], false)
 	context.failed = false
 	context.last_logits = []f32{}
 }

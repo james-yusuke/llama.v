@@ -28,6 +28,111 @@ struct ReferenceCase {
 	frames    []ReferenceFrame
 }
 
+struct CacheReferenceOperation {
+	name     string
+	id       int
+	start    int
+	end      int
+	argument int
+}
+
+struct CacheReferenceFrame {
+	bounds   [][]int
+	position int
+	next     int
+	scores   []ReferenceScore
+}
+
+struct CacheReference {
+	reference  string
+	file       string
+	sha256     string
+	prompt     string
+	context    int
+	tokens     []int
+	operations []CacheReferenceOperation
+	frames     []CacheReferenceFrame
+}
+
+fn compare_cache_reference(name string, models string, logit_limit f32) ! {
+	fixture := os.join_path(@VMODROOT, 'tests', 'reference', name + '.json')
+	spec := json2.decode[CacheReference](os.read_file(fixture)!)!
+	assert spec.reference == reference_revision
+	assert spec.operations.len > 0 && spec.operations.len == spec.frames.len
+	path := os.join_path(models, spec.file)
+	assert reference_digest(path)! == spec.sha256
+	mut model := open_model(path,
+		backend:         reference_backend()
+		max_cache_bytes: if spec.context > 1024 {
+			u64(3200) * 1024 * 1024
+		} else {
+			cache_byte_limit
+		}
+	)!
+	defer { model.close() or { panic(err) } }
+	tokens := model.tokenize(spec.prompt, 64)!
+	assert tokens == spec.tokens
+	mut capacities := map[int]int{}
+	for op in spec.operations {
+		capacities[op.id] = spec.context
+	}
+	mut batch := model.new_batch_context(capacities)!
+	defer { batch.close() }
+	mut max_error := f32(0)
+	mut outputs := 0
+	for index, op in spec.operations {
+		frame := spec.frames[index]
+		match op.name {
+			'prefill' { batch.decode(tokens.map(BatchToken{ sequence_id: op.id, token_id: it }))! }
+			'remove' { batch.remove_sequence_range(op.id, op.start, op.end)! }
+			'keep' { batch.keep_sequence(op.id)! }
+			'shift' { batch.shift_sequence_positions(op.id, op.start, op.end, op.argument)! }
+			'divide' { batch.divide_sequence_positions(op.id, op.start, op.end, op.argument)! }
+			'decode' {
+				result := batch.decode([BatchToken{ sequence_id: op.id, token_id: op.argument, output: true }])!
+				assert result.len == 1 && result[0].position == frame.position
+				assert result[0].sequence_id == op.id
+				mut logits := result[0].logits.clone()
+				greedy := sample(mut logits, 0)!
+				if greedy != frame.next {
+					eprintln('${name} reference scores ${frame.scores}, V greedy logit ${logits[greedy]}, V logit at reference ID ${logits[frame.next]}')
+				}
+				assert greedy == frame.next, '${name}: greedy token at operation ${index}'
+				assert frame.scores.len == 16
+				for score in frame.scores {
+					delta := math.abs(logits[score.id] - score.logit)
+					max_error = math.max(max_error, delta)
+				}
+				outputs++
+			}
+			else { return error('unknown cache operation ${op.name}') }
+		}
+		for id, _ in capacities {
+			first, last := batch.sequence_position_range(id)!
+			assert [first, last] == frame.bounds[id], '${name}: bounds at operation ${index} for sequence ${id}'
+		}
+		if name == 'cache' && op.name in ['shift', 'divide', 'remove'] {
+			state := batch.save_sequence(op.id)!
+			batch.reset_sequence(op.id)!
+			batch.restore_sequence(op.id, state)!
+			restored := batch.save_sequence(op.id)!
+			assert restored == state
+		}
+	}
+	assert outputs > 0
+	assert max_error <= logit_limit, '${name}: maximum sampled logit error ${max_error}'
+	eprintln('${name}: ${outputs} greedy IDs matched, maximum sampled logit error ${max_error}')
+}
+
+fn test_batch_cache_edits_match_pinned_reference() ! {
+	compare_cache_reference('cache', os.join_path(@VMODROOT, 'models'), 0.001)!
+	models := os.getenv('LLAMA_V_CACHE_EDIT_MODELS')
+	if models != '' {
+		compare_cache_reference('cache-swa', models, 2.25)!
+		compare_cache_reference('cache-longrope', models, 2.5)!
+	}
+}
+
 @[params]
 struct ReferenceOptions {
 	cache_bytes u64 = cache_byte_limit

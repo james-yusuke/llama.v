@@ -228,6 +228,8 @@ Use `context.decode_batch` with one Boolean per input token to retrieve logits a
 
 Use `model.new_batch_context` to decode interleaved tokens from multiple sequences. The sequences share the projection backend and keep independent KV caches, positions and recurrent state. The cache budget applies to the entire batch context. [Interleaved sequence example](engine_api_test.v)
 
+For text batches with single-axis attention and no recurrent state, use `remove_sequence_range` to evict cached tokens and `shift_sequence_positions` or `divide_sequence_positions` to change their positions. The next decode starts after the highest retained position. `keep_sequence` clears the other slots. Save and restore edited sequences with `save_sequence` and `restore_sequence`. [Cache operations and comparison results](docs/engine-parity.md#batch-cache-edits)
+
 `context.save_state` returns versioned bytes for the KV cache, recurrent state and last logits. Use `context.restore_state` with the same GGUF files and a context that can fit the saved prefix. `context.logits` retrieves the restored logits. [State round-trip example](engine_api_test.v)
 
 - Little-endian GGUF v2 and v3 with `llama`, `qwen2`, `qwen3`, `qwen3moe`, text-only `qwen35`, `qwen3vl` for Qwen3-VL and Qwen3-ASR, `gemma3`, `gpt2`, `phi3`, or dense causal `lfm2` layers. For a split model, pass the first `*-00001-of-*.gguf` file to `-m` and keep the remaining shards in the same directory. Qwen3.5 alternates gated full attention with Gated DeltaNet. The CPU updates its recurrent state, and the selected backend runs its projections.
