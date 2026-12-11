@@ -14,7 +14,7 @@ layout(std430, binding = 3) readonly buffer Shape {
     uint block_bytes;
     uint block_items;
     uint kind;
-    uint iq2_codebooks[];
+    uint iq_codebooks[];
 } shape;
 
 shared float partial[256];
@@ -29,7 +29,9 @@ const uint Q5_K = 13u;
 const uint Q6_K = 14u;
 const uint IQ2_XXS = 16u;
 const uint IQ2_XS = 17u;
+const uint IQ3_XXS = 18u;
 const uint IQ4_NL = 20u;
+const uint IQ3_S = 21u;
 const uint IQ2_S = 22u;
 const uint IQ4_XS = 23u;
 const uint TQ1_0 = 34u;
@@ -105,15 +107,45 @@ float iq2_weight(uint block, uint group, uint lane) {
         scale = (byte_at(block + 74u + group) >> (4u * (slot / 2u))) & 15u;
     }
     if (shape.kind != IQ2_S) signs |= uint(bitCount(signs) & 1) << 7u;
-    uint code = (shape.iq2_codebooks[grid / 2u] >> (16u * (grid & 1u) + 2u * (lane % 8u))) & 3u;
+    uint code = (shape.iq_codebooks[grid / 2u] >> (16u * (grid & 1u) + 2u * (lane % 8u))) & 3u;
     int magnitude = code == 2u ? 43 : 8 + 17 * int(code);
     int quant = (signs & (1u << (lane % 8u))) != 0u ? -magnitude : magnitude;
     return fp16_at(block) * (0.125 * float(2u * scale + 1u)) * float(quant);
 }
 
+float iq3_weight(uint block, uint group, uint lane) {
+    uint slot = lane / 8u;
+    uint grid = byte_at(block + 2u + group * 8u + lane / 4u);
+    uint signs, scale;
+    float factor;
+    if (shape.kind == IQ3_XXS) {
+        uint packed = block + 66u + group * 4u;
+        uint meta = byte_at(packed) | (byte_at(packed + 1u) << 8u)
+                  | (byte_at(packed + 2u) << 16u) | (byte_at(packed + 3u) << 24u);
+        signs = (meta >> (7u * slot)) & 127u;
+        signs |= uint(bitCount(signs) & 1) << 7u;
+        grid += 896u;
+        scale = meta >> 28u;
+        factor = 0.25;
+    } else {
+        uint high = (byte_at(block + 66u + group) >> (lane / 4u)) & 1u;
+        grid += 1152u + (high << 8u);
+        signs = byte_at(block + 74u + group * 4u + slot);
+        scale = (byte_at(block + 106u + group / 2u) >> (4u * (group % 2u))) & 15u;
+        factor = 1.0;
+    }
+    int magnitude = int((shape.iq_codebooks[grid] >> (8u * (lane % 4u))) & 255u);
+    int quant = (signs & (1u << (lane % 8u))) != 0u ? -magnitude : magnitude;
+    return fp16_at(block) * (factor * float(2u * scale + 1u)) * float(quant);
+}
+
 float dot_k_block(uint offset, uint column, uint lane) {
     float sum = 0.0;
-    if (shape.kind == IQ2_XXS || shape.kind == IQ2_XS || shape.kind == IQ2_S) {
+    if (shape.kind == IQ3_XXS || shape.kind == IQ3_S) {
+        for (uint group = 0u; group < 8u; ++group) {
+            sum += iq3_weight(offset, group, lane) * input_vector.values[column + group * 32u + lane];
+        }
+    } else if (shape.kind == IQ2_XXS || shape.kind == IQ2_XS || shape.kind == IQ2_S) {
         for (uint group = 0u; group < 8u; ++group) {
             sum += iq2_weight(offset, group, lane) * input_vector.values[column + group * 32u + lane];
         }

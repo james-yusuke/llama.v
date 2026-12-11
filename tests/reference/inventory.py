@@ -16,13 +16,16 @@ MODEL_EVIDENCE = {
               "[TinyGemma3 vision](../tests/reference/vision.json)",
     "gpt2": "[DistilGPT2 Q4_K_S](../tests/reference/gpt2.json), "
             "[DistilGPT2 mixed quantization](../tests/reference/compact-model.json), "
-            "[Mixed IQ2 layers](../tests/reference/iq2-model.json), "
+            "[Mixed IQ2 layers](../tests/reference/iq2-model.json), [Mixed IQ3 layers](../tests/reference/iq3-model.json), "
             "[TQ1_0](../tests/reference/gpt2-tq1-0.json), [TQ2_0](../tests/reference/gpt2-tq2-0.json)",
     "lfm2": "[LFM2-350M Q4_0](../tests/reference/lfm2.json)",
     "llama": "[stories260K F32](../tests/reference/stories.json), "
              "[Llama 3.2 1B Q4_0](../tests/reference/llama32.json), "
              "[SmolLM2 IQ2_XXS](../tests/reference/smollm-iq2-xxs.json), "
-             "[SmolLM2 IQ2_XS](../tests/reference/smollm-iq2-xs.json)",
+             "[SmolLM2 IQ2_XS](../tests/reference/smollm-iq2-xs.json), "
+             "[SmolLM2 IQ2_S release](../tests/reference/smollm-iq2-s.json), "
+             "[SmolLM2 IQ3_XXS](../tests/reference/smollm-iq3-xxs.json), "
+             "[SmolLM2 IQ3_S](../tests/reference/smollm-iq3-s.json)",
     "phi3": "[Phi-3 Mini 4K Instruct Q4_K_M](../tests/reference/phi3-mini.json), "
             "[128K short factors](../tests/reference/phi3-mini-128k-short.json), "
             "[128K long factors](../tests/reference/phi3-mini-128k-long.json)",
@@ -40,7 +43,8 @@ MODEL_EVIDENCE = {
                "[MPEG Audio Layer I and II transcription](../tests/reference/audio-mpeg.json)",
 }
 WEIGHTS = {"F32", "F16", "BF16", "Q1_0", "Q2_0", "Q4_0", "Q4_1", "Q5_0", "Q5_1", "Q8_0", "Q2_K", "Q3_K", "Q4_K",
-           "Q5_K", "Q6_K", "IQ2_XXS", "IQ2_XS", "IQ2_S", "IQ4_NL", "IQ4_XS", "MXFP4", "NVFP4", "F8_E4M3", "TQ1_0", "TQ2_0"}
+           "Q5_K", "Q6_K", "IQ2_XXS", "IQ2_XS", "IQ2_S", "IQ3_XXS", "IQ3_S", "IQ4_NL", "IQ4_XS", "MXFP4", "NVFP4",
+           "F8_E4M3", "TQ1_0", "TQ2_0"}
 VOCAB = {"SPM", "BPE"}
 PRETOKENIZERS = {"GPT2", "LLAMA3", "QWEN2", "QWEN35", "SMOLLM"}
 PROJECTORS = {"gemma3", "qwen3a", "qwen3vl_merger"}

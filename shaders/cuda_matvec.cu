@@ -25,7 +25,9 @@ enum WeightKind : u32 {
     Q6_K = 14,
     IQ2_XXS = 16,
     IQ2_XS = 17,
+    IQ3_XXS = 18,
     IQ4_NL = 20,
+    IQ3_S = 21,
     IQ2_S = 22,
     IQ4_XS = 23,
     TQ1_0 = 34,
@@ -145,9 +147,44 @@ static __device__ float iq2_weight(const u8 *block, u32 group, u32 lane, u32 kin
     return fp16_at(block) * (0.125f * (2 * scale + 1)) * quant;
 }
 
+static __device__ float iq3_weight(const u8 *block, u32 group, u32 lane, u32 kind,
+                                   const u32 *codebooks) {
+    const u32 slot = lane / 8;
+    u32 grid = block[2 + group * 8 + lane / 4];
+    u32 signs, scale;
+    float factor;
+    if (kind == IQ3_XXS) {
+        const u8 *packed = block + 66 + group * 4;
+        const u32 meta = u32(packed[0]) | (u32(packed[1]) << 8)
+                       | (u32(packed[2]) << 16) | (u32(packed[3]) << 24);
+        signs = (meta >> (7 * slot)) & 127;
+        u32 bit_count;
+        asm("popc.b32 %0, %1;" : "=r"(bit_count) : "r"(signs));
+        signs |= (bit_count & 1u) << 7;
+        grid += 896;
+        scale = meta >> 28;
+        factor = 0.25f;
+    } else {
+        const u32 high = (block[66 + group] >> (lane / 4)) & 1;
+        grid += 1152 + (high << 8);
+        signs = block[74 + group * 4 + slot];
+        scale = (block[106 + group / 2] >> (4 * (group % 2))) & 15;
+        factor = 1.0f;
+    }
+    const int magnitude = (codebooks[grid] >> (8 * (lane % 4))) & 255;
+    const int quant = signs & (1u << (lane % 8)) ? -magnitude : magnitude;
+    return fp16_at(block) * (factor * (2 * scale + 1)) * quant;
+}
+
 static __device__ float dot_block_256(const u8 *block, const float *input, u32 lane, u32 kind,
                                       const u32 *codebooks) {
     float sum = 0;
+    if (kind == IQ3_XXS || kind == IQ3_S) {
+        for (u32 group = 0; group < 8; ++group) {
+            sum += iq3_weight(block, group, lane, kind, codebooks) * input[group * 32 + lane];
+        }
+        return sum;
+    }
     if (kind == IQ2_XXS || kind == IQ2_XS || kind == IQ2_S) {
         for (u32 group = 0; group < 8; ++group) {
             sum += iq2_weight(block, group, lane, kind, codebooks) * input[group * 32 + lane];

@@ -27,7 +27,8 @@ PHI3_PROMPT = "<|user|>\nWhat is the capital of France? Answer briefly.<|end|>\n
 GPT2_PROMPT = "In 2024, we're writing 123456 in English.\nThe number is"
 MOE_PROMPT = "<|im_start|>user\nWhat is 2 + 2?<|im_end|>\n<|im_start|>assistant\n<think>\n\n</think>\n\n"
 BITNET_PROMPT = "Once upon a time, there was a"
-IQ2_PROMPT = "<|im_start|>user\nWhat is 2 + 2? Answer with one digit.<|im_end|>\n<|im_start|>assistant\n"
+SMOLLM_QUANT_PROMPT = "<|im_start|>user\nWhat is 2 + 2? Answer with one digit.<|im_end|>\n<|im_start|>assistant\n"
+SMOLLM_SEQUENCE_PROMPT = "The following is a sequence of increasing positive integers: 1, 2, 3, 4,"
 VISION_FILES = {
     "tinygemma3-Q8_0.gguf": "7566ae7219c93ea2ecc692a931ee122d30c55261d0e2c3347acb8b939d2e9abd",
     "mmproj-tinygemma3.gguf": "93c2ba8c34574dd8f2dfda64931fc20943de2f941bfe03e6e9eca68951b80604",
@@ -92,9 +93,15 @@ CASES = [
     ("smollm-iq4-xs", "SmolLM2-135M-Instruct-IQ4_XS.gguf", "d766661c2e39c3da78d8eddf15287af263dce1eedc1c9c8093ed8e54eb067dbc",
      "<|im_start|>user\nWhat is 2+2?<|im_end|>\n<|im_start|>assistant\n", 64),
     ("smollm-iq2-xxs", "SmolLM2-135M-Instruct.i1-IQ2_XXS.gguf", "20e0c2085bff32c813b6903f680af4775a3e4ac564c40c8ab8743d9e3987f95d",
-     IQ2_PROMPT, 64),
+     SMOLLM_QUANT_PROMPT, 64),
     ("smollm-iq2-xs", "SmolLM2-135M-Instruct.i1-IQ2_XS.gguf", "9fb765a5cdc7f757fb8a645a233c8697ddb1370f323fb83d72b99c93bf93bd84",
-     IQ2_PROMPT, 64),
+     SMOLLM_QUANT_PROMPT, 64),
+    ("smollm-iq2-s", "SmolLM2-135M-Instruct.i1-IQ2_S.gguf", "1f1a359ec21cd0f81377a1daafda4fe4e9d79b6bf2a1923825b2215977d9f07e",
+     SMOLLM_SEQUENCE_PROMPT, 64),
+    ("smollm-iq3-xxs", "SmolLM2-135M-Instruct.i1-IQ3_XXS.gguf", "8c0b4b48b196f57e99b61c418d900cab2858644e20311c96950809ef378ad92c",
+     SMOLLM_SEQUENCE_PROMPT, 64),
+    ("smollm-iq3-s", "SmolLM2-135M-Instruct.i1-IQ3_S.gguf", "938f46476f25b0652341a50e833b779d1f6ea5b50f238f76842384d1e9442142",
+     SMOLLM_SEQUENCE_PROMPT, 64),
     ("gemma3-270m", *GEMMA3,
      "<start_of_turn>user\nWhat is 2 + 2?  答えだけ。\n\n<end_of_turn>\n<start_of_turn>model\n", 64),
     ("gemma3-270m-swa", *GEMMA3, "<start_of_turn>user\nRemember the word apricot."
@@ -342,12 +349,15 @@ def main():
                         help="output directory for the generated DistilGPT2 mixed-precision fixture")
     parser.add_argument("--iq2-models", type=Path, default=HERE.parent.parent / ".build/port-reference/iq2-models",
                         help="output directory for the generated DistilGPT2 IQ2 fixture")
+    parser.add_argument("--iq3-models", type=Path, default=HERE.parent.parent / ".build/port-reference/iq3-models",
+                        help="output directory for the generated DistilGPT2 IQ3 fixture")
     parser.add_argument("--case", choices=[case[0] for case in CASES] + ["samplers", "grammar", "embeddings",
                                                                       "lora", "lora-moe", "control-vector", "draft-rejection",
                                                                       "ngram-simple", "ngram-map", "ngram-mod",
                                                                       "ngram-cache", "dry", "dry-bpe", "adaptive",
                                                                       "infill", "infill-bpe", "infill-coder", "k-quants",
-                                                                      "iq2", "iq4", "compact-quants", "compact-model", "ternary-quants", "iq2-model",
+                                                                      "iq2", "iq3", "iq4", "compact-quants", "compact-model",
+                                                                      "ternary-quants", "iq2-model", "iq3-model",
                                                                       "json-schema", "vision", "qwen3vl-vision", "audio",
                                                                       "audio-resampled", "audio-adpcm", "audio-mp3",
                                                                       "audio-mpeg", "wav", "flac", "mp3", "mpeg"]
@@ -372,7 +382,7 @@ def main():
                 write_qwen3vl_reference(media_probe, args.qwen3vl_models or args.models, directory, parser)
             for variant in audio_cases:
                 write_audio_reference(media_probe, args.audio_models or args.models, directory, parser, variant)
-        quant_cases = [name for name in ["k-quants", "iq2", "iq4", "compact-quants", "ternary-quants"]
+        quant_cases = [name for name in ["k-quants", "iq2", "iq3", "iq4", "compact-quants", "ternary-quants"]
                        if not args.case or name in args.case]
         if quant_cases:
             quant_probe = Path(directory) / "k_quant_probe"
@@ -555,7 +565,8 @@ def main():
             (HERE / "adaptive.json").write_text(json.dumps(payload, indent=2) + "\n", encoding="utf-8")
         model_cases = [case for case in CASES if not args.case or case[0] in args.case]
         mixed_models = [("compact-model", "distilgpt2-compact.gguf", args.compact_models, []),
-                        ("iq2-model", "distilgpt2-iq2.gguf", args.iq2_models, ["iq2-model"])]
+                        ("iq2-model", "distilgpt2-iq2.gguf", args.iq2_models, ["iq2-model"]),
+                        ("iq3-model", "distilgpt2-iq3.gguf", args.iq3_models, ["iq3-model"])]
         mixed_cases = [case for case in mixed_models if not args.case or case[0] in args.case]
         if not model_cases and not mixed_cases:
             return
@@ -581,13 +592,12 @@ def main():
             model = args.models / file
             if digest(model) != sha256:
                 parser.error(f"unexpected SHA-256 for {model}")
-            frames = 10 if name.startswith("phi3-mini") else {
+            portable = name.startswith(("bitnet-", "smollm-iq"))
+            frames = 10 if name.startswith("phi3-mini") else 6 if portable else {
                 "stories": 8, "llama32": 6, "gpt2-tq1-0": 6, "gpt2-tq2-0": 6, "gemma3-270m-swa": 2,
-                "bitnet-large-q2-k": 6, "bitnet-large-tq2-0": 6,
-                "smollm-iq2-xxs": 6, "smollm-iq2-xs": 6,
             }.get(name, 4)
             command = [probe, model, prompt, str(context), str(frames)]
-            if name.startswith(("bitnet-", "smollm-iq2-")):
+            if portable:
                 command.append("portable")
             result = json.loads(subprocess.check_output(command))
             payload = dict(reference=REFERENCE, file=file, sha256=sha256, prompt=prompt, context=context, **result)

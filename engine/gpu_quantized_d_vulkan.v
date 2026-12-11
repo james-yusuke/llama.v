@@ -29,8 +29,8 @@ fn (mut packed VulkanPackedProjection) init(device &vulkan.Device) ! {
 		words[i] = binary.little_endian_u32_at(bytes, i * 4)
 	}
 	// Reuse the shape binding so the kernel fits Vulkan 1.0's four-buffer minimum.
-	mut shape_data := []u8{len: packed_shape_bytes + iq2_codebooks.len}
-	unsafe { vmemcpy(&shape_data[packed_shape_bytes], iq2_codebook_data, iq2_codebooks.len) }
+	mut shape_data := []u8{len: packed_shape_bytes + iq_codebooks.len}
+	unsafe { vmemcpy(&shape_data[packed_shape_bytes], iq_codebook_data, iq_codebooks.len) }
 	shape := device.buffer(vulkan.DeviceSize(shape_data.len))!
 	pipeline := device.create_pipeline(words, 'main') or {
 		shape.release()

@@ -83,12 +83,12 @@ fn (mut handle ProjectorHandle) project_unscaled(weight &WeightMatrix, input []f
 		}
 	}
 	if handle.projector is CpuProjector
-		&& (weight.kind.uses_compact_block() || weight.kind.is_ternary() || weight.kind.is_iq2()
+		&& (weight.kind.uses_compact_block() || weight.kind.is_ternary() || weight.kind.uses_iq_codebook()
 			|| weight.kind in [.q2_k, .q3_k, .iq4_nl, .iq4_xs]) {
 		weight.check_input(input)!
 		if quantized := quantize_projection_input(weight.kind, input) {
-			if weight.kind.is_iq2() {
-				return project_iq2(weight, quantized)
+			if weight.kind.uses_iq_codebook() {
+				return project_iq(weight, quantized)
 			}
 			if weight.kind.is_ternary() {
 				return project_ternary(weight, quantized)

@@ -282,7 +282,9 @@ fn read_gguf_region(data &u8, size u64) !Gguf {
 			14 { WeightKind.q6_k }
 			16 { WeightKind.iq2_xxs }
 			17 { WeightKind.iq2_xs }
+			18 { WeightKind.iq3_xxs }
 			20 { WeightKind.iq4_nl }
+			21 { WeightKind.iq3_s }
 			22 { WeightKind.iq2_s }
 			23 { WeightKind.iq4_xs }
 			30 { WeightKind.bf16 }

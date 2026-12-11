@@ -37,6 +37,9 @@ flowchart LR
 | `SmolLM2-135M-Instruct-IQ4_XS.gguf` | IQ4_XS | 90.9 MB |
 | `SmolLM2-135M-Instruct.i1-IQ2_XXS.gguf` | IQ2_XXS | 83.8 MB |
 | `SmolLM2-135M-Instruct.i1-IQ2_XS.gguf` | IQ2_XS | 84.6 MB |
+| `SmolLM2-135M-Instruct.i1-IQ2_S.gguf` | IQ2_S (IQ2_XS + IQ3_S) | 84.8 MB |
+| `SmolLM2-135M-Instruct.i1-IQ3_XXS.gguf` | IQ3_XXS | 87.0 MB |
+| `SmolLM2-135M-Instruct.i1-IQ3_S.gguf` | IQ3_S | 88.2 MB |
 | `qwen2.5-0.5b-instruct-q4_0.gguf` | Q4_0 | 428.7 MB |
 | `Qwen2.5-Coder-0.5B-Q4_0.gguf` | Q4_0 | 353.0 MB |
 | `Llama-3.2-1B-Instruct-Q4_0.gguf` | Q4_0 | 773 MB |
@@ -336,21 +339,25 @@ curl -fL 'https://huggingface.co/bartowski/SmolLM2-135M-Instruct-GGUF/resolve/09
 
 The same revision provides `SmolLM2-135M-Instruct-IQ4_XS.gguf`. Replace the filename in the example and verify the download against SHA-256 `d766661c2e39c3da78d8eddf15287af263dce1eedc1c9c8093ed8e54eb067dbc`. [Pinned IQ4_XS file](https://huggingface.co/bartowski/SmolLM2-135M-Instruct-GGUF/blob/09816acd5d99df7be770d85ea30822623dab342c/SmolLM2-135M-Instruct-IQ4_XS.gguf)
 
-For the IQ2 builds, choose `IQ2_XXS` or `IQ2_XS` and use the corresponding SHA-256. [Pinned IQ2 downloads](https://huggingface.co/mradermacher/SmolLM2-135M-Instruct-i1-GGUF/tree/dc91499c6f39cc4082b132cd734c46a1a9b9ab9f)
+Choose an IQ2 or IQ3 build and verify its SHA-256. The release labeled `IQ2_S` uses a mix of IQ2_XS and IQ3_S. [Pinned IQ2 and IQ3 downloads](https://huggingface.co/mradermacher/SmolLM2-135M-Instruct-i1-GGUF/tree/dc91499c6f39cc4082b132cd734c46a1a9b9ab9f)
 
 ```sh
 revision=dc91499c6f39cc4082b132cd734c46a1a9b9ab9f
-kind=IQ2_XXS
+kind=IQ3_S
 case "$kind" in
   IQ2_XXS) sha=20e0c2085bff32c813b6903f680af4775a3e4ac564c40c8ab8743d9e3987f95d ;;
   IQ2_XS)  sha=9fb765a5cdc7f757fb8a645a233c8697ddb1370f323fb83d72b99c93bf93bd84 ;;
+  IQ2_S)   sha=1f1a359ec21cd0f81377a1daafda4fe4e9d79b6bf2a1923825b2215977d9f07e ;;
+  IQ3_XXS) sha=8c0b4b48b196f57e99b61c418d900cab2858644e20311c96950809ef378ad92c ;;
+  IQ3_S)   sha=938f46476f25b0652341a50e833b779d1f6ea5b50f238f76842384d1e9442142 ;;
+  *) exit 2 ;;
 esac
 file="SmolLM2-135M-Instruct.i1-$kind.gguf"
 curl -fL "https://huggingface.co/mradermacher/SmolLM2-135M-Instruct-i1-GGUF/resolve/$revision/$file" \
   -o "models/$file"
 printf '%s  %s\n' "$sha" "models/$file" | shasum -a 256 -c -
 ./llama-v -m "models/$file" -c 64 -n 6 --temp 0 \
-  -p $'<|im_start|>user\nWhat is 2 + 2? Answer with one digit.<|im_end|>\n<|im_start|>assistant\n'
+  -p 'The following is a sequence of increasing positive integers: 1, 2, 3, 4,'
 ```
 
 </details>
@@ -483,7 +490,7 @@ curl -fL "https://huggingface.co/bartowski/DeepSeek-R1-Distill-Qwen-1.5B-GGUF/re
 
 - **stories260K** — The original model and its custom 512-token SentencePiece vocabulary are listed as MIT. The bundled little-endian conversion from ggml-org-dev matches the original `tok512.bin` vocabulary and scores. SHA-256 `270cba1bd5109f42d03350f60406024560464db173c0e387d91f0426d3bd256d`. [Original model](https://huggingface.co/karpathy/tinyllamas/tree/0bd21da7698eaf29a0d7de3992de8a46ef624add/stories260K) · [Training and vocabulary](https://huggingface.co/karpathy/tinyllamas/blob/0bd21da7698eaf29a0d7de3992de8a46ef624add/stories260K/readme.md) · [GGUF revision](https://huggingface.co/ggml-org-dev/stories260K/tree/4fb9893521c60d5a5aea336c7d60e1c09dd39d4c) · [MIT License](licenses/karpathy-MIT.txt)
 - **stories15M and stories42M** — The original checkpoints are listed as MIT. The GGUF cards identify their sources and leave the file-wide license unspecified. The converted files include Meta's 32,000-token Llama 2 vocabulary. Section 1 of the Llama 2 Community License requires a license copy and attribution when redistributing it. Download the GGUF files from their distributors. [stories15M original](https://huggingface.co/karpathy/tinyllamas/blob/0bd21da7698eaf29a0d7de3992de8a46ef624add/stories15M.bin) · [stories15M GGUF](https://huggingface.co/ggml-org-dev/stories15M) · [stories42M original](https://huggingface.co/karpathy/tinyllamas/blob/main/stories42M.bin) · [stories42M GGUF](https://huggingface.co/mradermacher/llama2.c-stories42M-GGUF) · [Tokenizer provenance](https://github.com/karpathy/llama2.c#custom-tokenizers) · [Meta download terms](https://github.com/meta-llama/llama#download) · [License](licenses/llama2-community.txt) · [Attribution notice](licenses/NOTICE.stories15M)
-- **SmolLM2-135M and SmolLM2-135M-Instruct** — Both originals and the listed GGUF conversions are marked Apache-2.0. [Base original](https://huggingface.co/HuggingFaceTB/SmolLM2-135M) · [Base GGUF](https://huggingface.co/mradermacher/SmolLM2-135M-GGUF) · [Instruct original](https://huggingface.co/HuggingFaceTB/SmolLM2-135M-Instruct) · [Instruct GGUF](https://huggingface.co/bartowski/SmolLM2-135M-Instruct-GGUF) · [Instruct IQ2 GGUF](https://huggingface.co/mradermacher/SmolLM2-135M-Instruct-i1-GGUF)
+- **SmolLM2-135M and SmolLM2-135M-Instruct** — Both originals and the listed GGUF conversions are marked Apache-2.0. [Base original](https://huggingface.co/HuggingFaceTB/SmolLM2-135M) · [Base GGUF](https://huggingface.co/mradermacher/SmolLM2-135M-GGUF) · [Instruct original](https://huggingface.co/HuggingFaceTB/SmolLM2-135M-Instruct) · [Instruct GGUF](https://huggingface.co/bartowski/SmolLM2-135M-Instruct-GGUF) · [Instruct IQ2 / IQ3 GGUF](https://huggingface.co/mradermacher/SmolLM2-135M-Instruct-i1-GGUF)
 - **Qwen2.5-0.5B-Instruct** — Qwen publishes the original and the official GGUF under Apache-2.0. SHA-256 `7671c0c304e6ce5a7fc577bcb12aba01e2c155cc2efd29b2213c95b18edaf6ed`. [Original model](https://huggingface.co/Qwen/Qwen2.5-0.5B-Instruct) · [Official GGUF](https://huggingface.co/Qwen/Qwen2.5-0.5B-Instruct-GGUF)
 - **Qwen2.5-Coder-0.5B** — Qwen's original model and bartowski's GGUF list Apache-2.0. [Original model](https://huggingface.co/Qwen/Qwen2.5-Coder-0.5B) · [Pinned GGUF revision](https://huggingface.co/bartowski/Qwen2.5-Coder-0.5B-GGUF/tree/01c1b8072277dfbfd0d051ec95b7a43bb23d2f6a)
 - **Tiny-Moe** — Corianas's original and mradermacher's GGUF are listed as CC BY-NC 4.0. SHA-256 `dd184a47f3fdfb9af47b84519852ca13c3edd74e96af9da361246f62225046d2`. [Original model](https://huggingface.co/Corianas/Tiny-Moe) · [GGUF](https://huggingface.co/mradermacher/Tiny-Moe-GGUF) · [License](https://creativecommons.org/licenses/by-nc/4.0/)

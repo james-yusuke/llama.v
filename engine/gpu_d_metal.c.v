@@ -164,11 +164,11 @@ fn new_metal_projector() !Projector {
 		simd_width:      width
 		max_buffer_size: metal_size(device, c'maxBufferLength')
 	}
-	backend.codebooks = backend.allocate(uint(iq2_codebooks.len)) or {
+	backend.codebooks = backend.allocate(uint(iq_codebooks.len)) or {
 		metal_send(pipeline, c'release')
 		return err
 	}
-	unsafe { C.memcpy(metal_object(backend.codebooks, c'contents'), iq2_codebook_data, iq2_codebooks.len) }
+	unsafe { C.memcpy(metal_object(backend.codebooks, c'contents'), iq_codebook_data, iq_codebooks.len) }
 	eprintln('llama-v: Metal on ${metal_c_string(metal_object(device, c'name'))}')
 	ready = true
 	return backend

@@ -28,6 +28,11 @@ static const struct replacement iq2_replacements[] = {
     { .name = "blk.1.ffn_down.weight",    .type = GGML_TYPE_IQ2_S },
 };
 
+static const struct replacement iq3_replacements[] = {
+    { .name = "blk.0.attn_output.weight", .type = GGML_TYPE_IQ3_XXS },
+    { .name = "blk.1.ffn_down.weight",    .type = GGML_TYPE_IQ3_S },
+};
+
 static bool replace_weight(struct ggml_context *tensors, struct gguf_context *out,
                            const struct ggml_tensor *source, const struct replacement *rule) {
     if (ggml_n_dims(source) != 2 || source->ne[0] % ggml_blck_size(rule->type)) return false;
@@ -83,9 +88,11 @@ static bool replace_weight(struct ggml_context *tensors, struct gguf_context *ou
 
 int main(int argc, char **argv) {
     const bool iq2 = argc == 4 && strcmp(argv[3], "iq2-model") == 0;
-    if (argc != 3 && !iq2) return 2;
-    const struct replacement *rules = iq2 ? iq2_replacements : replacements;
+    const bool iq3 = argc == 4 && strcmp(argv[3], "iq3-model") == 0;
+    if (argc != 3 && !iq2 && !iq3) return 2;
+    const struct replacement *rules = iq2 ? iq2_replacements : iq3 ? iq3_replacements : replacements;
     const size_t rule_count = iq2 ? sizeof(iq2_replacements) / sizeof(*iq2_replacements)
+                                  : iq3 ? sizeof(iq3_replacements) / sizeof(*iq3_replacements)
                                   : sizeof(replacements) / sizeof(*replacements);
     struct ggml_context *source_tensors = NULL;
     struct gguf_context *source = gguf_init_from_file(argv[1], (struct gguf_init_params){ .ctx = &source_tensors });

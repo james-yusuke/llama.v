@@ -23,7 +23,9 @@ enum WeightType {
     Q6_K = 14,
     IQ2_XXS = 16,
     IQ2_XS = 17,
+    IQ3_XXS = 18,
     IQ4_NL = 20,
+    IQ3_S = 21,
     IQ2_S = 22,
     IQ4_XS = 23,
     TQ1_0 = 34,
@@ -138,6 +140,31 @@ static float iq2_weight(GGUF_GLOBAL const uchar *block, uint group, uint lane, u
 
 static float k_weight(GGUF_GLOBAL const uchar *block, uint group, uint lane, uint kind,
                       GGUF_GLOBAL const uint *codebooks) {
+    if (kind == IQ3_XXS || kind == IQ3_S) {
+        const uint slot = lane / 8;
+        uint grid = block[2 + group * 8 + lane / 4];
+        uint signs, scale;
+        float factor;
+        if (kind == IQ3_XXS) {
+            GGUF_GLOBAL const uchar *packed = block + 66 + group * 4;
+            const uint meta = (uint)packed[0] | ((uint)packed[1] << 8)
+                            | ((uint)packed[2] << 16) | ((uint)packed[3] << 24);
+            signs = (meta >> (7 * slot)) & 127;
+            signs |= (popcount(signs) & 1u) << 7;
+            grid += 896;
+            scale = meta >> 28;
+            factor = 0.25f;
+        } else {
+            const uint high = (block[66 + group] >> (lane / 4)) & 1;
+            grid += 1152 + (high << 8);
+            signs = block[74 + group * 4 + slot];
+            scale = (block[106 + group / 2] >> (4 * (group % 2))) & 15;
+            factor = 1.0f;
+        }
+        const int magnitude = (int)((codebooks[grid] >> (8 * (lane % 4))) & 255);
+        const int quant = signs & (1u << (lane % 8)) ? -magnitude : magnitude;
+        return read_half(block) * (factor * (float)(2 * scale + 1)) * (float)quant;
+    }
     if (kind == IQ2_XXS || kind == IQ2_XS || kind == IQ2_S) {
         return iq2_weight(block, group, lane, kind, codebooks);
     }

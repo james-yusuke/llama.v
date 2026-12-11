@@ -66,10 +66,10 @@ fn new_opencl_projector(require_gpu bool) !Projector {
 	defer { api.release_program(program) }
 	backend.kernel = api.projection_kernel(program, c'llama_v_matvec')!
 	backend.q8_kernel = api.projection_kernel(program, c'llama_v_q8_matvec')!
-	backend.codebooks = backend.allocate(uint(iq2_codebooks.len), cl_mem_read_only | cl_mem_copy_host_ptr,
-		iq2_codebook_data)!
+	backend.codebooks = backend.allocate(uint(iq_codebooks.len), cl_mem_read_only | cl_mem_copy_host_ptr,
+		iq_codebook_data)!
 	check_opencl(api.set_kernel_arg(backend.kernel, 4, sizeof(voidptr), &backend.codebooks),
-		'bind IQ2 codebooks')!
+		'bind IQ codebooks')!
 	mut limit := uint(0)
 	mut width := opencl_group_width
 	for kernel in [backend.kernel, backend.q8_kernel] {

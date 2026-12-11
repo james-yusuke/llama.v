@@ -123,8 +123,8 @@ fn iq4_quant(data []u8, start int, lane int) int {
 
 @[direct_array_access]
 fn decode_quant_block(data []u8, start int, kind WeightKind, mut output []f32, dest int) {
-	if kind.is_iq2() {
-		decode_iq2_block(data, start, kind, mut output, dest)
+	if kind.uses_iq_codebook() {
+		decode_iq_block(data, start, kind, mut output, dest)
 		return
 	}
 	if kind.is_ternary() {
@@ -216,8 +216,8 @@ fn decode_quant_block(data []u8, start int, kind WeightKind, mut output []f32, d
 
 @[direct_array_access]
 fn dot_quant_block(data []u8, start int, kind WeightKind, input []f32, col int) f32 {
-	if kind.is_iq2() {
-		return dot_iq2_block(data, start, kind, input, col)
+	if kind.uses_iq_codebook() {
+		return dot_iq_block(data, start, kind, input, col)
 	}
 	mut sum := f32(0)
 	if kind.is_ternary() {
@@ -488,7 +488,7 @@ fn quantize_k_activations(input []f32) ?Q8Activations {
 // Expand the activations used by the pinned integer dot products for the
 // shared F32-input kernels.
 fn projection_activations(kind WeightKind, input []f32) []f32 {
-	if !kind.uses_compact_block() && !kind.is_ternary() && !kind.is_iq2()
+	if !kind.uses_compact_block() && !kind.is_ternary() && !kind.uses_iq_codebook()
 		&& kind !in [.q2_k, .q3_k, .q4_k, .q5_k, .q6_k, .iq4_nl, .iq4_xs] {
 		return input
 	}

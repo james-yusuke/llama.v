@@ -40,9 +40,9 @@ fn new_cuda_projector() !Projector {
 	api.check(api.module_load(&gpu_module, ptx.str), 'load projection PTX (requires Pascal or newer)')!
 	mut kernel := voidptr(0)
 	api.check(api.module_get_function(&kernel, gpu_module, c'llamav_matvec'), 'load projection kernel')!
-	codebooks := api.allocate(uint(iq2_codebooks.len))!
-	api.check(api.copy_to_device(codebooks, iq2_codebook_data, uint(iq2_codebooks.len)),
-		'upload IQ2 codebooks')!
+	codebooks := api.allocate(uint(iq_codebooks.len))!
+	api.check(api.copy_to_device(codebooks, iq_codebook_data, uint(iq_codebooks.len)),
+		'upload IQ codebooks')!
 	mut previous := voidptr(0)
 	api.check(api.context_pop(&previous), 'detach context')!
 	eprintln('llama-v: NVIDIA CUDA on ${unsafe { cstring_to_vstring(&name[0]) }}')

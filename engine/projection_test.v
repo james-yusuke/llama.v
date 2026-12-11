@@ -281,6 +281,13 @@ fn test_iq2_quants_against_pinned_ggml() ! {
 	})!
 }
 
+fn test_iq3_quants_against_pinned_ggml() ! {
+	check_quant_fixture('iq3', {
+		'iq3_xxs': WeightKind.iq3_xxs
+		'iq3_s':   WeightKind.iq3_s
+	})!
+}
+
 fn test_compact_quants_against_pinned_ggml() {
 	check_quant_fixture('compact-quants', {
 		'mxfp4':   WeightKind.mxfp4
