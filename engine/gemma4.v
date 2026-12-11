@@ -4,10 +4,11 @@ import math
 import vsl.float.float32
 
 struct Gemma4LayerShape {
-	attention    EncoderAttentionShape
-	hidden       int
-	cache_source int
-	cache_offset int
+	attention     EncoderAttentionShape
+	hidden        int
+	expert_hidden int
+	cache_source  int
+	cache_offset  int
 }
 
 struct Gemma4Config {
@@ -40,8 +41,11 @@ fn read_gemma4_config(g &Gguf) !Config {
 		|| context == 0 || context > 262144 || input_width > 8192 || !valid_gemma4_positive(epsilon) {
 		return error('invalid Gemma 4 decoder dimensions')
 	}
-	if g.optional[u32]('gemma4.expert_count', 0)! != 0 {
-		return error('Gemma 4 MoE layers are not supported yet')
+	experts := g.optional[u32]('gemma4.expert_count', 0)!
+	used := g.optional[u32]('gemma4.expert_used_count', 0)!
+	if experts > 256 || used > experts || (experts > 0 && used == 0)
+		|| g.optional[u32]('gemma4.expert_group_count', 0)! > 1 {
+		return error('invalid Gemma 4 routed expert configuration')
 	}
 	if g.optional[string]('gemma4.rope.scaling.type', 'none')! != 'none' {
 		return error('unsupported Gemma 4 RoPE scaling')
@@ -70,6 +74,11 @@ fn read_gemma4_config(g &Gguf) !Config {
 	heads := layer_attention_counts(g, 'gemma4.attention.head_count', int(layers), [])!
 	kv_heads := layer_attention_counts(g, 'gemma4.attention.head_count_kv', int(layers), heads)!
 	hidden := layer_attention_counts(g, 'gemma4.feed_forward_length', int(layers), [])!
+	expert_hidden := if experts > 0 {
+		layer_attention_counts(g, 'gemma4.expert_feed_forward_length', int(layers), [])!
+	} else {
+		[]u32{len: int(layers)}
+	}
 	owners := int(layers - shared)
 	mut shapes := []Gemma4LayerShape{cap: int(layers)}
 	mut cache_width := 0
@@ -77,7 +86,8 @@ fn read_gemma4_config(g &Gguf) !Config {
 		width := if local[i] { local_head } else { head }
 		rotary := if local[i] { local_rope } else { rope }
 		if heads[i] == 0 || kv_heads[i] == 0 || heads[i] % kv_heads[i] != 0 || hidden[i] == 0
-			|| hidden[i] > 32768 || u64(width) * heads[i] * dim > u64(f32_weight_byte_limit) / 4 {
+			|| hidden[i] > 32768 || expert_hidden[i] > 32768
+			|| u64(width) * heads[i] * dim > u64(f32_weight_byte_limit) / 4 {
 			return error('invalid Gemma 4 shape in layer ${i}')
 		}
 		mut offset := cache_width
@@ -96,22 +106,26 @@ fn read_gemma4_config(g &Gguf) !Config {
 			offset = shapes[source].cache_offset
 		}
 		shapes << Gemma4LayerShape{
-			attention:    EncoderAttentionShape{int(heads[i]), int(kv_heads[i]), int(width), int(rotary)}
-			hidden:       int(hidden[i])
-			cache_source: source
-			cache_offset: offset
+			attention:     EncoderAttentionShape{int(heads[i]), int(kv_heads[i]), int(width), int(rotary)}
+			hidden:        int(hidden[i])
+			expert_hidden: int(expert_hidden[i])
+			cache_source:  source
+			cache_offset:  offset
 		}
 	}
 	return Config{
-		dim:         int(dim)
-		layers:      int(layers)
-		context:     int(context)
-		pooling:     g.optional[u32]('gemma4.pooling_type', 0)!
-		epsilon:     epsilon
-		rope_width:  int(rope)
-		rope_base:   global_base
-		rope_layout: .split_half
-		gemma:       GemmaConfig{
+		dim:          int(dim)
+		layers:       int(layers)
+		context:      int(context)
+		pooling:      g.optional[u32]('gemma4.pooling_type', 0)!
+		epsilon:      epsilon
+		rope_width:   int(rope)
+		rope_base:    global_base
+		rope_layout:  .split_half
+		expert_count: int(experts)
+		experts_used: int(used)
+		expert_scale: 1
+		gemma:        GemmaConfig{
 			embedding_scale: math.sqrtf(f32(dim))
 			query_scale:     1
 			logit_softcap:   softcap
@@ -119,7 +133,7 @@ fn read_gemma4_config(g &Gguf) !Config {
 			sliding_window:  int(window)
 			sliding_layers:  local
 		}
-		gemma4:      Gemma4Config{
+		gemma4:       Gemma4Config{
 			layers:      shapes
 			kv_layers:   owners
 			cache_width: cache_width
@@ -171,7 +185,9 @@ fn load_gemma4_model(g &Gguf, c Config, tokenizer Tokenizer, options ModelOption
 	mut layers := []Layer{cap: c.layers}
 	for i, shape in c.gemma4.layers {
 		prefix := 'blk.${i}.'
-		attention, tensors := load_gemma4_attention(g, prefix, shape.layer_config(c), shape.cache_source == i)!
+		layer_config := shape.layer_config(c)
+		attention, attention_tensors := load_gemma4_attention(g, prefix, layer_config, shape.cache_source == i)!
+		ffn, ffn_tensors := load_gemma4_ffn(g, prefix, layer_config, shape.expert_hidden)!
 		scale_name := prefix + 'layer_output_scale.weight'
 		scale := if scale_name in g.tensors { ?f32(g.vector(scale_name, 1)![0]) } else { none }
 		if value := scale {
@@ -179,7 +195,7 @@ fn load_gemma4_model(g &Gguf, c Config, tokenizer Tokenizer, options ModelOption
 				return error('invalid ${scale_name}')
 			}
 		}
-		expected_count += 7 + tensors + int(scale != none) + 3 * int(width > 0)
+		expected_count += 4 + attention_tensors + ffn_tensors + int(scale != none) + 3 * int(width > 0)
 		layers << Layer{
 			attn_norm:       g.vector(prefix + 'attn_norm.weight', c.dim)!
 			post_attn_norm:  g.vector(prefix + 'post_attention_norm.weight', c.dim)!
@@ -187,7 +203,7 @@ fn load_gemma4_model(g &Gguf, c Config, tokenizer Tokenizer, options ModelOption
 			attention:       attention
 			ffn_norm:        g.vector(prefix + 'ffn_norm.weight', c.dim)!
 			post_ffn_norm:   g.vector(prefix + 'post_ffw_norm.weight', c.dim)!
-			ffn:             load_feed_forward(g, prefix, shape.layer_config(c))!
+			ffn:             ffn
 			input_embedding: if width > 0 {
 				read_per_layer_embedding(g, prefix, c.dim, width, 1)!
 			} else {

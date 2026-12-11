@@ -3,7 +3,7 @@ module engine
 import math
 import vsl.float.float32
 
-type FeedForward = DenseFfn | GeluFfn | MoeFfn
+type FeedForward = DenseFfn | GeluFfn | Gemma4Moe | MoeFfn
 
 struct DenseFfn {
 	gate         &WeightMatrix = unsafe { nil }
@@ -21,23 +21,7 @@ struct MoeFfn {
 
 fn load_feed_forward(g &Gguf, prefix string, c Config) !FeedForward {
 	if c.expert_count == 0 {
-		up_rows := if c.phi3 { 2 * c.hidden } else { c.hidden }
-		return DenseFfn{
-			gate:         if c.phi3 {
-				&WeightMatrix(unsafe { nil })
-			} else {
-				g.matrix(prefix + 'ffn_gate.weight', c.hidden, c.dim)!
-			}
-			down:         g.matrix(prefix + 'ffn_down.weight', c.dim, c.hidden)!
-			up:           g.matrix(prefix + 'ffn_up.weight', up_rows, c.dim)!
-			use_gelu:     c.gemma.embedding_scale > 0
-			sub_norm:     if c.bitnet {
-				g.vector(prefix + 'ffn_sub_norm.weight', c.hidden)!
-			} else {
-				[]f32{}
-			}
-			sub_norm_eps: c.epsilon
-		}
+		return load_dense_ffn(g, prefix, c)!
 	}
 	router := g.matrix(prefix + 'ffn_gate_inp.weight', c.expert_count, c.dim)!
 	gate := g.expert_matrices(prefix + 'ffn_gate_exps.weight', c.hidden, c.dim, c.expert_count)!
@@ -50,10 +34,30 @@ fn load_feed_forward(g &Gguf, prefix string, c Config) !FeedForward {
 	return MoeFfn{ router: router, experts: experts }
 }
 
+fn load_dense_ffn(g &Gguf, prefix string, c Config) !DenseFfn {
+	up_rows := if c.phi3 { 2 * c.hidden } else { c.hidden }
+	return DenseFfn{
+		gate:         if c.phi3 {
+			unsafe { nil }
+		} else {
+			g.matrix(prefix + 'ffn_gate.weight', c.hidden, c.dim)!
+		}
+		down:         g.matrix(prefix + 'ffn_down.weight', c.dim, c.hidden)!
+		up:           g.matrix(prefix + 'ffn_up.weight', up_rows, c.dim)!
+		use_gelu:     c.gemma.embedding_scale > 0
+		sub_norm:     if c.bitnet {
+			g.vector(prefix + 'ffn_sub_norm.weight', c.hidden)!
+		} else {
+			[]f32{}
+		}
+		sub_norm_eps: c.epsilon
+	}
+}
+
 @[direct_array_access]
 fn (ffn &DenseFfn) project(input []f32, mut backend Projector) ![]f32 {
 	mut gate, up := if isnil(ffn.gate) {
-		// Phi-3 stores the gate rows before the up rows in a single matrix.
+		// Fused gate/up matrices store the gate rows first.
 		fused := backend.project(ffn.up, input)!
 		width := ffn.down.cols
 		fused[..width], fused[width..]
@@ -113,6 +117,10 @@ fn route_experts(logits []f32, count int) ![]ExpertRoute {
 
 fn (ffn &MoeFfn) project(input []f32, c Config, mut backend Projector) ![]f32 {
 	logits := backend.project(ffn.router, input)!
+	return ffn.project_experts(input, logits, c, mut backend)
+}
+
+fn (ffn &MoeFfn) project_experts(input []f32, logits []f32, c Config, mut backend Projector) ![]f32 {
 	routes := route_experts(logits, c.experts_used)!
 	mut result := []f32{len: input.len}
 	for route in routes {

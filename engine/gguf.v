@@ -167,7 +167,7 @@ fn (mut r Reader) metadata(key string) !Metadata {
 				}
 				'gemma-embedding2.attention.head_count', 'gemma-embedding2.attention.head_count_kv',
 				'gemma4.attention.head_count', 'gemma4.attention.head_count_kv',
-				'gemma4.feed_forward_length' {
+				'gemma4.feed_forward_length', 'gemma4.expert_feed_forward_length' {
 					if item_kind !in [u32(4), 5] || count > 128 {
 						return error('invalid layer dimensions in ${key}')
 					}

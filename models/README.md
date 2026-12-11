@@ -20,7 +20,7 @@ flowchart LR
     choose -->|"Try an image prompt"| vision["TinyGemma3 + mmproj<br/>Qwen3-VL-2B + mmproj"]
     choose -->|"Transcribe speech"| asr["Qwen3-ASR-0.6B + mmproj"]
     choose -->|"Try a small convolutional model"| lfm["LFM2-350M"]
-    choose -->|"Try MoE inference"| moe["Loggenix MoE (2 of 8)<br/>Tiny-Moe (2 of 2)"]
+    choose -->|"Try MoE inference"| moe["Loggenix MoE (2 of 8)<br/>Tiny-Moe (2 of 2)<br/>Gemma 4 26B-A4B (8 of 128)"]
     choose -->|"Try Qwen or DeepSeek distill"| modern["Qwen3.5 0.8B–9B<br/>Qwen3 0.6B<br/>DeepSeek-R1-Distill-Qwen 1.5B"]
 ```
 
@@ -253,6 +253,26 @@ appears, or supply a formatted Gemma 4 conversation with the markers already
 in place. [Multimodal comparison](../docs/engine-parity.md#gemma-4-e2b-image-audio-and-video)
 
 </details>
+
+### Gemma 4 26B-A4B Instruct MoE
+
+The IQ1_S text GGUF is an 8.29 GB download. This example uses greedy decoding.
+
+```bash
+revision=2758390afaf21eff610fa762736f72edab4c7df6
+file=gemma-4-26B-A4B-it.i1-IQ1_S.gguf
+curl -fL "https://huggingface.co/mradermacher/gemma-4-26B-A4B-it-i1-GGUF/resolve/$revision/$file" \
+  -o "models/$file" &&
+printf '%s  %s\n' '71c9fcc2921592423de219b095fb131e915016a06aece2a4766ca11543c05631' "models/$file" |
+  shasum -a 256 -c - &&
+./llama-v -m "models/$file" -c 64 -n 16 --temp 0 \
+  -p $'<|turn>user\n2+2=? 答えだけ。<turn|>\n<|turn>model\n<|channel>thought\n<channel|>'
+```
+
+[Reference comparison](../docs/engine-parity.md#gemma-4-26b-a4b-instruct-moe)
+
+For Vulkan, add `--gpu` to the command using a Vulkan-enabled build.
+[GPU build and run](../README.md#run-on-gpu)
 
 <details>
 <summary>EmbeddingGemma 300M text embeddings</summary>
@@ -649,6 +669,7 @@ curl -fL "https://huggingface.co/bartowski/DeepSeek-R1-Distill-Qwen-1.5B-GGUF/re
 - **Gemma 2 2B Instruct** lists the Gemma Terms of Use for the original model and GGUF conversion. Download the GGUF from its distributor for local use. [Original model](https://huggingface.co/google/gemma-2-2b-it) · [Pinned GGUF](https://huggingface.co/second-state/gemma-2-2b-it-GGUF/tree/b7d6a1a55228d89cc129757c687384b96781f97e) · [Gemma Terms of Use](https://gemma.ai/resources/terms/)
 - **Gemma 3 270M Instruct** uses the Gemma Terms of Use. Download the GGUF from the publisher for local use. [Original model](https://huggingface.co/google/gemma-3-270m-it) · [Pinned GGUF](https://huggingface.co/ggml-org/gemma-3-270m-it-GGUF/blob/e7647be17ae1108f2f605ed061ca0608b171afff/gemma-3-270m-it-Q8_0.gguf) · [Gemma Terms of Use](https://gemma.ai/resources/terms/)
 - **Gemma 4 E2B Instruct** and the pinned GGUF files are listed under Apache 2.0. Download the model and projector from the publisher for local use. [Original model](https://huggingface.co/google/gemma-4-E2B-it) · [Pinned GGUF files](https://huggingface.co/ggml-org/gemma-4-E2B-it-GGUF/tree/64ef033dc9f85a88f88e70cceb0a7457366bea64)
+- **Gemma 4 26B-A4B Instruct** lists Apache-2.0 for both the original weights and the IQ1_S release. The randomly initialized BF16 reference fixture lists MIT. [Original model](https://huggingface.co/google/gemma-4-26B-A4B-it) · [Pinned IQ1_S GGUF](https://huggingface.co/mradermacher/gemma-4-26B-A4B-it-i1-GGUF/tree/2758390afaf21eff610fa762736f72edab4c7df6) · [BF16 test weights](https://huggingface.co/Bingsu/tiny-random-gemma-4-moe/tree/08a8b497de0040f095c9adda6058c21a201fc2b5)
 - **EmbeddingGemma 300M** uses the Gemma Terms of Use. Download the pinned GGUF for local use. [Original model](https://huggingface.co/google/embeddinggemma-300m) · [Pinned GGUF](https://huggingface.co/ggml-org/embeddinggemma-300M-GGUF/tree/0f741b5a6585bd53aeb15cd1372c56f2a0f65e12) · [Gemma Terms of Use](https://gemma.ai/resources/terms/)
 - **EmbeddingGemma 2** lists Apache-2.0 for the original model and the GGUF release containing the encoder and projector. [Original model](https://huggingface.co/google/embeddinggemma-2) · [Pinned GGUF](https://huggingface.co/ggml-org/embeddinggemma-2-GGUF/tree/6ea3e3a309d12a4779cfda98b8c19800d2d5da71)
 - **TinyGemma3** lists WTFPL for the model and its vision projector. [Model card](https://huggingface.co/ggml-org-dev/tinygemma3-GGUF)

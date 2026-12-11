@@ -8,7 +8,7 @@ while the shipped engine uses V, VTL/VSL and the platform GPU drivers.
 | Area | Current coverage |
 | --- | --- |
 | Model loading | Little-endian GGUF v2/v3 with 64-bit tensor offsets, sharded files, and storage layouts for all 36 pinned GGML tensor types. Tests check missing shards, metadata mismatches, duplicate names, range errors and offsets above 4 GiB. Mapped files, decoded weights, GPU weights and caches have configurable byte budgets. |
-| Model architectures | Llama, Qwen2, Qwen3, Qwen3 MoE, Qwen3.5 text, Qwen3-VL with DeepStack, Qwen3-ASR, Gemma, Gemma 2 and Gemma 3 text, dense Gemma 4 text with E2B image, audio and video input, EmbeddingGemma 300M text, EmbeddingGemma 2 text, images, audio clips and video, TinyGemma3 vision, GPT-2, Phi-3 Mini 4K and 128K, BitNet, and dense causal LFM2. |
+| Model architectures | Llama, Qwen2, Qwen3, Qwen3 MoE, Qwen3.5 text, Qwen3-VL with DeepStack, Qwen3-ASR, Gemma, Gemma 2 and Gemma 3 text, dense Gemma 4 text with E2B image, audio and video input, Gemma 4 26B-A4B MoE text, EmbeddingGemma 300M text, EmbeddingGemma 2 text, images, audio clips and video, TinyGemma3 vision, GPT-2, Phi-3 Mini 4K and 128K, BitNet, and dense causal LFM2. |
 | Weights | F32, F16, BF16, F8_E4M3, Q1_0, Q2_0, Q4_0, Q4_1, Q5_0, Q5_1, Q8_0, Q2_K, Q3_K, Q4_K, Q5_K, Q6_K, IQ1_S, IQ1_M, IQ2_XXS, IQ2_XS, IQ2_S, IQ3_XXS, IQ3_S, IQ4_NL, IQ4_XS, TQ1_0, TQ2_0, MXFP4, and NVFP4. F16, BF16, and F8_E4M3 use F32 projection storage. Q4_1 and Q5_1 round activations to Q8_1. K-quant, IQ1, IQ2, IQ3, IQ4_XS, TQ1_0, and TQ2_0 projections round activations to Q8_K. IQ4_NL, Q1_0, Q2_0, MXFP4, and NVFP4 use Q8_0 rounding. The CPU uses integer inner products for Q4_1, Q5_1, Q2_K, Q3_K, IQ1, IQ2, IQ3, both IQ4 formats, Q1_0, Q2_0, TQ1_0, TQ2_0, MXFP4, and NVFP4. |
 | Tokenization | SentencePiece-style Llama and byte-level BPE, including Llama 3, Gemma 4 and GPT-2. End-of-generation IDs match the recorded model fixtures. |
 | Inference state | V contexts keep an F32 KV cache and recurrent state for Qwen3.5 and LFM2. Gemma 2, Gemma 3 and Gemma 4 local layers mask cached tokens outside the sliding window. Gemma 4 layers can share KV storage and use different row widths. Batch contexts track cache rows and positions per sequence. |
@@ -1121,8 +1121,8 @@ round trips with both per-sequence and shared batch-cache allocation.
 | Metal | 0.2796 | — | — |
 | OpenCL | 0.2669 | — | — |
 
-Gemma 4 MoE and the separate assistant architecture remain to be ported.
-Only the published E2B Instruct Q4_0 weights were used for these text comparisons.
+These text comparisons use the published E2B Instruct Q4_0 weights.
+The separate Gemma 4 assistant architecture remains to be ported.
 
 ```sh
 reference=.build/port-reference
@@ -1131,6 +1131,46 @@ python3 tests/reference/generate.py "$reference/upstream" "$reference/build" --m
 LLAMA_V_GEMMA4_MODELS=models LLAMA_V_GEMMA4_LONG_MODELS=models LLAMA_V_GEMMA4_CACHE_MODELS=models \
   v -prod test engine/reference_test.v
 LLAMA_V_GEMMA4_MODELS=models LLAMA_V_TEST_METAL=1 v -prod -d metal test engine/reference_test.v
+```
+
+### Gemma 4 26B-A4B Instruct MoE
+
+Each routed layer in the public model scores 128 experts from the
+post-attention residual. An independent RMS normalization and the GGUF
+router's input-channel scales precede that projection. The decoder
+renormalizes the top eight routing weights and projects only those experts.
+Their down projections use the stored per-expert scales. The shared GEGLU
+and routed GEGLU branches each apply their own output normalization before
+the sum enters the residual path. The loader supports both fused and split
+expert gate and up tensors. [Pinned Gemma 4 graph](https://github.com/ggml-org/llama.cpp/blob/1579b02545274244eb159d204218d8dfab37baf0/src/models/gemma4.cpp#L365-L416)
+
+Both fixtures use the same 21-token prompt and check the full list of EOG
+IDs, the greedy selections, and the top 16 pinned logits at each decode
+step. The BF16 fixture has randomly initialized weights and uses the same
+8-of-128 routing configuration as the 26B checkpoint.
+The public IQ1_S checkpoint generates `4` and then the end-of-turn token.
+[BF16 fixture](../tests/reference/gemma4-moe-tiny.json) · [IQ1_S fixture](../tests/reference/gemma4-moe-26b.json) · [Model download](../models/README.md#gemma-4-26b-a4b-instruct-moe) · [Licenses](../models/README.md#sources-and-licenses)
+
+| Apple M4 backend | BF16 maximum absolute logit error and greedy matches | IQ1_S maximum absolute logit error and greedy matches |
+| --- | ---: | ---: |
+| CPU | 0.01810 · 6/6 | 3.60243 · 2/2 |
+| VTL Vulkan (MoltenVK) | 0.01810 · 6/6 | 2.20409 · 2/2 |
+| Metal | 0.01810 · 6/6 | Untested |
+| OpenCL | 0.01810 · 6/6 | Untested |
+
+The IQ1_S file mixes several quantizations, including Q4_0 in the down
+projections. The routed decoder pairs Q4_0 projections with Q8_0 activations.
+The measured logit error still includes accumulated projection differences
+and changes in selected experts near the routing cutoff. The replay permits
+absolute errors of 0.04 for BF16 and 4.0 for IQ1_S and requires exact greedy
+IDs for both. The unified Gemma 4 projector remains to be ported.
+
+```sh
+reference=.build/port-reference
+python3 tests/reference/generate.py "$reference/upstream" "$reference/build" --models models \
+  --case gemma4-moe-tiny --case gemma4-moe-26b
+LLAMA_V_GEMMA4_MOE_MODELS=models LLAMA_V_GEMMA4_MOE_26B_MODELS=models \
+  v -prod test engine/reference_test.v
 ```
 
 ### Gemma 4 E2B image, audio and video

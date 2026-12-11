@@ -33,7 +33,9 @@ MODEL_EVIDENCE = {
               "[541-token sliding-window replay](../tests/reference/gemma4-e2b-swa.json), "
               "[KV position edits](../tests/reference/cache-gemma4.json), "
               "[Image, audio and video](../tests/reference/gemma4-e2b-media.json), "
-              "[Audio streaming](../tests/reference/gemma4-e2b-audio-stream.json). MoE and unified projectors pending.",
+              "[Audio streaming](../tests/reference/gemma4-e2b-audio-stream.json), "
+              "[26B-A4B Instruct IQ1_S text](../tests/reference/gemma4-moe-26b.json), "
+              "[128-expert BF16 replay](../tests/reference/gemma4-moe-tiny.json). Unified projectors pending.",
     "gpt2": "[DistilGPT2 Q4_K_S](../tests/reference/gpt2.json), "
             "[DistilGPT2 mixed quantization](../tests/reference/compact-model.json), "
             "[Mixed IQ1 layers](../tests/reference/iq1-model.json), "

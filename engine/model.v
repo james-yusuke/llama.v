@@ -980,6 +980,7 @@ fn (layer &Layer) finish(mut x []f32, projected []f32, c Config, index int, norm
 		DenseFfn { ffn.project(ffn_input, mut backend)! }
 		GeluFfn { ffn.project(ffn_input, mut backend)! }
 		MoeFfn { ffn.project(ffn_input, c, mut backend)! }
+		Gemma4Moe { ffn.project(ffn_input, x, c, mut backend)! }
 	}
 	ffn_output := if layer.post_ffn_norm.len > 0 {
 		rms_norm(down, layer.post_ffn_norm, c.epsilon, norm_options)

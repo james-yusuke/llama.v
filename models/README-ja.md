@@ -20,7 +20,7 @@ flowchart LR
     choose -->|"画像付き推論を試す"| vision["TinyGemma3 + mmproj<br/>Qwen3-VL-2B + mmproj"]
     choose -->|"音声を文字起こし"| asr["Qwen3-ASR-0.6B + mmproj"]
     choose -->|"小型の畳み込みモデル"| lfm["LFM2-350M"]
-    choose -->|"MoE 推論を試す"| moe["Loggenix MoE（8個中2個）<br/>Tiny-Moe（2個中2個）"]
+    choose -->|"MoE 推論を試す"| moe["Loggenix MoE（8個中2個）<br/>Tiny-Moe（2個中2個）<br/>Gemma 4 26B-A4B（128個中8個）"]
     choose -->|"新しい Qwen と DeepSeek 蒸留版"| modern["Qwen3.5 0.8B–9B<br/>Qwen3 0.6B<br/>DeepSeek-R1-Distill-Qwen 1.5B"]
 ```
 
@@ -252,6 +252,26 @@ printf '%s  %s\n' '9406f99c16d68cda4f1f0552192dcc99021ea1fc6d2fd50b1dc3ccf30d04b
 [マルチモーダル比較](../docs/engine-parity.md#gemma-4-e2b-image-audio-and-video)
 
 </details>
+
+### Gemma 4 26B-A4B Instruct MoE
+
+テキスト推論用の IQ1_S GGUF は 8.29 GB です。この例では温度を0にして実行します。
+
+```bash
+revision=2758390afaf21eff610fa762736f72edab4c7df6
+file=gemma-4-26B-A4B-it.i1-IQ1_S.gguf
+curl -fL "https://huggingface.co/mradermacher/gemma-4-26B-A4B-it-i1-GGUF/resolve/$revision/$file" \
+  -o "models/$file" &&
+printf '%s  %s\n' '71c9fcc2921592423de219b095fb131e915016a06aece2a4766ca11543c05631' "models/$file" |
+  shasum -a 256 -c - &&
+./llama-v -m "models/$file" -c 64 -n 16 --temp 0 \
+  -p $'<|turn>user\n2+2=? 答えだけ。<turn|>\n<|turn>model\n<|channel>thought\n<channel|>'
+```
+
+[固定版との比較](../docs/engine-parity.md#gemma-4-26b-a4b-instruct-moe)
+
+Vulkan で実行する場合は、Vulkan 対応ビルドで同じコマンドに `--gpu` を追加します。
+[GPU ビルドと実行手順](../README-ja.md#gpu-で実行)
 
 <details>
 <summary>EmbeddingGemma 300M で文章の埋め込みを生成</summary>
@@ -645,6 +665,7 @@ curl -fL "https://huggingface.co/bartowski/DeepSeek-R1-Distill-Qwen-1.5B-GGUF/re
 - **Gemma 2 2B Instruct** の原本と GGUF は Gemma Terms of Use 表記です。配布元から GGUF を取得してローカルで実行します。 [原本](https://huggingface.co/google/gemma-2-2b-it) · [固定版 GGUF](https://huggingface.co/second-state/gemma-2-2b-it-GGUF/tree/b7d6a1a55228d89cc129757c687384b96781f97e) · [利用規約](https://gemma.ai/resources/terms/)
 - **Gemma 3 270M Instruct** には Gemma の利用規約が適用されます。GGUF は配布元から取得してローカルで使います。 [原本](https://huggingface.co/google/gemma-3-270m-it) · [GGUF の固定リビジョン](https://huggingface.co/ggml-org/gemma-3-270m-it-GGUF/blob/e7647be17ae1108f2f605ed061ca0608b171afff/gemma-3-270m-it-Q8_0.gguf) · [Gemma の利用規約](https://gemma.ai/resources/terms/)
 - **Gemma 4 E2B Instruct** の原本と固定版 GGUF は Apache 2.0 表記です。テキストモデルと射影モデルは配布元から取得してローカルで実行します。 [原本](https://huggingface.co/google/gemma-4-E2B-it) · [固定版 GGUF](https://huggingface.co/ggml-org/gemma-4-E2B-it-GGUF/tree/64ef033dc9f85a88f88e70cceb0a7457366bea64)
+- **Gemma 4 26B-A4B Instruct** は Google の原本と IQ1_S の配布元で Apache-2.0 と表記されています。比較用のランダム初期化 BF16 GGUF は MIT 表記です。 [原本](https://huggingface.co/google/gemma-4-26B-A4B-it) · [固定版 IQ1_S](https://huggingface.co/mradermacher/gemma-4-26B-A4B-it-i1-GGUF/tree/2758390afaf21eff610fa762736f72edab4c7df6) · [検証用 BF16](https://huggingface.co/Bingsu/tiny-random-gemma-4-moe/tree/08a8b497de0040f095c9adda6058c21a201fc2b5)
 - **EmbeddingGemma 300M** には Gemma の利用規約が適用されます。配布元から固定版 GGUF を取得してローカルで実行します。 [原本](https://huggingface.co/google/embeddinggemma-300m) · [固定版 GGUF](https://huggingface.co/ggml-org/embeddinggemma-300M-GGUF/tree/0f741b5a6585bd53aeb15cd1372c56f2a0f65e12) · [利用規約](https://gemma.ai/resources/terms/)
 - **EmbeddingGemma 2** は、原本と、エンコーダー・射影モデルを含む GGUF の配布元で Apache-2.0 と表記されています。 [原本](https://huggingface.co/google/embeddinggemma-2) · [固定版 GGUF](https://huggingface.co/ggml-org/embeddinggemma-2-GGUF/tree/6ea3e3a309d12a4779cfda98b8c19800d2d5da71)
 - **TinyGemma3** のモデルと画像射影 GGUF は WTFPL 表記です。 [モデルカード](https://huggingface.co/ggml-org-dev/tinygemma3-GGUF)

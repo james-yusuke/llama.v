@@ -6,7 +6,12 @@ import math
 // The .input_scale describes activation calibration for hardware kernels.
 fn (g &Gguf) with_weight_scales() !Gguf {
 	mut tensors := g.tensors.clone()
+	architecture := g.optional[string]('general.architecture', '')!
 	for name, companion in g.tensors {
+		// Gemma 4 applies this vector to the router input before the matmul.
+		if architecture == 'gemma4' && name.ends_with('.ffn_gate_inp.scale') {
+			continue
+		}
 		input_scale := name.ends_with('.input_scale')
 		if !input_scale && !name.ends_with('.scale') {
 			continue

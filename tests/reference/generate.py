@@ -29,9 +29,16 @@ GEMMA2 = (
 GEMMA4_E2B = (
     "gemma-4-E2B-it-Q4_0.gguf", "8e30dff3ac4c8434c49a7036fa15564bdbb6044e42bf04550bf1a096ad7e6a52",
 )
+GEMMA4_MOE_TINY = (
+    "tiny-random-gemma-4-moe-BF16.gguf", "b31f4b6f670440d4384f0bfbacf4d0e9b62a9a5a5c553e0c9e40dd9807b291d7",
+)
+GEMMA4_MOE_26B = (
+    "gemma-4-26B-A4B-it.i1-IQ1_S.gguf", "71c9fcc2921592423de219b095fb131e915016a06aece2a4766ca11543c05631",
+)
 GEMMA_CHAT_PROMPT = "<start_of_turn>user\nWhat is the capital of France? Answer in one word.<end_of_turn>\n<start_of_turn>model\n"
 GEMMA4_E2B_SUFFIX = "<turn|>\n<|turn>model\n<|channel>thought\n<channel|>"
 GEMMA4_E2B_PROMPT = "<|turn>user\nWhat is 2 + 2?  答えだけ。" + GEMMA4_E2B_SUFFIX
+GEMMA4_MOE_PROMPT = "<|turn>user\n2+2=? 答えだけ。" + GEMMA4_E2B_SUFFIX
 EMBEDDING_GEMMA = (
     "embeddinggemma-300M-Q8_0.gguf", "b5ce9d77a3fc4b3b39ccb5643c36777911cc4eb46a66962eadfa3f5f60490d63",
 )
@@ -160,6 +167,8 @@ CASES = [
     ("gemma3-270m", *GEMMA3,
      "<start_of_turn>user\nWhat is 2 + 2?  答えだけ。\n\n<end_of_turn>\n<start_of_turn>model\n", 64),
     ("gemma4-e2b", *GEMMA4_E2B, GEMMA4_E2B_PROMPT, 64),
+    ("gemma4-moe-tiny", *GEMMA4_MOE_TINY, GEMMA4_MOE_PROMPT, 64),
+    ("gemma4-moe-26b", *GEMMA4_MOE_26B, GEMMA4_MOE_PROMPT, 64),
     ("gemma4-e2b-swa", *GEMMA4_E2B,
      "<|turn>user\nRemember the word apricot." + " blue sky" * 258
      + "\nWhat word should you remember?" + GEMMA4_E2B_SUFFIX, 576),
@@ -926,7 +935,7 @@ def main():
                 "stories": 8, "stories-q4-1": 8, "stories-q5-1": 8, "llama32": 6,
                 "gpt2-tq1-0": 6, "gpt2-tq2-0": 6, "gemma-2b-it": 8,
                 "gemma2-2b": 8, "gemma2-2b-swa8": 8, "gemma3-270m-swa": 2,
-                "gemma4-e2b": 8, "gemma4-e2b-swa": 2,
+                "gemma4-e2b": 8, "gemma4-e2b-swa": 2, "gemma4-moe-tiny": 6, "gemma4-moe-26b": 6,
             }.get(name, 4)
             command = [probe, model, prompt, str(context), str(frames)]
             if portable or name.startswith(("gemma-", "gemma2-", "gemma4-")):

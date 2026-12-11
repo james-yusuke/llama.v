@@ -511,6 +511,17 @@ fn test_gemma4_cache_edits_match_pinned_reference() ! {
 	}
 }
 
+fn test_gemma4_moe_matches_pinned_reference() ! {
+	models := os.getenv('LLAMA_V_GEMMA4_MOE_MODELS')
+	if models != '' {
+		compare_reference('gemma4-moe-tiny', models, f32(0.04))!
+	}
+	full := os.getenv('LLAMA_V_GEMMA4_MOE_26B_MODELS')
+	if full != '' {
+		compare_reference('gemma4-moe-26b', full, f32(4.0))!
+	}
+}
+
 fn test_low_bit_k_model_reference() ! {
 	if os.getenv('LLAMA_V_K_QUANT_PARITY') == '1' {
 		models := os.join_path(@VMODROOT, 'models')
