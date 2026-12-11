@@ -308,12 +308,22 @@ fn digest_media_file(path string) !string {
 
 fn test_qwen3_asr_audio_matches_pinned_reference() ! {
 	model_directory := os.getenv('LLAMA_V_ASR_MODELS')
-	if model_directory == '' {
-		return
+	if model_directory != '' {
+		check_asr_reference(model_directory, 'audio.json')!
 	}
+}
+
+fn test_qwen3_asr_resampled_audio_matches_pinned_reference() ! {
+	model_directory := os.getenv('LLAMA_V_ASR_RESAMPLED_MODELS')
+	if model_directory != '' {
+		check_asr_reference(model_directory, 'audio-resampled.json')!
+	}
+}
+
+fn check_asr_reference(model_directory string, fixture_name string) ! {
 	reference_directory := os.join_path(@VMODROOT, 'tests', 'reference')
 	fixture := json2.decode[MediaReference](os.read_file(os.join_path(reference_directory,
-		'audio.json'))!)!
+		fixture_name))!)!
 	assert fixture.reference == '1579b02545274244eb159d204218d8dfab37baf0'
 	for file, digest in fixture.sha256 {
 		assert digest_media_file(os.join_path(model_directory, file))! == digest
@@ -333,7 +343,12 @@ fn test_qwen3_asr_audio_matches_pinned_reference() ! {
 	pcm := load_cli_audio(os.join_path(model_directory, spec.audio))!
 	mut projector := model.open_audio_projector(os.join_path(model_directory, 'mmproj-Qwen3-ASR-0.6B-Q8_0.gguf'))!
 	defer { projector.close() }
-	if _ := projector.encode(pcm, 142) {
+	mut projected_rows := 0
+	for chunk in spec.chunks {
+		projected_rows += chunk.rows
+	}
+	assert projected_rows > 0
+	if _ := projector.encode(pcm, projected_rows - 1) {
 		assert false, 'accepted an insufficient context budget'
 	}
 	audio := projector.encode(pcm, spec.context)!
@@ -372,8 +387,14 @@ fn test_qwen3_asr_audio_matches_pinned_reference() ! {
 	}
 	logit_error, matches := compare_media_logits(mut context, mut logits, spec.frames)!
 	eprintln('${spec.name}: projection error ${embedding_error}, logit error ${logit_error}, ${matches}/${spec.frames.len} greedy IDs')
+	// The 48 kHz case has a larger sampled-logit difference on Apple M4 OpenCL.
+	logit_limit := if backend == .opencl && fixture_name == 'audio-resampled.json' {
+		f32(1.6)
+	} else {
+		f32(1.1)
+	}
 	assert embedding_error < 0.04
-	assert logit_error < 1.1
+	assert logit_error < logit_limit
 	assert matches == spec.frames.len
 	mut transcript := ''
 	for frame in spec.frames {

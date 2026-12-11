@@ -63,17 +63,18 @@ CLI は V 標準の `stbi` モジュールで画像ファイルをデコード�
 
 ## 音声の文字起こし
 
-Qwen3-ASR-0.6B は `--mmproj` と `--audio` で 16 kHz の PCM16 WAV を
-文字起こしします。CLI が文字起こし用のプロンプトを組み立てます。
+Qwen3-ASR-0.6B は `--mmproj` と `--audio` で WAV を文字起こしします。CLI は
+リトルエンディアンの PCM（8、16、24、32 ビット）、IEEE 浮動小数点（32 または 64 ビット）、
+G.711 の A-law または μ-law を読み込み、モノラル 16 kHz に変換してから
+文字起こし用のプロンプトを組み立てます。
 複数の音声を渡すには `--audio` を繰り返します。プロンプトを手書きする場合は
 音声ごとに `<__media__>` を置きます。コンテキストには、音声から得られる位置と
 入力・生成トークンのすべてが収まる必要があります。 [モデルの取得と実行](models/README-ja.md#取得と実行)
 
-V API では `model.open_audio_projector` で射影モデルを開き、
-`projector.encode` で正規化したモノラル PCM を変換します。
+V API では `engine.decode_audio_wav` でモノラル 16 kHz のサンプルを得ます。
+`model.open_audio_projector` で射影モデルを開き、`projector.encode` に渡します。
 `model.prepare_audio_prompt` で音声とテキストを組み合わせ、
-`context.decode_audio_prompt` で推論します。CLI はステレオ WAV を
-読み込むときに左右のチャンネルを平均します。 [固定版との比較](docs/engine-parity.md#qwen3-asr-audio-comparison)
+`context.decode_audio_prompt` で推論します。 [固定版との比較](docs/engine-parity.md#qwen3-asr-audio-comparison)
 
 ## 埋め込み
 

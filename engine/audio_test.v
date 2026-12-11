@@ -1,7 +1,35 @@
 module engine
 
 import encoding.binary
+import encoding.hex
+import json2
 import math
+import os
+
+struct WavDecoderCase {
+	name    string
+	wav     string
+	samples []f32
+}
+
+struct WavDecoderReference {
+	reference string
+	cases     []WavDecoderCase
+}
+
+fn test_wav_decoder_matches_pinned_miniaudio() ! {
+	path := os.join_path(@VMODROOT, 'tests', 'reference', 'wav.json')
+	reference := json2.decode[WavDecoderReference](os.read_file(path)!)!
+	assert reference.reference == '1579b02545274244eb159d204218d8dfab37baf0'
+	assert reference.cases.len == 9
+	for spec in reference.cases {
+		actual := decode_audio_wav(hex.decode(spec.wav)!)!
+		assert actual.len == spec.samples.len, spec.name
+		for i, expected in spec.samples {
+			assert math.abs(actual[i] - expected) < 0.000002, '${spec.name} sample ${i}'
+		}
+	}
+}
 
 fn test_wav_pcm16_stereo_with_an_odd_metadata_chunk() ! {
 	mut wav := 'RIFF'.bytes()
@@ -14,6 +42,15 @@ fn test_wav_pcm16_stereo_with_an_odd_metadata_chunk() ! {
 	wav << [u8(8), 0, 0, 0, 255, 127, 0, 128, 0, 64, 0, 0]
 	binary.little_endian_put_u32_at(mut wav, u32(wav.len - 8), 4)
 	assert decode_audio_wav(wav)! == [f32(-1.0 / 65536), 0.25]
+	if _ := decode_audio_wav(wav, max_samples: 1) {
+		assert false, 'decoded WAV beyond the requested sample budget'
+	}
+	mut slow := wav.clone()
+	binary.little_endian_put_u32_at(mut slow, 1, 24)
+	binary.little_endian_put_u32_at(mut slow, 4, 28)
+	if _ := decode_audio_wav(slow, max_samples: 2) {
+		assert false, 'expanded WAV beyond the requested sample budget'
+	}
 	mut malformed := wav.clone()
 	binary.little_endian_put_u32_at(mut malformed, 44100, 24)
 	for invalid in [wav[..wav.len - 1], malformed, 'RIFF'.bytes()] {

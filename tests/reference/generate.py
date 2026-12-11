@@ -10,6 +10,7 @@ import subprocess
 import tempfile
 from control_vector_fixture import write_control_vector_fixtures
 from lora_fixture import write_lora_fixtures
+from wav_fixtures import wav_decoder_cases, write_jfk_48k
 
 REFERENCE = "1579b02545274244eb159d204218d8dfab37baf0"
 HERE = Path(__file__).resolve().parent
@@ -185,7 +186,7 @@ def write_vision_reference(probe, models, directory, parser):
     (HERE / "vision.json").write_text(json.dumps(payload, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
 
 
-def write_audio_reference(probe, models, parser):
+def write_audio_reference(probe, models, directory, parser, resampled=False):
     for name, expected in AUDIO_FILES.items():
         if digest(models / name) != expected:
             parser.error(f"unexpected SHA-256 for {models / name}")
@@ -193,12 +194,34 @@ def write_audio_reference(probe, models, parser):
     prompt = ("<|im_start|>system\n<|im_end|>\n<|im_start|>user\n<__media__><|im_end|>\n"
               "<|im_start|>assistant\n")
     context = 256
+    wav_path = models / wav
+    name = "jfk-48k" if resampled else "jfk"
+    checksums = dict(AUDIO_FILES)
+    if resampled:
+        wav_path = Path(directory) / f"{name}.wav"
+        write_jfk_48k(models / wav, wav_path)
+        checksums[wav_path.name] = digest(wav_path)
     result = json.loads(subprocess.check_output([probe, models / model, models / projector,
-                                                 prompt, str(context), "64", models / wav]))
-    save_projected_rows(result, "audio-jfk")
-    case = dict(name="jfk", prompt=prompt, context=context, audio=wav, **result)
-    payload = dict(reference=REFERENCE, sha256=AUDIO_FILES, cases=[case])
-    (HERE / "audio.json").write_text(json.dumps(payload, separators=(",", ":")) + "\n", encoding="utf-8")
+                                                 prompt, str(context), "64", wav_path]))
+    save_projected_rows(result, f"audio-{name}")
+    case = dict(name=name, prompt=prompt, context=context, audio=wav_path.name, **result)
+    payload = dict(reference=REFERENCE, sha256=checksums, cases=[case])
+    output = "audio-resampled.json" if resampled else "audio.json"
+    (HERE / output).write_text(json.dumps(payload, separators=(",", ":")) + "\n", encoding="utf-8")
+
+
+def write_wav_reference(checkout, directory):
+    probe = Path(directory) / "wav_probe"
+    include = checkout / "vendor" / "miniaudio"
+    subprocess.run(["cc", "-O2", "-I", include, HERE / "wav_probe.c", "-lm", "-o", probe], check=True)
+    cases = []
+    for name, wav in wav_decoder_cases():
+        source = Path(directory) / f"{name}.wav"
+        source.write_bytes(wav)
+        samples = json.loads(subprocess.check_output([probe, source]))
+        cases.append(dict(name=name, wav=wav.hex(), samples=samples))
+    payload = dict(reference=REFERENCE, cases=cases)
+    (HERE / "wav.json").write_text(json.dumps(payload, indent=2) + "\n", encoding="utf-8")
 
 
 def write_qwen3vl_reference(probe, models, directory, parser):
@@ -238,13 +261,16 @@ def main():
                                                                       "ngram-simple", "ngram-map", "ngram-mod",
                                                                       "ngram-cache", "dry", "dry-bpe", "adaptive",
                                                                       "infill", "infill-bpe", "infill-coder", "k-quants",
-                                                                      "iq4", "json-schema", "vision", "qwen3vl-vision", "audio"],
+                                                                      "iq4", "json-schema", "vision", "qwen3vl-vision", "audio",
+                                                                      "audio-resampled", "wav"],
                         action="append")
     args = parser.parse_args()
     verify_checkout(args.checkout, parser)
     libraries = (args.build / "bin").resolve()
     with tempfile.TemporaryDirectory() as directory:
-        if not args.case or any(name in args.case for name in ("vision", "qwen3vl-vision", "audio")):
+        if not args.case or "wav" in args.case:
+            write_wav_reference(args.checkout, directory)
+        if not args.case or any(name in args.case for name in ("vision", "qwen3vl-vision", "audio", "audio-resampled")):
             media_probe = Path(directory) / "media_probe"
             build_probe(args.checkout, libraries, "media_probe.c", media_probe,
                         link=("-I", args.checkout / "tools/mtmd", "-l", "mtmd"))
@@ -253,7 +279,9 @@ def main():
             if not args.case or "qwen3vl-vision" in args.case:
                 write_qwen3vl_reference(media_probe, args.qwen3vl_models or args.models, directory, parser)
             if not args.case or "audio" in args.case:
-                write_audio_reference(media_probe, args.audio_models or args.models, parser)
+                write_audio_reference(media_probe, args.audio_models or args.models, directory, parser)
+            if not args.case or "audio-resampled" in args.case:
+                write_audio_reference(media_probe, args.audio_models or args.models, directory, parser, resampled=True)
         quant_cases = [name for name in ["k-quants", "iq4"] if not args.case or name in args.case]
         if quant_cases:
             quant_probe = Path(directory) / "k_quant_probe"

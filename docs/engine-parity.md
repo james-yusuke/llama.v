@@ -407,9 +407,43 @@ checks saved-context continuation on CPU.
 | OpenCL | 0.02525 | 0.62945 | 30/30 |
 
 Set `LLAMA_V_ASR_BACKEND` to `vulkan`, `metal`, or `opencl` with a matching build.
-WAV decoding, the spectrogram and convolution run on CPU. The selected
-backend runs the audio encoder and text decoder matrix-vector projections.
-The V CLI currently accepts 16 kHz mono or stereo PCM16 WAV.
+WAV decoding, channel mixing, resampling, the spectrogram and convolution
+run on CPU. The selected backend runs the audio encoder and text decoder
+matrix-vector projections.
+
+The V WAV decoder supports little-endian RIFF/WAVE with integer PCM (8, 16,
+24, and 32 bit), IEEE float (32 and 64 bit), and G.711 A-law and μ-law. It
+also reads the corresponding WAVEFORMATEXTENSIBLE subtypes. It averages
+channels and uses linear interpolation with a fourth-order low-pass filter
+to produce mono 16 kHz. Golden waveform tests compare every sample at
+8, 11.025, 16, 44.1, and 48 kHz, including all 256 codes of each G.711 encoding.
+ADPCM, MP3, FLAC, and other containers remain pending. [Pinned audio loader](https://github.com/ggml-org/llama.cpp/blob/1579b02545274244eb159d204218d8dfab37baf0/tools/mtmd/mtmd-helper.cpp#L313) · [Waveform fixtures](../tests/reference/wav.json)
+
+The 48 kHz ASR fixture recodes `jfk.wav` as stereo 24-bit WAVEFORMATEXTENSIBLE.
+It checks the resampled input through the audio projector and transcription
+decoder. The derived clip has SHA-256
+`6c4d9a87e81d7d4a033898ef7479753fa66b6071aaa9051ed729e82ad52f7a54`.
+
+```sh
+python3 tests/reference/wav_fixtures.py models/jfk.wav models/jfk-48k.wav
+python3 tests/reference/generate.py .build/port-reference/upstream .build/port-reference/build \
+  --case wav --case audio-resampled --audio-models models
+LLAMA_V_ASR_RESAMPLED_MODELS=models v -prod media_cli_test.v
+```
+
+All four Apple M4 runs matched the prompt tokens and the 30 greedy tokens
+through EOG. The 48 kHz fixture allows a sampled logit error of 1.6 on OpenCL
+and 1.1 on the other backends. Disabling additional CPU buffers in the pinned
+engine changed the shared top-16 logits by up to 0.69617 while preserving all
+30 greedy tokens. The regular CI runs the smaller waveform fixtures without
+the optional Qwen3-ASR model files.
+
+| Apple M4 backend | Maximum projected-value error | Maximum sampled logit error | Greedy IDs matched |
+| --- | ---: | ---: | ---: |
+| CPU | 0.02818 | 0.83622 | 30/30 |
+| VTL Vulkan | 0.02041 | 0.91397 | 30/30 |
+| Metal | 0.03052 | 0.75386 | 30/30 |
+| OpenCL | 0.02933 | 1.53542 | 30/30 |
 
 ## Baseline observations
 

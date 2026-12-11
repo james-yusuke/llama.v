@@ -129,7 +129,13 @@ printf '%s  %s\n' \
   --mmproj models/mmproj-Qwen3-ASR-0.6B-Q8_0.gguf --audio models/jfk.wav -c 256 -n 64
 ```
 
-The output identifies the language and places the transcript after `<asr_text>`. Add `--backend vulkan` or `--backend metal` with a matching build to run matrix-vector projections on the GPU.
+The output identifies the language and places the transcript after `<asr_text>`. Add `--backend vulkan`, `--backend metal`, or `--backend opencl` with a matching build to run matrix-vector projections on the GPU.
+
+For a 48 kHz stereo input, build the comparison clip and pass `models/jfk-48k.wav` to `--audio`. The CLI converts the 24-bit input to mono 16 kHz.
+
+```sh
+python3 tests/reference/wav_fixtures.py models/jfk.wav models/jfk-48k.wav
+```
 
 </details>
 

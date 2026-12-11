@@ -129,7 +129,13 @@ printf '%s  %s\n' \
   --mmproj models/mmproj-Qwen3-ASR-0.6B-Q8_0.gguf --audio models/jfk.wav -c 256 -n 64
 ```
 
-検出した言語が表示され、`<asr_text>` に文字起こしが続きます。対応ビルドで `--backend vulkan` または `--backend metal` を追加すると、行列とベクトルの積を GPU で計算します。
+検出した言語が表示され、`<asr_text>` に文字起こしが続きます。対応ビルドで `--backend vulkan`、`--backend metal`、`--backend opencl` を指定すると、行列とベクトルの積を GPU で計算します。
+
+48 kHz ステレオの比較用音声を作成して、`--audio` に `models/jfk-48k.wav` を渡せます。CLI は 24 ビットの入力をモノラル 16 kHz に変換します。
+
+```sh
+python3 tests/reference/wav_fixtures.py models/jfk.wav models/jfk-48k.wav
+```
 
 </details>
 

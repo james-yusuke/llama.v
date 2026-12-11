@@ -171,7 +171,7 @@ pub fn (mut projector AudioProjector) close() {
 	projector.closed = true
 }
 
-// encode converts normalized mono 16 kHz PCM into at most max_rows decoder positions.
+// encode converts finite mono 16 kHz PCM into at most max_rows decoder positions.
 pub fn (mut projector AudioProjector) encode(samples []f32, max_rows int) !AudioEmbedding {
 	if projector.closed {
 		return error('audio projector is closed')
@@ -184,10 +184,13 @@ pub fn (mut projector AudioProjector) encode(samples []f32, max_rows int) !Audio
 	if rows > max_rows || frames > max_int / qwen_audio_mel_bins {
 		return error('audio exceeds remaining context positions')
 	}
-	if samples.any(!(it >= -1 && it <= 1)) {
-		return error('audio samples must be finite and between -1 and 1')
+	if samples.any(math.is_nan(it) || math.is_inf(it, 0)) {
+		return error('audio samples must be finite')
 	}
 	mel := projector.filters.log_mel(samples)
+	if mel.any(math.is_nan(it) || math.is_inf(it, 0)) {
+		return error('audio samples produced a non-finite log-mel spectrogram')
+	}
 	mut projected := [][]f32{cap: rows}
 	for start := 0; start < frames; start += qwen_audio_window_frames {
 		count := math.min(qwen_audio_window_frames, frames - start)
