@@ -8,6 +8,7 @@ const gemma4_audio_fft = 512
 const gemma4_audio_bins = gemma4_audio_fft / 2 + 1
 const gemma4_audio_hop = 160
 const gemma4_audio_segment = 30 * qwen_audio_sample_rate
+const gemma4_audio_frames_per_row = 4
 
 struct Gemma4AudioMel {
 	bins int
@@ -60,17 +61,17 @@ fn gemma4_audio_frames(samples int) int {
 }
 
 fn gemma4_audio_segment_rows(samples int) int {
-	return (gemma4_audio_frames(samples) + 3) / 4
+	return (gemma4_audio_frames(samples) + gemma4_audio_frames_per_row - 1) / gemma4_audio_frames_per_row
 }
 
-fn (filters &Gemma4AudioMel) log_mel(samples []f32, frames int) []f32 {
+fn (filters &Gemma4AudioMel) log_mel(samples []f32, frames int, first_offset int) []f32 {
 	mut mel := []f32{len: frames * filters.bins}
 	// Batch the spectral projections to bound the temporary buffers on long clips.
 	for start := 0; start < frames; start += 128 {
 		count := math.min(128, frames - start)
 		mut framed := []f32{len: count * gemma4_audio_window}
 		for i in 0 .. count {
-			offset := (start + i) * gemma4_audio_hop - gemma4_audio_window / 2
+			offset := first_offset + (start + i) * gemma4_audio_hop
 			first := math.max(0, offset)
 			last := math.min(samples.len, offset + gemma4_audio_window)
 			copy(mut framed[i * gemma4_audio_window + first - offset..], samples[first..last])

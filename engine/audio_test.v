@@ -6,6 +6,38 @@ import json2
 import math
 import os
 
+fn test_audio_stream_waits_for_a_complete_window_and_drains_once() ! {
+	assert gemma4_audio_stream_frames(160) == 0
+	assert gemma4_audio_stream_frames(161) == 1
+	assert gemma4_audio_stream_frames(640) == 3
+	assert gemma4_audio_stream_frames(641) == 4
+	assert gemma4_audio_stream_frames(7680) == 47
+	assert gemma4_audio_stream_frames(7681) == 48
+	unused := ClippedProjection{ weight: &WeightMatrix{} }
+	encoder := Gemma4Audio{ input: unused, output: unused }
+	mut stream := AudioStream{
+		encoder:    encoder
+		projector:  &AudioProjector{ encoder: encoder }
+		step_size:  gemma4_audio_step_frames
+		delimiters: MediaDelimiters{ begin: 21, end: 22 }
+		begin_row:  [f32(1)]
+		end_row:    [f32(2)]
+	}
+	stream.push([f32(0)])!
+	pause := stream.flush(false)!
+	assert pause == 0
+	empty := stream.step()!
+	assert empty.row_count() == 0 && !empty.eof
+	finish := stream.flush(true)!
+	assert finish == 0
+	final := stream.step()!
+	assert final.begin_token == ?int(21) && final.end_token == ?int(22)
+	assert final.rows() == [[f32(1)], [f32(2)]] && !final.eof
+	assert stream.encoded_rows() == 0
+	eof := stream.step()!
+	assert eof.eof && eof.row_count() == 0
+}
+
 struct WavDecoderCase {
 	name    string
 	wav     string
@@ -125,7 +157,7 @@ fn test_gemma4_audio_uses_semicausal_frames_and_two_stride_two_convolutions() {
 	assert gemma4_audio_segment_rows(gemma4_audio_segment) == 750
 	filters := new_gemma4_audio_mel(128)
 	silence := []f32{len: 161}
-	mel := filters.log_mel(silence, gemma4_audio_frames(silence.len))
+	mel := filters.log_mel(silence, gemma4_audio_frames(silence.len), -gemma4_audio_window / 2)
 	assert mel.len == 128
 	assert mel.all(math.abs(it - math.logf(0.001)) < 0.000001)
 }

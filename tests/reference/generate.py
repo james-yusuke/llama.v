@@ -377,6 +377,41 @@ def write_embeddinggemma2_audio_reference(probe, models, directory, parser):
                                                         encoding="utf-8")
 
 
+def write_embeddinggemma2_audio_stream_reference(probe, models, directory, parser):
+    for name, expected in EMBEDDING_GEMMA2_AUDIO_FILES.items():
+        if digest(models / name) != expected:
+            parser.error(f"unexpected SHA-256 for {models / name}")
+    model, projector, speech = EMBEDDING_GEMMA2_AUDIO_FILES
+    with wave.open(str(models / speech)) as wav:
+        count = wav.getnframes()
+        samples = struct.unpack(f"<{count}h", wav.readframes(count))
+    pcm = Path(directory) / "stream-pcm.f32"
+    cases = []
+    for name, sample_count, packet, pause, step_ms, first_row in [
+        ("speech", count, 2171, 3, 320, 0),
+        ("segment-reset", 482571, 160003, -1, 640, 749),
+        ("empty", 0, 2171, -1, 320, 0),
+    ]:
+        pcm.write_bytes(struct.pack(f"={sample_count}f", *(samples[i % count] / 32768 for i in range(sample_count))))
+        result = subprocess.run([probe, models / model, models / projector, pcm, str(packet),
+                                 str(pause), str(step_ms)], check=True, capture_output=True)
+        metadata = re.search(rb"^stream-metadata (\d+) (\d+) (\d+)$", result.stderr, re.M)
+        width, begin, end = map(int, metadata.groups())
+        steps = [dict(rows=int(rows), encoded=int(encoded), flushed=int(flushed))
+                 for rows, encoded, flushed in re.findall(rb"^stream-observation (-?\d+) (\d+) (\d+)$",
+                                                          result.stderr, re.M)]
+        assert len(steps) == (sample_count + packet - 1) // packet + 2
+        assert len(result.stdout) == sum(max(step["rows"], 0) for step in steps) * width * 4
+        data = result.stdout[first_row * width * 4:]
+        rows_file = HERE / f"embeddinggemma2-audio-stream-{name}.f32"
+        rows_file.write_bytes(data)
+        cases.append(dict(name=name, samples=sample_count, packet=packet, pause=pause, step_ms=step_ms,
+                          width=width, begin=begin, end=end, first_row=first_row, rows_file=rows_file.name,
+                          rows_sha256=digest(rows_file), steps=steps))
+    payload = dict(reference=REFERENCE, sha256=EMBEDDING_GEMMA2_AUDIO_FILES, cases=cases)
+    (HERE / "embeddinggemma2-audio-stream.json").write_text(json.dumps(payload, indent=2) + "\n", encoding="utf-8")
+
+
 def write_embeddinggemma2_mixed_reference(probe, models, parser):
     for name, expected in EMBEDDING_GEMMA2_MIXED_FILES.items():
         if digest(models / name) != expected:
@@ -538,7 +573,7 @@ def main():
                                                                       "auxiliary-tensors", "affine-quants",
                                                                       "json-schema", "vision", "qwen3vl-vision", "embeddinggemma2-vision",
                                                                       "embeddinggemma2-audio", "embeddinggemma2-mixed",
-                                                                      "embeddinggemma2-video", "audio",
+                                                                      "embeddinggemma2-video", "embeddinggemma2-audio-stream", "audio",
                                                                       "audio-resampled", "audio-adpcm", "audio-mp3",
                                                                       "audio-mpeg", "wav", "flac", "mp3", "mpeg"]
                         + list(CACHE_CASES),
@@ -560,6 +595,11 @@ def main():
             write_audio_decoder_references(args.checkout, directory, audio_formats)
         audio_cases = [name for name in ("audio", "audio-resampled", "audio-adpcm", "audio-mp3", "audio-mpeg")
                        if not args.case or name in args.case]
+        if "embeddinggemma2-audio-stream" in (args.case or []):
+            stream_probe = Path(directory) / "audio_stream_probe"
+            build_probe(args.checkout, libraries, "audio_stream_probe.c", stream_probe,
+                        link=("-I", args.checkout / "tools/mtmd", "-l", "mtmd"))
+            write_embeddinggemma2_audio_stream_reference(stream_probe, args.models, directory, parser)
         media_cases = {"vision", "qwen3vl-vision", "embeddinggemma2-vision", "embeddinggemma2-audio",
                        "embeddinggemma2-mixed"}
         if audio_cases or not args.case or media_cases.intersection(args.case) or "embeddinggemma2-video" in args.case:

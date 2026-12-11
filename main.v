@@ -13,6 +13,7 @@ const usage = 'Usage: llama-v -m MODEL.gguf [options]
       --mmproj PATH      Vision and/or audio projector GGUF
       --image PATH       Load an image for a <__media__> prompt marker (repeatable)
       --audio PATH       Load a WAV, FLAC, or MPEG audio clip for a <__media__> marker (repeatable)
+      --audio-stream     Project audio files in streaming batches (EmbeddingGemma 2)
       --video PATH       Load sampled video frames for a <__media__> marker (repeatable, requires --embedding)
       --video-fps FPS    Sample video at this rate (default: 4, non-positive: source rate)
       --video-timestamp-interval-ms N  Timestamp interval (default: 5000, non-positive: disabled)
@@ -81,6 +82,7 @@ mut:
 	mmproj         string
 	media          []MediaFile
 	video_options  CliVideoOptions
+	audio_stream   bool
 	predict        ?int
 	context        int
 	sampling       engine.SamplerOptions
@@ -139,6 +141,7 @@ fn parse_options(args []string) !Options {
 			'--thinking' { opts.thinking = true }
 			'--until-answer' { opts.until_answer = true }
 			'--embedding', '--embeddings' { opts.embedding = true }
+			'--audio-stream' { opts.audio_stream = true }
 			'--control-vector-layer-range' {
 				if i + 2 >= args.len {
 					return error('${arg} requires START and END')
@@ -352,6 +355,9 @@ fn parse_options(args []string) !Options {
 	if !opts.embedding && opts.media.any(it.kind == .video) {
 		return error('--video requires --embedding')
 	}
+	if opts.audio_stream && (!opts.embedding || !opts.media.any(it.kind == .audio)) {
+		return error('--audio-stream requires --embedding and --audio')
+	}
 	has_media := opts.media.len > 0
 	if has_media != (opts.mmproj != '') {
 		return error('pair --mmproj with --image, --audio or --video')
@@ -417,7 +423,9 @@ fn run(opts Options) ! {
 		embedding_options := engine.EmbeddingOptions{ ...opts.embed_options, loras: loras, control_vector: control_vector }
 		rows := if opts.media.len > 0 {
 			prompt := prepare_cli_embedding_prompt(mut model, opts.prompt, opts.mmproj, opts.media,
-				context, opts.video_options)!
+				context, opts.video_options,
+				stream: opts.audio_stream
+			)!
 			model.embed_media_prompt(prompt, embedding_options)!
 		} else {
 			tokens := model.tokenize(opts.prompt, context)!

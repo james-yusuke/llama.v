@@ -263,6 +263,10 @@ printf '%s  %s\n' '0531309472a6bc6f4b146c3736eee7795ec9db1903c25490d3c937490cef6
   --audio speech.wav -c 1024 -p '録音したスピーチ'
 ```
 
+`--audio-stream` を加えると、音声ファイルの射影を分割して行います。
+最終バッチとプロンプト全体の処理が終わると、CLI が埋め込みベクトルを JSON で返します。
+[固定版との比較](../docs/engine-parity.md#embeddinggemma-2-audio-streaming)
+
 画像・音声・文章を混ぜるときは、ファイルごとに `<__media__>` を置きます。
 マーカーはコマンドで `--image` と `--audio` を指定した順に対応します。
 マーカーを省くと、指定順にファイルが文章の前に入ります。

@@ -264,6 +264,10 @@ For audio, use a local WAV, FLAC, or MPEG audio file.
   --audio speech.wav -c 1024 -p 'recorded speech'
 ```
 
+Add `--audio-stream` to encode the file in successive batches. The CLI
+prints the pooled JSON vector when the final batch and the rest of the
+prompt have been processed. [Streaming comparison](../docs/engine-parity.md#embeddinggemma-2-audio-streaming)
+
 To combine images, audio and text, supply one `<__media__>` marker per file.
 The markers follow the command-line order of `--image` and `--audio`. If the
 prompt has no markers, the files are placed before the text.

@@ -21,7 +21,7 @@ fn prompt_with_media_markers(text string, count int) string {
 	}
 }
 
-fn prepare_cli_embedding_prompt(mut model engine.Model, text string, mmproj string, files []MediaFile, context int, video_options CliVideoOptions) !engine.MediaPrompt {
+fn prepare_cli_embedding_prompt(mut model engine.Model, text string, mmproj string, files []MediaFile, context int, video_options CliVideoOptions, audio_options CliAudioOptions) !engine.MediaPrompt {
 	if model.architecture() != 'gemma-embedding2' {
 		return error('multimodal embeddings require an EmbeddingGemma 2 model')
 	}
@@ -29,11 +29,11 @@ fn prepare_cli_embedding_prompt(mut model engine.Model, text string, mmproj stri
 	if prompt.count(engine.media_marker) != files.len {
 		return error('media prompt requires one <__media__> marker per --image, --audio or --video input')
 	}
-	inputs := project_cli_media(mut model, mmproj, files, context, video_options)!
+	inputs := project_cli_media(mut model, mmproj, files, context, video_options, audio_options)!
 	return model.prepare_media_prompt(prompt, inputs, context)
 }
 
-fn project_cli_media(mut model engine.Model, mmproj string, files []MediaFile, context int, video_options CliVideoOptions) ![]engine.MediaInput {
+fn project_cli_media(mut model engine.Model, mmproj string, files []MediaFile, context int, video_options CliVideoOptions, audio_options CliAudioOptions) ![]engine.MediaInput {
 	audio_paths := files.filter(it.kind == .audio).map(it.path)
 	// Release each projector before loading the next so their weight budgets do not overlap.
 	visual := project_cli_visual_media(mut model, mmproj, files.filter(it.kind != .audio),
@@ -42,7 +42,7 @@ fn project_cli_media(mut model engine.Model, mmproj string, files []MediaFile, c
 	for input in visual {
 		remaining -= input.row_count()
 	}
-	audio := project_cli_audio(mut model, mmproj, audio_paths, remaining)!
+	audio := project_cli_audio(mut model, mmproj, audio_paths, remaining, audio_options)!
 
 	mut inputs := []engine.MediaInput{cap: files.len}
 	mut visual_index := 0

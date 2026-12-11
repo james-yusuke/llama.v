@@ -87,6 +87,8 @@ Pass them to `projector.encode` after `model.open_audio_projector`, then use
 EmbeddingGemma 300M and EmbeddingGemma 2 support text embeddings through `--embedding` and `Model.embed`. Both use bidirectional attention and return a 768-dimensional vector with default mean pooling.
 EmbeddingGemma 2 embeds text, images and audio in one prompt. Combine `--embedding` and `--mmproj` with `--image` and `--audio` in the order of the `<__media__>` markers. V callers can use `Model.prepare_media_prompt` with a sequence of `MediaInput` values and pass the result to `Model.embed_media_prompt`. [Downloads and examples](models/README.md#download-and-run)
 
+Add `--audio-stream` to project audio files in batches before pooling the final embedding. For live PCM input in V, call `Model.open_audio_stream`, then use `push` and `step` as mono 16 kHz samples arrive. Use `flush(false)` at a pause or `flush(true)` at the end, then call `step` again. [Streaming comparison](docs/engine-parity.md#embeddinggemma-2-audio-streaming)
+
 With FFmpeg and FFprobe installed, supply `--video FILE` for a sampled video in the same prompt. V clients can also build a `VideoEmbedding` from projected frames with `new_video_embedding`. [Video example](models/README.md#download-and-run)
 
 ## Speculative decoding

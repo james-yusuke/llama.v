@@ -1,9 +1,15 @@
 module main
 
 import engine
+import math
 import os
 
 const encoded_audio_limit = 64 * 1024 * 1024
+
+@[params]
+struct CliAudioOptions {
+	stream bool
+}
 
 fn audio_prompt_text(text string, count int) string {
 	if text.contains(engine.media_marker) || text.starts_with('<|im_start|>') {
@@ -32,9 +38,21 @@ fn prepare_cli_audio_prompt(mut model engine.Model, text string, mmproj string, 
 	return model.prepare_audio_prompt(text, audio, context)
 }
 
-fn project_cli_audio(mut model engine.Model, mmproj string, paths []string, max_rows int) ![]engine.AudioEmbedding {
+fn project_cli_audio(mut model engine.Model, mmproj string, paths []string, max_rows int, options CliAudioOptions) ![]engine.AudioEmbedding {
 	if paths.len == 0 {
 		return []engine.AudioEmbedding{}
+	}
+	if options.stream {
+		mut inputs := []engine.AudioEmbedding{cap: paths.len}
+		mut remaining := max_rows
+		for path in paths {
+			audio := project_cli_audio_stream(mut model, mmproj, path, remaining) or {
+				return error('audio ${path}: ${err}')
+			}
+			remaining -= audio.row_count()
+			inputs << audio
+		}
+		return inputs
 	}
 	mut projector := model.open_audio_projector(mmproj)!
 	defer { projector.close() }
@@ -47,4 +65,29 @@ fn project_cli_audio(mut model engine.Model, mmproj string, paths []string, max_
 		inputs << audio
 	}
 	return inputs
+}
+
+fn project_cli_audio_stream(mut model engine.Model, mmproj string, path string, max_rows int) !engine.AudioEmbedding {
+	if max_rows < 1 {
+		return error('audio exceeds remaining context positions')
+	}
+	pcm := load_cli_audio(path)!
+	mut stream := model.open_audio_stream(mmproj)!
+	defer { stream.close() }
+	// A regular 480 ms encoder batch plus one sample for the initial window.
+	packet_samples := 7681
+	mut audio := stream.step()!.audio
+	for start := 0; start < pcm.len; start += packet_samples {
+		end := math.min(start + packet_samples, pcm.len)
+		stream.push(pcm[start..end])!
+		audio.append(stream.step()!.audio)
+		if audio.row_count() > max_rows {
+			return error('audio exceeds remaining context positions')
+		}
+	}
+	if stream.flush(true)! > max_rows {
+		return error('audio exceeds remaining context positions')
+	}
+	audio.append(stream.step()!.audio)
+	return audio
 }

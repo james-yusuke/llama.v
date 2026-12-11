@@ -70,6 +70,26 @@ struct Gemma4AudioDepthwise {
 	post   []f32
 }
 
+struct Gemma4AudioState {
+mut:
+	conv_rows [][]f32
+	layers    []Gemma4AudioLayerState
+}
+
+struct Gemma4AudioLayerState {
+mut:
+	keys   [][]f32
+	values [][]f32
+	gates  [][]f32
+}
+
+fn (encoder &Gemma4Audio) new_state() Gemma4AudioState {
+	return Gemma4AudioState{
+		conv_rows: [][]f32{len: encoder.convolutions.len}
+		layers:    []Gemma4AudioLayerState{len: encoder.layers.len}
+	}
+}
+
 fn read_gemma4_audio_shape(g &Gguf) !Gemma4AudioShape {
 	if g.value[string]('general.architecture')! != 'clip' || !g.value[bool]('clip.has_audio_encoder')! {
 		return error('expected a Gemma 4 audio projector GGUF')
@@ -265,21 +285,26 @@ fn (encoder &Gemma4Audio) encode(samples []f32, max_rows int, mut backend Projec
 
 fn (encoder &Gemma4Audio) encode_segment(samples []f32, mut backend ProjectorHandle) ![][]f32 {
 	frames := gemma4_audio_frames(samples.len)
-	mel := encoder.filters.log_mel(samples, frames)
+	mut state := encoder.new_state()
+	return encoder.encode_frames(samples, frames, -gemma4_audio_window / 2, mut state, mut backend)
+}
+
+fn (encoder &Gemma4Audio) encode_frames(samples []f32, frames int, first_offset int, mut state Gemma4AudioState, mut backend ProjectorHandle) ![][]f32 {
+	mel := encoder.filters.log_mel(samples, frames, first_offset)
 	if mel.any(math.is_inf(it, 0) || math.is_nan(it)) {
 		return error('audio samples produced a non-finite log-mel spectrogram')
 	}
 	mut grid := AudioGrid{ width: encoder.filters.bins, height: frames, channels: 1, data: mel }
-	for layer in encoder.convolutions {
-		grid = layer.encode(grid)
+	for i, layer in encoder.convolutions {
+		grid, state.conv_rows[i] = layer.encode(grid, state.conv_rows[i])
 	}
 	stride := grid.width * grid.channels
 	mut hidden := [][]f32{cap: grid.height}
 	for t in 0 .. grid.height {
 		hidden << encoder.input.project(grid.data[t * stride..(t + 1) * stride], mut backend)!
 	}
-	for layer in encoder.layers {
-		layer.encode(mut hidden, encoder.relative, mut backend)!
+	for i, layer in encoder.layers {
+		layer.encode(mut hidden, encoder.relative, mut state.layers[i], mut backend)!
 	}
 	for i, value in hidden {
 		row := if projection := encoder.encoder_out {
@@ -297,10 +322,11 @@ fn (encoder &Gemma4Audio) encode_segment(samples []f32, mut backend ProjectorHan
 	return hidden
 }
 
-fn (conv &Gemma4AudioConv) encode(grid AudioGrid) AudioGrid {
+fn (conv &Gemma4AudioConv) encode(grid AudioGrid, previous []f32) (AudioGrid, []f32) {
 	width := (grid.width + 1) / 2
 	height := (grid.height + 1) / 2
 	patch_size := conv.weight.cols
+	// Keep the already rounded input row for the next packet's first kernel window.
 	input := if conv.weight.kind == .bf16 {
 		grid.data.map(bfloat16_activation(it))
 	} else {
@@ -312,7 +338,7 @@ fn (conv &Gemma4AudioConv) encode(grid AudioGrid) AudioGrid {
 	batch_rows := math.max(1, (1024 * 1024) / (width * patch_size))
 	for start := 0; start < height; start += batch_rows {
 		count := math.min(batch_rows, height - start)
-		patches := audio_conv_patches(input, grid, width, start, count, patch_size)
+		patches := audio_conv_patches(input, previous, grid, width, start, count, patch_size)
 		mut output := unsafe { data[start * width * channels..(start + count) * width * channels] }
 		blas.sgemm(.no_trans, .trans, width * count, channels, patch_size, 1, patches,
 			patch_size, conv.weight.dense.data.data, patch_size, 0, mut output, channels)
@@ -327,7 +353,7 @@ fn (conv &Gemma4AudioConv) encode(grid AudioGrid) AudioGrid {
 			row[i] = math.max(f32(0), value)
 		}
 	}
-	return AudioGrid{ width: width, height: height, channels: channels, data: data }
+	return AudioGrid{ width: width, height: height, channels: channels, data: data }, input[input.len - grid.width * grid.channels..].clone()
 }
 
 fn gemma4_audio_norm(row []f32, weight []f32) []f32 {
@@ -354,10 +380,10 @@ fn (ffn &Gemma4AudioFfn) encode(mut rows [][]f32, mut backend ProjectorHandle) !
 	}
 }
 
-fn (layer &Gemma4AudioLayer) encode(mut rows [][]f32, relative [][]f32, mut backend ProjectorHandle) ! {
+fn (layer &Gemma4AudioLayer) encode(mut rows [][]f32, relative [][]f32, mut state Gemma4AudioLayerState, mut backend ProjectorHandle) ! {
 	layer.first.encode(mut rows, mut backend)!
-	layer.attention.encode(mut rows, relative, mut backend)!
-	layer.conv.encode(mut rows, mut backend)!
+	layer.attention.encode(mut rows, relative, mut state, mut backend)!
+	layer.conv.encode(mut rows, mut state, mut backend)!
 	layer.second.encode(mut rows, mut backend)!
 	if layer.norm.len != 0 {
 		for i, row in rows {
@@ -366,15 +392,18 @@ fn (layer &Gemma4AudioLayer) encode(mut rows [][]f32, relative [][]f32, mut back
 	}
 }
 
-fn (attention &Gemma4AudioAttention) encode(mut rows [][]f32, relative [][]f32, mut backend ProjectorHandle) ! {
+fn (attention &Gemma4AudioAttention) encode(mut rows [][]f32, relative [][]f32, mut state Gemma4AudioLayerState, mut backend ProjectorHandle) ! {
 	width := rows[0].len
 	head_width := width / attention.heads
 	log2 := math.logf(2)
 	q_scale := (1.0 / math.sqrtf(f32(head_width))) / log2
 	k_scale := math.logf(1 + f32(math.e)) / log2
 	mut queries := [][]f32{cap: rows.len}
-	mut keys := [][]f32{cap: rows.len}
-	mut values := [][]f32{cap: rows.len}
+	history := state.keys.len
+	mut keys := [][]f32{cap: history + rows.len}
+	mut values := [][]f32{cap: history + rows.len}
+	keys << state.keys
+	values << state.values
 	for row in rows {
 		input := gemma4_audio_norm(row, attention.norm)
 		mut query := attention.q.project(input, mut backend)!
@@ -391,7 +420,8 @@ fn (attention &Gemma4AudioAttention) encode(mut rows [][]f32, relative [][]f32, 
 			positions << projection.project(position, mut backend)!
 		}
 	}
-	for t, query in queries {
+	for i, query in queries {
+		t := history + i
 		start := math.max(0, t + 1 - gemma4_audio_history)
 		mut result := []f32{len: width}
 		mut scores := []f32{len: t + 1 - start}
@@ -413,8 +443,11 @@ fn (attention &Gemma4AudioAttention) encode(mut rows [][]f32, relative [][]f32, 
 			}
 		}
 		out := attention.out.project(result, mut backend)!
-		float32.axpy_unitary(1, gemma4_audio_norm(out, attention.post), mut rows[t])
+		float32.axpy_unitary(1, gemma4_audio_norm(out, attention.post), mut rows[i])
 	}
+	keep := math.max(0, keys.len - gemma4_audio_history)
+	state.keys = keys[keep..].clone()
+	state.values = values[keep..].clone()
 }
 
 fn scale_gemma4_audio_heads(mut row []f32, scale f32, per_dim []f32, width int) {
@@ -429,10 +462,12 @@ fn scale_gemma4_audio_heads(mut row []f32, scale f32, per_dim []f32, width int) 
 	}
 }
 
-fn (conv &Gemma4AudioDepthwise) encode(mut rows [][]f32, mut backend ProjectorHandle) ! {
+fn (conv &Gemma4AudioDepthwise) encode(mut rows [][]f32, mut state Gemma4AudioLayerState, mut backend ProjectorHandle) ! {
 	width := rows[0].len
 	size := conv.kernel.cols
-	mut gates := [][]f32{cap: rows.len}
+	history := state.gates.len
+	mut gates := [][]f32{cap: history + rows.len}
+	gates << state.gates
 	for row in rows {
 		projection := conv.first.project(gemma4_audio_norm(row, conv.norm), mut backend)!
 		mut gated := []f32{len: width}
@@ -442,7 +477,8 @@ fn (conv &Gemma4AudioDepthwise) encode(mut rows [][]f32, mut backend ProjectorHa
 		gates << gated
 	}
 	weights := conv.kernel.dense.data.data
-	for t in 0 .. rows.len {
+	for row in 0 .. rows.len {
+		t := history + row
 		mut window := []f32{len: width}
 		for tap in math.max(0, size - 1 - t) .. size {
 			input := gates[t + tap + 1 - size]
@@ -451,11 +487,12 @@ fn (conv &Gemma4AudioDepthwise) encode(mut rows [][]f32, mut backend ProjectorHa
 			}
 		}
 		add_bias(mut window, conv.bias)
-		mut state := gemma4_audio_norm(window, conv.post)
-		for i, value in state {
-			state[i] = gemma4_audio_silu(value)
+		mut activated := gemma4_audio_norm(window, conv.post)
+		for i, value in activated {
+			activated[i] = gemma4_audio_silu(value)
 		}
-		out := conv.last.project(state, mut backend)!
-		float32.axpy_unitary(1, out, mut rows[t])
+		out := conv.last.project(activated, mut backend)!
+		float32.axpy_unitary(1, out, mut rows[row])
 	}
+	state.gates = gates[math.max(0, gates.len + 1 - size)..].clone()
 }

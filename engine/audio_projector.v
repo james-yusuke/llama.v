@@ -32,6 +32,7 @@ struct AudioGrid {
 // AudioEmbedding holds the projected rows for one audio clip.
 @[noinit]
 pub struct AudioEmbedding {
+mut:
 	rows [][]f32
 }
 
@@ -41,6 +42,11 @@ pub fn (audio &AudioEmbedding) rows() [][]f32 {
 
 pub fn (audio &AudioEmbedding) row_count() int {
 	return audio.rows.len
+}
+
+// append adds rows from another batch produced by the same audio projector.
+pub fn (mut audio AudioEmbedding) append(batch AudioEmbedding) {
+	audio.rows << batch.rows
 }
 
 struct QwenAudioEncoder {
@@ -109,6 +115,10 @@ pub fn open_audio_projector(path string, options ModelOptions) !&AudioProjector 
 pub fn (mut model Model) open_audio_projector(path string) !&AudioProjector {
 	model.lifecycle.lock()
 	defer { model.lifecycle.unlock() }
+	return model.open_audio_projector_locked(path)
+}
+
+fn (model &Model) open_audio_projector_locked(path string) !&AudioProjector {
 	if model.closed || model.arch !in ['qwen3vl', 'gemma-embedding2'] {
 		return error('audio prompts require an open audio-capable model')
 	}
@@ -318,7 +328,7 @@ fn (conv AudioConv) encode(grid AudioGrid) AudioGrid {
 	} else {
 		grid.data.map(half_to_float(float_to_half(it)))
 	}
-	patches := audio_conv_patches(input, grid, width, 0, height, patch_size)
+	patches := audio_conv_patches(input, [], grid, width, 0, height, patch_size)
 	channels := conv.weights.rows
 	mut data := []f32{len: width * height * channels}
 	blas.sgemm(.no_trans, .trans, width * height, channels, patch_size, 1, patches, patch_size,
@@ -329,27 +339,29 @@ fn (conv AudioConv) encode(grid AudioGrid) AudioGrid {
 	return AudioGrid{ width: width, height: height, channels: channels, data: data }
 }
 
-// 3x3 stride-2 convolution patches, with one zero-padded cell on each border.
+// 3x3 stride-2 convolution patches. A cached row can replace the top padding.
 @[direct_array_access]
-fn audio_conv_patches(input []f32, grid AudioGrid, width int, start int, height int, stride int) []f32 {
+fn audio_conv_patches(input []f32, previous []f32, grid AudioGrid, width int, start int, height int, stride int) []f32 {
 	mut patches := []f32{len: width * height * stride}
 	for y in 0 .. height {
 		for x in 0 .. width {
 			patch_start := (y * width + x) * stride
 			for dy in 0 .. 3 {
 				source_y := 2 * (start + y) + dy - 1
-				if source_y < 0 || source_y >= grid.height {
+				if (source_y < 0 && previous.len == 0) || source_y >= grid.height {
 					continue
 				}
+				source := if source_y < 0 { previous } else { input }
+				row_start := math.max(0, source_y) * grid.width
 				for dx in 0 .. 3 {
 					source_x := 2 * x + dx - 1
 					if source_x < 0 || source_x >= grid.width {
 						continue
 					}
-					pixel := (source_y * grid.width + source_x) * grid.channels
+					pixel := (row_start + source_x) * grid.channels
 					dest := patch_start + dy * 3 + dx
 					for channel in 0 .. grid.channels {
-						patches[dest + channel * 9] = input[pixel + channel]
+						patches[dest + channel * 9] = source[pixel + channel]
 					}
 				}
 			}

@@ -23,7 +23,8 @@ MODEL_EVIDENCE = {
                         "[Image embeddings](../tests/reference/embeddinggemma2-vision.json), "
                         "[Audio embeddings](../tests/reference/embeddinggemma2-audio.json), "
                         "[Mixed image, audio and text](../tests/reference/embeddinggemma2-mixed.json), "
-                        "[Video embeddings](../tests/reference/embeddinggemma2-video.json). Audio streaming pending.",
+                        "[Video embeddings](../tests/reference/embeddinggemma2-video.json), "
+                        "[Gemma 4 audio streaming](../tests/reference/embeddinggemma2-audio-stream.json)",
     "gemma2": "[Gemma 2 2B Instruct Q4_0](../tests/reference/gemma2-2b.json), "
               "[Gemma 2 local attention replay](../tests/reference/gemma2-2b-swa8.json)",
     "gemma3": "[Gemma 3 270M Q8_0](../tests/reference/gemma3-270m.json), "

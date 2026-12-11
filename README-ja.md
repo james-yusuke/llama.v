@@ -88,6 +88,8 @@ V API では `engine.decode_audio` でモノラル 16 kHz のサンプルを得�
 EmbeddingGemma 300M と EmbeddingGemma 2 は、CLI の `--embedding` と V API の `Model.embed` でテキストの埋め込みを生成できます。どちらも双方向アテンションを使い、既定の平均プーリングで768次元のベクトルを返します。
 EmbeddingGemma 2 は文章・画像・音声をまとめて埋め込みにできます。CLI では `--embedding` と `--mmproj` を指定し、`<__media__>` マーカーの順に `--image` と `--audio` を並べます。V API では `MediaInput` の配列を `Model.prepare_media_prompt` に渡し、得られたプロンプトを `Model.embed_media_prompt` で処理します。 [モデルの取得と実行例](models/README-ja.md#取得と実行)
 
+`--audio-stream` を加えると、音声ファイルを分割して射影してから埋め込みを返します。V API で逐次入力する場合は `Model.open_audio_stream` で開き、モノラル 16 kHz の PCM を `push` して `step` で射影行を受け取ります。途中で区切る場合は `flush(false)`、入力を終える場合は `flush(true)` を呼び、その後 `step` を実行します。 [固定版との比較](docs/engine-parity.md#embeddinggemma-2-audio-streaming)
+
 FFmpeg と FFprobe が使える環境では、`--video FILE` で動画のフレームも同じ入力に追加できます。V API では射影済みのフレームから `new_video_embedding` で `VideoEmbedding` を作成できます。 [動画の実行例](models/README-ja.md#取得と実行)
 
 ## 投機デコード

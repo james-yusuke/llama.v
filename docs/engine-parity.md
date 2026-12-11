@@ -32,7 +32,7 @@ to compare the inventory with a clean checkout of the baseline revision.
 | Sampling and constraints | Greedy and seeded CPU distribution, Mirostat v1/v2, adaptive-p, configurable order, logit bias, repeat/frequency/presence and DRY penalties, top-n-sigma, top-k, typical, top-p, min-p, XTC, infill, and static and dynamic temperature. GBNF constrains generated tokens eagerly or after a token or literal trigger. JSON Schema converts to the same GBNF engine. Pinned comparisons check sampler traces, grammar and schema masks, and EOG. | Port backend sampling and regular-expression grammar triggers. Expand schema comparison to regex edge cases, one-sided integer limits, numeric constant spellings, overlapping `allOf` properties and further vocabularies. |
 | Adapters and embeddings | GGUF LoRA with token embedding, dense and routed expert weights, adapter switching with a populated cache, and aLoRA invocation matching. GGUF control vectors support scales, inclusive layer ranges and switching on an existing cache. Causal models and both bidirectional EmbeddingGemma text encoders support per-token output and mean, CLS and last-token pooling. | Check adapters across more model architectures and port the remaining encoders and reranker pooling. |
 | Speculative decoding | Separate GGUF models propose greedy or probabilistic tokens. Token history proposals support `ngram-simple`, `ngram-map-k`, `ngram-map-k4v`, shared-index `ngram-mod`, and `ngram-cache` with pinned-format file persistence. Tests compare proposals, rejection, EOG, grammar and continuation after cache rollback. | Port model-specific draft architectures and compare their acceptance, rollback, and logits. |
-| Image and audio inference | TinyGemma3 uses Gemma 3 SigLIP image projection. Qwen3-VL-2B uses spatial M-RoPE and three DeepStack projections. EmbeddingGemma 2 embeds mixed image, audio, video and text prompts using the Gemma 4 projectors. Qwen3-ASR-0.6B transcribes WAV, native FLAC, and MPEG Audio Layers I–III. Reference tests check projected rows, text IDs, positions, EOG, and either fixed-sequence logits or pooled embeddings. | Verify larger checkpoints, port temporal video layouts and soundtracks for other model families, streaming audio and the remaining media architectures and input formats, and verify draft-model decoding with multimodal inputs. [Multimodal support](https://github.com/ggml-org/llama.cpp/blob/v1.1.1/docs/multimodal.md) |
+| Image and audio inference | TinyGemma3 uses Gemma 3 SigLIP image projection. Qwen3-VL-2B uses spatial M-RoPE and three DeepStack projections. EmbeddingGemma 2 embeds mixed image, audio, video and text prompts using the Gemma 4 projectors and supports incremental audio projection. Qwen3-ASR-0.6B transcribes WAV, native FLAC, and MPEG Audio Layers I–III. Reference tests check projected rows, text IDs, positions, EOG, and either fixed-sequence logits or pooled embeddings. | Verify larger checkpoints, port temporal video layouts and soundtracks for other model families, port the other streaming audio and media architectures and input formats, and verify draft-model decoding with multimodal inputs. [Multimodal support](https://github.com/ggml-org/llama.cpp/blob/v1.1.1/docs/multimodal.md) |
 
 ## Backend verification
 
@@ -474,6 +474,42 @@ python3 tests/reference/generate.py "$reference/upstream" "$reference/build" --m
   --case embeddinggemma2-audio
 LLAMA_V_EMBEDDING_GEMMA2_AUDIO_MODELS=models v -prod test media_cli_test.v
 LLAMA_V_EMBEDDING_GEMMA2_AUDIO_MODELS=models LLAMA_V_EMBEDDING_GEMMA2_AUDIO_BACKEND=metal \
+  v -prod -d metal test media_cli_test.v
+```
+
+### EmbeddingGemma 2 audio streaming
+
+`Model.open_audio_stream` opens an independent Gemma 4 audio encoder stream.
+Push finite mono 16 kHz PCM and call `step` to collect projected rows. The
+default step interval of 320 ms rounds up to a 480 ms attention block.
+`flush(false)` queues complete rows at a pause. `flush(true)` ends input and
+allows a partial row. The stream emits the start and end delimiter token
+IDs and their raw embedding rows once. Its encoder state resets at every
+30-second boundary. Collect the `AudioEmbedding` batches with `append` for
+use in a media prompt. The CLI's `--audio-stream` takes files and pools
+after processing the prompt. [Pinned streaming API](https://github.com/ggml-org/llama.cpp/blob/1579b02545274244eb159d204218d8dfab37baf0/tools/mtmd/mtmd.h)
+
+The pinned replay checks the emitted row count at every step, the flush
+targets, both delimiter IDs, and EOF. It compares all 277 projected and
+delimiter rows for the speech input, seven rows from the 30-second boundary
+through EOF for repeated speech, and both delimiter rows for empty input.
+[Reference fixture](../tests/reference/embeddinggemma2-audio-stream.json)
+
+| Backend on Apple M4 | Speech relative L2 | Segment boundary relative L2 |
+| --- | ---: | ---: |
+| CPU | 1.67% | 1.13% |
+| Vulkan (MoltenVK) | 2.01% | 1.24% |
+| Metal | 2.05% | 1.17% |
+| OpenCL | 1.65% | 1.08% |
+
+The empty input's delimiter embeddings matched exactly on all four backends.
+
+```sh
+reference=.build/port-reference
+python3 tests/reference/generate.py "$reference/upstream" "$reference/build" --models models \
+  --case embeddinggemma2-audio-stream
+LLAMA_V_EMBEDDING_GEMMA2_AUDIO_STREAM_MODELS=models v -prod test media_cli_test.v
+LLAMA_V_EMBEDDING_GEMMA2_AUDIO_STREAM_MODELS=models LLAMA_V_EMBEDDING_GEMMA2_AUDIO_STREAM_BACKEND=metal \
   v -prod -d metal test media_cli_test.v
 ```
 

@@ -82,6 +82,16 @@ fn test_embedding_media_flags_preserve_order_and_fill_missing_markers() ! {
 	assert prompt_with_media_markers(text, opts.media.len) == text
 }
 
+fn test_audio_stream_flag_requires_audio_embedding() ! {
+	base := ['-m', 'embeddinggemma-2.gguf', '--mmproj', 'mmproj.gguf', '--audio-stream']
+	for flags in [['--audio', 'speech.wav'], ['--embedding', '--image', 'cat.png']] {
+		if _ := parse_options([...base, ...flags]) {
+			assert false, 'accepted audio streaming without an audio embedding input'
+		}
+	}
+	assert parse_options([...base, '--embedding', '--audio', 'speech.wav'])!.audio_stream
+}
+
 fn test_video_options_and_display_geometry() ! {
 	opts := parse_options(['-m', 'e.gguf', '--embedding', '--mmproj', 'p.gguf', '--video', 'clip.mkv',
 		'--audio', 'speech.wav', '--video-fps', '2.5', '--video-timestamp-interval-ms', '0',
@@ -273,6 +283,123 @@ fn relative_embedding_error(actual []f32, expected []f32) f64 {
 		expected_squared += f64(value) * value
 	}
 	return math.sqrt(error_squared / expected_squared)
+}
+
+struct AudioStreamStepReference {
+	rows    int
+	encoded i64
+	flushed i64
+}
+
+struct AudioStreamCaseReference {
+	name        string
+	samples     int
+	packet      int
+	pause       int
+	step_ms     int
+	width       int
+	begin       int
+	end         int
+	first_row   int
+	rows_file   string
+	rows_sha256 string
+	steps       []AudioStreamStepReference
+}
+
+struct AudioStreamReference {
+	reference string
+	sha256    map[string]string
+	cases     []AudioStreamCaseReference
+}
+
+fn test_embeddinggemma2_audio_stream_matches_pinned_reference() ! {
+	model_directory := os.getenv('LLAMA_V_EMBEDDING_GEMMA2_AUDIO_STREAM_MODELS')
+	if model_directory == '' {
+		return
+	}
+	backend := engine.parse_backend(os.getenv_opt('LLAMA_V_EMBEDDING_GEMMA2_AUDIO_STREAM_BACKEND') or { 'cpu' })!
+	references := os.join_path(@VMODROOT, 'tests', 'reference')
+	fixture := json2.decode[AudioStreamReference](os.read_file(os.join_path(references,
+		'embeddinggemma2-audio-stream.json'))!)!
+	assert fixture.reference == '1579b02545274244eb159d204218d8dfab37baf0'
+	for name, hash in fixture.sha256 {
+		assert digest_media_file(os.join_path(model_directory, name))! == hash
+	}
+	mut model := engine.open_model(os.join_path(model_directory, 'embeddinggemma-2-Q8_0.gguf'),
+		backend: backend
+	)!
+	defer { model.close() or { panic(err) } }
+	pcm := load_cli_audio(os.join_path(model_directory, 'jfk.wav'))!
+	projector_path := os.join_path(model_directory, 'mmproj-embeddinggemma-2-Q8_0.gguf')
+	for spec in fixture.cases {
+		mut stream := model.open_audio_stream(projector_path, step_ms: spec.step_ms)!
+		check_audio_stream(mut stream, spec, pcm, references, backend) or {
+			stream.close()
+			return err
+		}
+		stream.close()
+	}
+}
+
+fn check_audio_stream(mut stream engine.AudioStream, spec AudioStreamCaseReference, pcm []f32, references string, backend engine.Backend) ! {
+	if _ := stream.push([f32(math.inf(1))]) {
+		assert false, 'accepted non-finite PCM'
+	}
+	mut selected := [][]f32{}
+	mut flushed := i64(0)
+	mut seen := 0
+	mut begin_count := 0
+	mut end_count := 0
+	for i, expected in spec.steps {
+		last_push := spec.steps.len - 2
+		if i < last_push {
+			start := i * spec.packet
+			length := math.min(spec.packet, spec.samples - start)
+			part := []f32{len: length, init: pcm[(start + index) % pcm.len]}
+			stream.push(part)!
+			if i == spec.pause {
+				flushed = stream.flush(false)!
+			}
+		} else if i == last_push {
+			flushed = stream.flush(true)!
+			if _ := stream.push([f32(0)]) {
+				assert false, 'accepted input after the final flush'
+			}
+			if _ := stream.flush(false) {
+				assert false, 'reopened a finished audio stream'
+			}
+		}
+		output := stream.step()!
+		assert output.eof == (expected.rows == -1)
+		assert output.row_count() == math.max(0, expected.rows)
+		assert stream.encoded_rows() == expected.encoded
+		assert flushed == expected.flushed
+		if token := output.begin_token {
+			assert token == spec.begin && seen == 0
+			begin_count++
+		}
+		if token := output.end_token {
+			assert token == spec.end && i == last_push
+			end_count++
+		}
+		if seen + output.row_count() > spec.first_row {
+			rows := output.rows()
+			selected << rows[math.max(0, spec.first_row - seen)..]
+		}
+		seen += output.row_count()
+	}
+	assert begin_count == 1 && end_count == 1
+	eof := stream.step()!
+	assert eof.eof
+	assert selected.len == seen - spec.first_row
+	difference := compare_media_rows(references, selected, MediaChunkReference{
+		rows:           selected.len
+		width:          spec.width
+		embedding_file: spec.rows_file
+		sha256:         spec.rows_sha256
+	})!
+	eprintln('stream ${spec.name} ${backend}: relative L2 ${difference.rms_ratio}')
+	assert difference.rms_ratio <= if spec.samples == 0 { f32(0) } else { f32(0.10) }
 }
 
 fn test_embeddinggemma2_audio_matches_pinned_reference() ! {
