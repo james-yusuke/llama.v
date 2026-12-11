@@ -38,6 +38,10 @@ AUDIO_FILES = {
     "mmproj-Qwen3-ASR-0.6B-Q8_0.gguf": "3b5e371a03e7d14bc1b5a66f38ff3c5eec3a99b3f96deb72b3814da9adafb16d",
     "jfk.wav": "59dfb9a4acb36fe2a2affc14bacbee2920ff435cb13cc314a08c13f66ba7860e",
 }
+ADPCM_AUDIO_FILES = {
+    "jfk-adpcm_ima_wav.wav": "d41e88236b103cc55b3915936bfcb82f16f06366cf7bdc8a7074d47eb730170f",
+    "jfk-adpcm_ms.wav": "3d4748fae65e9deb118525af2e1d12456212e8d392843474abed8046412f566e",
+}
 CASES = [
     ("stories", "stories260K.gguf", "270cba1bd5109f42d03350f60406024560464db173c0e387d91f0426d3bd256d",
      "Once upon a time", 32),
@@ -187,28 +191,33 @@ def write_vision_reference(probe, models, directory, parser):
     (HERE / "vision.json").write_text(json.dumps(payload, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
 
 
-def write_audio_reference(probe, models, directory, parser, resampled=False):
-    for name, expected in AUDIO_FILES.items():
+def write_audio_reference(probe, models, directory, parser, variant):
+    checksums = dict(AUDIO_FILES)
+    if variant == "audio-adpcm":
+        checksums.update(ADPCM_AUDIO_FILES)
+    for name, expected in checksums.items():
         if digest(models / name) != expected:
             parser.error(f"unexpected SHA-256 for {models / name}")
     model, projector, wav = AUDIO_FILES
     prompt = ("<|im_start|>system\n<|im_end|>\n<|im_start|>user\n<__media__><|im_end|>\n"
               "<|im_start|>assistant\n")
     context = 256
-    wav_path = models / wav
-    name = "jfk-48k" if resampled else "jfk"
-    checksums = dict(AUDIO_FILES)
-    if resampled:
-        wav_path = Path(directory) / f"{name}.wav"
+    tracks = [models / wav]
+    if variant == "audio-resampled":
+        wav_path = Path(directory) / "jfk-48k.wav"
         write_jfk_48k(models / wav, wav_path)
         checksums[wav_path.name] = digest(wav_path)
-    result = json.loads(subprocess.check_output([probe, models / model, models / projector,
-                                                 prompt, str(context), "64", wav_path]))
-    save_projected_rows(result, f"audio-{name}")
-    case = dict(name=name, prompt=prompt, context=context, audio=wav_path.name, **result)
-    payload = dict(reference=REFERENCE, sha256=checksums, cases=[case])
-    output = "audio-resampled.json" if resampled else "audio.json"
-    (HERE / output).write_text(json.dumps(payload, separators=(",", ":")) + "\n", encoding="utf-8")
+        tracks = [wav_path]
+    elif variant == "audio-adpcm":
+        tracks = [models / name for name in ADPCM_AUDIO_FILES]
+    cases = []
+    for wav_path in tracks:
+        result = json.loads(subprocess.check_output([probe, models / model, models / projector,
+                                                     prompt, str(context), "64", wav_path]))
+        save_projected_rows(result, f"audio-{wav_path.stem}")
+        cases.append(dict(name=wav_path.stem, prompt=prompt, context=context, audio=wav_path.name, **result))
+    payload = dict(reference=REFERENCE, sha256=checksums, cases=cases)
+    (HERE / f"{variant}.json").write_text(json.dumps(payload, separators=(",", ":")) + "\n", encoding="utf-8")
 
 
 def write_audio_decoder_references(checkout, directory, formats):
@@ -258,14 +267,14 @@ def main():
     parser.add_argument("--models", type=Path, default=HERE.parent.parent / "models")
     parser.add_argument("--vision-models", type=Path, help="directory with the two TinyGemma3 GGUFs and test PNGs")
     parser.add_argument("--qwen3vl-models", type=Path, help="directory with the two Qwen3VL GGUFs and 91_cat.png")
-    parser.add_argument("--audio-models", type=Path, help="directory with the two Qwen3-ASR GGUFs and jfk.wav")
+    parser.add_argument("--audio-models", type=Path, help="directory with the Qwen3-ASR GGUFs and WAV fixtures")
     parser.add_argument("--case", choices=[case[0] for case in CASES] + ["samplers", "grammar", "embeddings",
                                                                       "lora", "lora-moe", "control-vector", "draft-rejection",
                                                                       "ngram-simple", "ngram-map", "ngram-mod",
                                                                       "ngram-cache", "dry", "dry-bpe", "adaptive",
                                                                       "infill", "infill-bpe", "infill-coder", "k-quants",
                                                                       "iq4", "json-schema", "vision", "qwen3vl-vision", "audio",
-                                                                      "audio-resampled", "wav", "flac"],
+                                                                      "audio-resampled", "audio-adpcm", "wav", "flac"],
                         action="append")
     args = parser.parse_args()
     verify_checkout(args.checkout, parser)
@@ -274,7 +283,9 @@ def main():
         audio_formats = [name for name in ("wav", "flac") if not args.case or name in args.case]
         if audio_formats:
             write_audio_decoder_references(args.checkout, directory, audio_formats)
-        if not args.case or any(name in args.case for name in ("vision", "qwen3vl-vision", "audio", "audio-resampled")):
+        audio_cases = [name for name in ("audio", "audio-resampled", "audio-adpcm")
+                       if not args.case or name in args.case]
+        if audio_cases or not args.case or {"vision", "qwen3vl-vision"}.intersection(args.case):
             media_probe = Path(directory) / "media_probe"
             build_probe(args.checkout, libraries, "media_probe.c", media_probe,
                         link=("-I", args.checkout / "tools/mtmd", "-l", "mtmd"))
@@ -282,10 +293,8 @@ def main():
                 write_vision_reference(media_probe, args.vision_models or args.models, directory, parser)
             if not args.case or "qwen3vl-vision" in args.case:
                 write_qwen3vl_reference(media_probe, args.qwen3vl_models or args.models, directory, parser)
-            if not args.case or "audio" in args.case:
-                write_audio_reference(media_probe, args.audio_models or args.models, directory, parser)
-            if not args.case or "audio-resampled" in args.case:
-                write_audio_reference(media_probe, args.audio_models or args.models, directory, parser, resampled=True)
+            for variant in audio_cases:
+                write_audio_reference(media_probe, args.audio_models or args.models, directory, parser, variant)
         quant_cases = [name for name in ["k-quants", "iq4"] if not args.case or name in args.case]
         if quant_cases:
             quant_probe = Path(directory) / "k_quant_probe"

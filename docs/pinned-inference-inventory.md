@@ -17,7 +17,7 @@ V has inference layouts for 10 of 183 model architectures. Multimodal projector 
 | `qwen3` | [Qwen3-0.6B and DeepSeek distill smoke tests](engine-parity.md) |
 | `qwen35` | [Qwen3.5-0.8B Q4_0](../tests/reference/qwen35.json) |
 | `qwen3moe` | [Loggenix MoE Q8_0](../tests/reference/moe.json) |
-| `qwen3vl` | [Qwen3-VL-2B images](../tests/reference/qwen3vl-vision.json), [Qwen3-ASR-0.6B WAV transcription](../tests/reference/audio.json), [48 kHz WAV transcription](../tests/reference/audio-resampled.json), [FLAC decoding and transcription](engine-parity.md#native-flac) |
+| `qwen3vl` | [Qwen3-VL-2B images](../tests/reference/qwen3vl-vision.json), [Qwen3-ASR-0.6B WAV transcription](../tests/reference/audio.json), [48 kHz WAV transcription](../tests/reference/audio-resampled.json), [FLAC decoding and transcription](engine-parity.md#native-flac), [WAV ADPCM transcription](../tests/reference/audio-adpcm.json) |
 
 <details>
 <summary>Remaining architectures (173)</summary>

@@ -417,7 +417,8 @@ also reads the corresponding WAVEFORMATEXTENSIBLE subtypes. It averages
 channels and uses linear interpolation with a fourth-order low-pass filter
 to produce mono 16 kHz. Golden waveform tests compare every sample at
 8, 11.025, 16, 44.1, and 48 kHz, including all 256 codes of each G.711 encoding.
-ADPCM, MP3, and additional audio containers remain pending. [Pinned audio loader](https://github.com/ggml-org/llama.cpp/blob/1579b02545274244eb159d204218d8dfab37baf0/tools/mtmd/mtmd-helper.cpp#L294) · [WAV waveform fixtures](../tests/reference/wav.json)
+The decoder also handles mono and stereo 4-bit Microsoft and IMA ADPCM.
+MP3 and additional audio containers remain pending. [Pinned audio loader](https://github.com/ggml-org/llama.cpp/blob/1579b02545274244eb159d204218d8dfab37baf0/tools/mtmd/mtmd-helper.cpp#L294) · [WAV waveform fixtures](../tests/reference/wav.json)
 
 The 48 kHz ASR fixture recodes `jfk.wav` as stereo 24-bit WAVEFORMATEXTENSIBLE.
 It checks the resampled input through the audio projector and transcription
@@ -465,6 +466,43 @@ the command below produced the encoded fixture with SHA-256
 flac --verify --no-padding --no-seektable -o models/jfk-48k.flac models/jfk-48k.wav
 python3 tests/reference/generate.py .build/port-reference/upstream .build/port-reference/build --case flac
 LLAMA_V_ASR_FLAC_MODELS=models v -prod media_cli_test.v
+```
+
+#### WAV ADPCM
+
+The waveform fixtures cover both codecs in mono and stereo, including short
+final blocks, resampling, and IMA ADPCM in WAVEFORMATEXTENSIBLE. The V
+decoder uses a nonzero Microsoft ADPCM sample count from the `fact` chunk
+and computes the IMA ADPCM count from its blocks, matching the
+pinned RIFF decoder. Microsoft ADPCM files with an explicit custom
+coefficient table use that table in V. The pinned decoder uses the seven
+standard coefficient pairs. [WAV waveform fixtures](../tests/reference/wav.json) · [WAVEFORMATEX](https://learn.microsoft.com/en-us/windows/win32/api/mmreg/ns-mmreg-waveformatex)
+
+The Qwen3-ASR reference covers both 16 kHz encodings of `jfk.wav`.
+The V and pinned decoders produced byte-identical mono F32 samples for
+both inputs, with 177,567 frames for IMA and 176,000 for Microsoft ADPCM.
+The corresponding 48 kHz stereo encodings differed by at most
+`3 × 10⁻⁸` per sample after resampling. Every Apple M4 backend matched the
+30 greedy tokens through EOG for each 16 kHz fixture.
+
+| Apple M4 backend | Maximum projected-value error, both clips | Maximum sampled logit error, IMA | Maximum sampled logit error, Microsoft |
+| --- | ---: | ---: | ---: |
+| CPU | 0.02236 | 0.80602 | 0.80569 |
+| VTL Vulkan | 0.00834 | 0.89730 | 0.54996 |
+| Metal | 0.01378 | 1.04607 | 0.67916 |
+| OpenCL | 0.01196 | 1.06610 | 0.90810 |
+
+FFmpeg 9.0.2 generated the files below. The reference generator verifies
+their SHA-256 checksums along with both GGUFs and the original WAV.
+
+```sh
+for codec in adpcm_ima_wav adpcm_ms; do
+  ffmpeg -i models/jfk.wav -fflags +bitexact -flags:a +bitexact \
+    -c:a "$codec" "models/jfk-$codec.wav"
+done
+python3 tests/reference/generate.py .build/port-reference/upstream .build/port-reference/build \
+  --case wav --case audio-adpcm --audio-models models
+LLAMA_V_ASR_ADPCM_MODELS=models v -prod media_cli_test.v
 ```
 
 ## Baseline observations

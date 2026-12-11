@@ -17,11 +17,15 @@ struct WavDecoderReference {
 	cases     []WavDecoderCase
 }
 
-fn test_wav_decoder_matches_pinned_miniaudio() ! {
+fn load_wav_test_reference() !WavDecoderReference {
 	path := os.join_path(@VMODROOT, 'tests', 'reference', 'wav.json')
-	reference := json2.decode[WavDecoderReference](os.read_file(path)!)!
+	return json2.decode[WavDecoderReference](os.read_file(path)!)!
+}
+
+fn test_wav_decoder_matches_pinned_miniaudio() ! {
+	reference := load_wav_test_reference()!
 	assert reference.reference == '1579b02545274244eb159d204218d8dfab37baf0'
-	assert reference.cases.len == 9
+	assert reference.cases.len == 13
 	for spec in reference.cases {
 		actual := decode_audio_wav(hex.decode(spec.wav)!)!
 		assert actual.len == spec.samples.len, spec.name
@@ -29,6 +33,34 @@ fn test_wav_decoder_matches_pinned_miniaudio() ! {
 			assert math.abs(actual[i] - expected) < 0.000002, '${spec.name} sample ${i}'
 		}
 	}
+}
+
+fn test_wav_adpcm_rejects_invalid_blocks_and_checks_the_sample_budget() ! {
+	reference := load_wav_test_reference()!
+	ms := hex.decode(reference.cases[9].wav)!
+	ima := hex.decode(reference.cases[11].wav)!
+	mut bad_predictor := ms.clone()
+	bad_predictor[90] = 7
+	mut bad_fact := ms.clone()
+	binary.little_endian_put_u32_at(mut bad_fact, 100, 78)
+	mut bad_index := ima.clone()
+	bad_index[50] = 89
+	mut bad_group := ima.clone()
+	// The last IMA block needs all four encoded bytes for its channel group.
+	binary.little_endian_put_u32_at(mut bad_group, 19, 44)
+	for invalid in [bad_predictor, bad_fact, bad_index, bad_group] {
+		if _ := decode_audio_wav(invalid) {
+			assert false, 'accepted corrupt WAV ADPCM input'
+		}
+	}
+	if _ := decode_audio_wav(ms, max_samples: 20) {
+		assert false, 'accepted WAV ADPCM over the decoded sample budget'
+	}
+	// The coefficient table is part of the format. Set predictor 5 to zero.
+	mut custom := ms.clone()
+	binary.little_endian_put_u32_at(mut custom, 0, 62)
+	decoded := decode_audio_wav(custom)!
+	assert decoded[..3] == [f32(200) / 32768, f32(-1000) / 32768, f32(-912) / 32768]
 }
 
 fn test_wav_pcm16_stereo_with_an_odd_metadata_chunk() ! {

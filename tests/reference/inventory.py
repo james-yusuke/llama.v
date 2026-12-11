@@ -26,7 +26,8 @@ MODEL_EVIDENCE = {
     "qwen3vl": "[Qwen3-VL-2B images](../tests/reference/qwen3vl-vision.json), "
                "[Qwen3-ASR-0.6B WAV transcription](../tests/reference/audio.json), "
                "[48 kHz WAV transcription](../tests/reference/audio-resampled.json), "
-               "[FLAC decoding and transcription](engine-parity.md#native-flac)",
+               "[FLAC decoding and transcription](engine-parity.md#native-flac), "
+               "[WAV ADPCM transcription](../tests/reference/audio-adpcm.json)",
 }
 WEIGHTS = {"F32", "F16", "BF16", "Q4_0", "Q4_1", "Q5_0", "Q5_1", "Q8_0", "Q2_K", "Q3_K", "Q4_K", "Q5_K", "Q6_K",
            "IQ4_NL", "IQ4_XS"}

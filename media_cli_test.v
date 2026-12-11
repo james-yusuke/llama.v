@@ -327,6 +327,13 @@ fn test_qwen3_asr_flac_matches_pinned_reference() ! {
 	}
 }
 
+fn test_qwen3_asr_adpcm_matches_pinned_reference() ! {
+	model_directory := os.getenv('LLAMA_V_ASR_ADPCM_MODELS')
+	if model_directory != '' {
+		check_asr_reference(model_directory, 'audio-adpcm.json', false)!
+	}
+}
+
 fn check_asr_reference(model_directory string, fixture_name string, flac bool) ! {
 	reference_directory := os.join_path(@VMODROOT, 'tests', 'reference')
 	fixture := json2.decode[MediaReference](os.read_file(os.join_path(reference_directory,
@@ -345,7 +352,12 @@ fn check_asr_reference(model_directory string, fixture_name string, flac bool) !
 		backend: backend
 	)!
 	defer { model.close() or { panic(err) } }
-	spec := fixture.cases[0]
+	for spec in fixture.cases {
+		check_asr_clip(mut model, model_directory, reference_directory, spec, backend, flac)!
+	}
+}
+
+fn check_asr_clip(mut model engine.Model, model_directory string, reference_directory string, spec MediaCase, backend engine.Backend, flac bool) ! {
 	assert spec.prompt == audio_prompt_text('', 1)
 	wav_path := os.join_path(model_directory, spec.audio)
 	pcm := if flac {
@@ -402,7 +414,7 @@ fn check_asr_reference(model_directory string, fixture_name string, flac bool) !
 	logit_error, matches := compare_media_logits(mut context, mut logits, spec.frames)!
 	eprintln('${spec.name}: projection error ${embedding_error}, logit error ${logit_error}, ${matches}/${spec.frames.len} greedy IDs')
 	// The 48 kHz case has a larger sampled-logit difference on Apple M4 OpenCL.
-	logit_limit := if backend == .opencl && fixture_name == 'audio-resampled.json' {
+	logit_limit := if backend == .opencl && spec.name == 'jfk-48k' {
 		f32(1.6)
 	} else {
 		f32(1.1)

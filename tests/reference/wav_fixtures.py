@@ -42,6 +42,63 @@ def wav_decoder_cases():
                                        encoding=3, extensible=True)
     yield "g711-alaw", wav_bytes(bytes(range(256)), 16000, 1, 8, encoding=6)
     yield "g711-mulaw", wav_bytes(bytes(range(256)), 16000, 1, 8, encoding=7)
+    yield from wav_adpcm_cases()
+
+
+MS_ADPCM_COEFFICIENTS = (256, 0, 512, -256, 0, 0, 192, 64, 240, 0, 460, -208, 392, -232)
+
+
+def adpcm_wav(blocks, rate, channels, encoding, fact=None, extensible=False):
+    stride = len(blocks[0])
+    initial = 2 if encoding == 2 else 1
+    frames = initial + 2 * (stride - (7 if encoding == 2 else 4) * channels) // channels
+    fmt = struct.pack("<HHIIHH", 0xfffe if extensible else encoding,
+                      channels, rate, rate * stride // frames, stride, 4)
+    if extensible:
+        fmt += struct.pack("<HHII", 22, frames, 3 if channels == 2 else 4, encoding)
+        fmt += bytes.fromhex("00001000800000aa00389b71")
+    elif encoding == 2:
+        fmt += struct.pack("<HHH14h", 32, frames, 7, *MS_ADPCM_COEFFICIENTS)
+    else:
+        fmt += struct.pack("<HH", 2, frames)
+    payload = b"WAVEfmt " + struct.pack("<I", len(fmt)) + fmt
+    if fact is not None:
+        payload += b"fact" + struct.pack("<II", 4, fact)
+    audio = b"".join(blocks)
+    payload += b"data" + struct.pack("<I", len(audio)) + audio + bytes(len(audio) % 2)
+    return b"RIFF" + struct.pack("<I", len(payload)) + payload
+
+
+def wav_adpcm_cases():
+    # Two initial samples per block are stored newest first. Mono nibbles are high first.
+    def ms(predictor, delta, recent, older):
+        return struct.pack("<Bhhh", predictor, delta, recent, older)
+
+    yield "ms-adpcm-mono-fact-and-short-tail", adpcm_wav([
+        ms(5, 114, -1000, 200) + bytes.fromhex("84276c329e05"),
+        ms(1, 77, 250, -100) + bytes.fromhex("317d89"),
+    ], 16000, 1, 2, fact=21)
+
+    # Stereo headers group corresponding fields, with one left/right frame per byte.
+    left_right = struct.pack("<BBhhhhhh", 6, 3, 1600, 230, -19000, 800, -17000, 200)
+    yield "ms-adpcm-stereo-8000", adpcm_wav([
+        left_right + bytes.fromhex("7788fe21db63f5"),
+        left_right + bytes.fromhex("1326354afedcba"),
+    ], 8000, 2, 2)
+
+    def ima(initial, step):
+        return struct.pack("<hBB", initial, step, 0)
+
+    yield "ima-adpcm-mono-short-tail", adpcm_wav([
+        ima(-111, 4) + bytes.fromhex("89adf13a107e5b6d"),
+        ima(211, 37) + bytes.fromhex("6385321e"),
+    ], 16000, 1, 0x11)
+
+    header = ima(-1300, 53) + ima(2299, 6)
+    yield "extensible-ima-adpcm-stereo-48000", adpcm_wav([
+        header + bytes.fromhex("bda29f34447ef901196324f7d9aeb63c"),
+        header + bytes.fromhex("9c7756be53dfe142"),
+    ], 48000, 2, 0x11, extensible=True)
 
 
 def write_jfk_48k(source, output):

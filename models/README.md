@@ -140,6 +140,9 @@ python3 tests/reference/wav_fixtures.py models/jfk.wav models/jfk-48k.wav
 flac --verify --no-padding --no-seektable -o models/jfk-48k.flac models/jfk-48k.wav
 ```
 
+The WAV input also accepts Microsoft and IMA ADPCM. The comparison guide
+shows how to encode either variant from `models/jfk.wav`. [ADPCM fixtures](../docs/engine-parity.md#wav-adpcm)
+
 </details>
 
 <details>

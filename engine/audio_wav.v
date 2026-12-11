@@ -12,13 +12,16 @@ enum WavSampleKind {
 	float64
 	alaw
 	mulaw
+	ms_adpcm
+	ima_adpcm
 }
 
 struct WavFormat {
 	kind         WavSampleKind
 	channels     int
 	rate         u32
-	sample_bytes int
+	block_bytes  int
+	coefficients []WavAdpcmCoefficients
 }
 
 @[params]
@@ -40,6 +43,7 @@ pub fn decode_audio_wav(data []u8, options WavDecodeOptions) ![]f32 {
 	mut format := WavFormat{}
 	mut audio_start := 0
 	mut audio_end := 0
+	mut fact_frames := u32(0)
 	for start := u64(12); start < riff_end; {
 		if riff_end - start < 8 {
 			return error('truncated WAV chunk header')
@@ -65,22 +69,31 @@ pub fn decode_audio_wav(data []u8, options WavDecodeOptions) ![]f32 {
 				audio_start = int(offset)
 				audio_end = int(offset + size)
 			}
+			'fact' {
+				if size >= 4 && fact_frames == 0 {
+					fact_frames = binary.little_endian_u32_at(data, int(offset))
+				}
+			}
 			else {}
 		}
 		start = next
 	}
 	audio := data[audio_start..audio_end]
-	stride := format.channels * format.sample_bytes
+	if format.kind in [.ms_adpcm, .ima_adpcm] {
+		return decode_wav_adpcm(audio, format, fact_frames, options.max_samples)
+	}
+	stride := format.block_bytes
 	if stride == 0 || audio.len == 0 || audio.len % stride != 0 {
 		return error('WAV requires a format chunk and complete sample frames')
 	}
 	frames := audio.len / stride
 	count := checked_audio_samples(u64(frames), format.rate, options.max_samples)!
+	sample_bytes := stride / format.channels
 	mut samples := []f32{len: frames}
 	for i in 0 .. samples.len {
 		mut sum := f32(0)
 		for channel in 0 .. format.channels {
-			at := i * stride + channel * format.sample_bytes
+			at := i * stride + channel * sample_bytes
 			sum += read_wav_sample(audio, at, format.kind)
 		}
 		samples[i] = sum / f32(format.channels)
@@ -98,23 +111,41 @@ fn read_wav_format(format []u8) !WavFormat {
 	byte_rate := binary.little_endian_u32_at(format, 8)
 	block_size := binary.little_endian_u16_at(format, 12)
 	bits := binary.little_endian_u16_at(format, 14)
-	if encoding == 0xfffe {
+	extensible := encoding == 0xfffe
+	if extensible {
 		if format.len < 40 || binary.little_endian_u16_at(format, 16) < 22
 			|| 18 + int(binary.little_endian_u16_at(format, 16)) > format.len {
 			return error('truncated WAVEFORMATEXTENSIBLE format')
 		}
 		valid_bits := binary.little_endian_u16_at(format, 18)
-		// PCM and IEEE float use the standard WAVE subtype GUID suffix.
-		if valid_bits > bits || format[26..40] != [u8(0), 0, 0, 0, 0x10, 0, 0x80, 0, 0, 0xaa, 0,
-			0x38, 0x9b, 0x71] {
-			return error('unsupported WAVEFORMATEXTENSIBLE subtype or precision')
+		// The WAVE subtype GUID stores the codec tag in its first word.
+		if format[26..40] != [u8(0), 0, 0, 0, 0x10, 0, 0x80, 0, 0, 0xaa, 0, 0x38, 0x9b, 0x71] {
+			return error('unsupported WAVEFORMATEXTENSIBLE subtype')
 		}
 		encoding = binary.little_endian_u16_at(format, 24)
+		// The same extension field holds samples per block for compressed audio.
+		if encoding !in [u16(2), 0x11] && valid_bits > bits {
+			return error('invalid WAVEFORMATEXTENSIBLE sample precision')
+		}
 	}
 	// The pinned miniaudio decoder supports up to 254 channels.
-	if channels == 0 || channels > 254 || rate == 0 || bits == 0 || bits % 8 != 0
+	if channels == 0 || channels > 254 || rate == 0 {
+		return error('invalid WAV channel count or sample rate')
+	}
+	if encoding in [u16(2), 0x11] {
+		if channels > 2 || bits != 4 {
+			return error('WAV ADPCM requires 4-bit mono or stereo blocks')
+		}
+		return read_wav_adpcm_format(format, extensible, WavFormat{
+			kind:        if encoding == 2 { .ms_adpcm } else { .ima_adpcm }
+			channels:    int(channels)
+			rate:        rate
+			block_bytes: int(block_size)
+		})
+	}
+	if bits == 0 || bits % 8 != 0
 		|| u32(block_size) != u32(bits / 8) * channels || u64(byte_rate) != u64(rate) * block_size {
-		return error('invalid WAV channel count, rate, or frame alignment')
+		return error('invalid WAV sample width, byte rate, or frame alignment')
 	}
 	kind := match encoding {
 		1 {
@@ -141,7 +172,7 @@ fn read_wav_format(format []u8) !WavFormat {
 		}
 		else { return error('unsupported WAV encoding') }
 	}
-	return WavFormat{ kind: kind, channels: int(channels), rate: rate, sample_bytes: int(bits / 8) }
+	return WavFormat{ kind: kind, channels: int(channels), rate: rate, block_bytes: int(block_size) }
 }
 
 @[direct_array_access]
@@ -158,6 +189,7 @@ fn read_wav_sample(data []u8, at int, kind WavSampleKind) f32 {
 		.float64 { f32(math.f64_from_bits(binary.little_endian_u64_at(data, at))) }
 		.alaw { f32(decode_wav_alaw(data[at])) / 32768 }
 		.mulaw { f32(decode_wav_mulaw(data[at])) / 32768 }
+		.ms_adpcm, .ima_adpcm { panic('WAV ADPCM must be decoded by block') }
 	}
 }
 

@@ -140,6 +140,9 @@ python3 tests/reference/wav_fixtures.py models/jfk.wav models/jfk-48k.wav
 flac --verify --no-padding --no-seektable -o models/jfk-48k.flac models/jfk-48k.wav
 ```
 
+WAV は Microsoft ADPCM と IMA ADPCM にも対応します。`models/jfk.wav` から
+各形式の比較用ファイルを作る手順を掲載しています。 [ADPCM の比較手順](../docs/engine-parity.md#wav-adpcm)
+
 </details>
 
 <details>

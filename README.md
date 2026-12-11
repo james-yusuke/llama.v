@@ -65,8 +65,9 @@ next rotary position. File decoding in the CLI uses V's standard `stbi` module.
 ## Audio transcription
 
 Qwen3-ASR-0.6B uses `--mmproj` and `--audio` to transcribe WAV and native
-FLAC files. WAV accepts little-endian PCM, IEEE float and G.711 A-law or
-μ-law. Both formats are mixed to mono and resampled to 16 kHz. Repeat
+FLAC files. WAV accepts little-endian PCM, IEEE float, G.711 A-law and
+μ-law, plus 4-bit Microsoft and IMA ADPCM. Both formats are mixed to mono
+and resampled to 16 kHz. Repeat
 `--audio` for multiple clips. To place clips within a custom prompt, use
 one `<__media__>` marker per clip. The context must fit the audio positions
 and the input and generated tokens. [Download and run](models/README.md#download-and-run)
