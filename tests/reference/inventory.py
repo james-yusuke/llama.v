@@ -16,6 +16,11 @@ MODEL_EVIDENCE = {
     "gemma-embedding": "[EmbeddingGemma 300M Q8_0](../tests/reference/embeddinggemma.json), "
                        "[Symmetric local attention replay](../tests/reference/embeddinggemma-swa4.json), "
                        "[605-token Apple CPU replay](../tests/reference/embeddinggemma-long.json)",
+    "gemma-embedding2": "[EmbeddingGemma 2 Q8_0 text](../tests/reference/embeddinggemma2.json), "
+                        "[Symmetric local attention replay](../tests/reference/embeddinggemma2-swa4.json), "
+                        "[605-token Apple CPU](../tests/reference/embeddinggemma2-long.json), "
+                        "[605-token Apple CPU with shortened window](../tests/reference/embeddinggemma2-swa4-long.json). "
+                        "Media encoders pending.",
     "gemma2": "[Gemma 2 2B Instruct Q4_0](../tests/reference/gemma2-2b.json), "
               "[Gemma 2 local attention replay](../tests/reference/gemma2-2b-swa8.json)",
     "gemma3": "[Gemma 3 270M Q8_0](../tests/reference/gemma3-270m.json), "

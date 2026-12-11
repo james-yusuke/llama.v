@@ -71,5 +71,10 @@ fn end_token_ids(g &Gguf, tokens []string, eos int) !map[int]bool {
 			ids.delete(end)
 		}
 	}
+	if '<|tool_response>' in markers {
+		if normal := markers['</s>'] {
+			ids.delete(normal)
+		}
+	}
 	return ids
 }

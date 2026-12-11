@@ -36,7 +36,8 @@ struct Config {
 	short_conv   ShortConvConfig
 	gemma        GemmaConfig
 
-	bidirectional bool
+	bidirectional    bool
+	embedding_gemma2 GemmaEmbedding2Config
 }
 
 fn (c Config) rope_frequencies() []f64 {
@@ -64,17 +65,18 @@ struct AttentionWeights {
 }
 
 struct Layer {
-	attn_norm      []f32
-	attn_norm_bias []f32
-	post_attn_norm []f32
-	window         int
-	attention      AttentionWeights
-	delta          &DeltaLayer     = unsafe { nil }
-	short_conv     &ShortConvLayer = unsafe { nil }
-	ffn_norm       []f32
-	ffn_norm_bias  []f32
-	post_ffn_norm  []f32
-	ffn            FeedForward
+	attn_norm       []f32
+	attn_norm_bias  []f32
+	post_attn_norm  []f32
+	window          int
+	attention       AttentionWeights
+	delta           &DeltaLayer     = unsafe { nil }
+	short_conv      &ShortConvLayer = unsafe { nil }
+	ffn_norm        []f32
+	ffn_norm_bias   []f32
+	post_ffn_norm   []f32
+	ffn             FeedForward
+	input_embedding PerLayerEmbedding
 }
 
 @[heap; noinit]
@@ -89,6 +91,7 @@ pub struct Model {
 	classifier         &WeightMatrix = unsafe { nil }
 	classifier_bias    []f32
 	embedding_head     EmbeddingHead
+	gemma2_encoder     GemmaEmbedding2Weights
 	layers             []Layer
 	rope_freq          []f64
 	options            ModelOptions
@@ -106,10 +109,25 @@ mut:
 fn read_config(g &Gguf, architecture string) !Config {
 	dim := g.value[u32]('${architecture}.embedding_length')!
 	ffn_length := g.value[u32]('${architecture}.feed_forward_length')!
-	heads := g.value[u32]('${architecture}.attention.head_count')!
 	layers := g.value[u32]('${architecture}.block_count')!
+	if dim == 0 || dim > 8192 || layers == 0 || layers > 128 {
+		return error('invalid or unsupported ${architecture} model dimensions')
+	}
+	is_gemma_embedding2 := architecture == 'gemma-embedding2'
+	encoder := if is_gemma_embedding2 {
+		read_gemma_embedding2_config(g, int(dim), int(layers))!
+	} else {
+		GemmaEmbedding2Config{}
+	}
+	heads := if is_gemma_embedding2 {
+		u32(encoder.layers[0].heads)
+	} else {
+		g.value[u32]('${architecture}.attention.head_count')!
+	}
 	short_conv, kv_heads := if architecture == 'lfm2' {
 		read_short_conv_config(g, layers)!
+	} else if is_gemma_embedding2 {
+		ShortConvConfig{}, u32(encoder.layers[0].kv_heads)
 	} else {
 		ShortConvConfig{}, g.optional[u32]('${architecture}.attention.head_count_kv', heads)!
 	}
@@ -118,8 +136,7 @@ fn read_config(g &Gguf, architecture string) !Config {
 	epsilon_suffix := if is_gpt2 { 'layer_norm_epsilon' } else { 'layer_norm_rms_epsilon' }
 	epsilon := g.value[f32]('${architecture}.attention.${epsilon_suffix}')!
 	rope_base := g.optional[f32]('${architecture}.rope.freq_base', 10000)!
-	if dim == 0 || dim > 8192 || heads == 0 || kv_heads == 0 || heads % kv_heads != 0
-		|| layers == 0 || layers > 128 || context == 0
+	if heads == 0 || kv_heads == 0 || heads % kv_heads != 0 || context == 0
 		|| context > 262144 || epsilon <= 0 || math.is_nan(epsilon) || math.is_inf(epsilon, 0)
 		|| rope_base <= 0 || math.is_nan(rope_base) || math.is_inf(rope_base, 0) {
 		return error('invalid or unsupported ${architecture} model parameters')
@@ -128,12 +145,20 @@ fn read_config(g &Gguf, architecture string) !Config {
 	is_qwen35 := architecture == 'qwen35'
 	is_gemma3 := architecture == 'gemma3'
 	is_gemma2 := architecture == 'gemma2'
-	is_gemma_embedding := architecture == 'gemma-embedding'
+	is_gemma_embedding := architecture == 'gemma-embedding' || is_gemma_embedding2
 	is_gemma := architecture == 'gemma' || is_gemma2 || is_gemma3 || is_gemma_embedding
 	is_bitnet := architecture == 'bitnet'
 	is_phi3 := architecture == 'phi3'
-	head_size := g.optional[u32]('${architecture}.attention.key_length', dim / heads)!
-	rope_width := g.optional[u32]('${architecture}.rope.dimension_count', head_size)!
+	head_size := if is_gemma_embedding2 {
+		u32(encoder.layers[0].head_size)
+	} else {
+		g.optional[u32]('${architecture}.attention.key_length', dim / heads)!
+	}
+	rope_width := if is_gemma_embedding2 {
+		u32(encoder.layers[0].rope_width)
+	} else {
+		g.optional[u32]('${architecture}.rope.dimension_count', head_size)!
+	}
 	q_size := u64(head_size) * heads
 	// The pinned Phi-3 graph uses full attention even with a sliding-window hint.
 	sliding := if is_gemma_embedding {
@@ -151,8 +176,8 @@ fn read_config(g &Gguf, architecture string) !Config {
 	if head_size == 0 || head_size % 2 != 0 || q_size > u64(f32_weight_byte_limit / 4) / dim
 		|| (architecture in ['llama', 'qwen2', 'lfm2', 'gpt2', 'phi3', 'bitnet'] && q_size != dim)
 		|| rope_width == 0 || rope_width > head_size || rope_width % 2 != 0
-		|| (!is_qwen35 && rope_width != head_size)
-		|| g.optional[u32]('${architecture}.attention.value_length', dim / heads)! != head_size
+		|| (!is_qwen35 && !is_gemma_embedding2 && rope_width != head_size)
+		|| (!is_gemma_embedding2 && g.optional[u32]('${architecture}.attention.value_length', dim / heads)! != head_size)
 		|| (!is_gemma && !is_phi3 && !is_bitnet && (rope_scaling != 'none' || rope_factor != 1 || sliding != 0))
 		|| (is_gemma && rope_scaling !in ['none', 'linear'])
 		|| (is_bitnet && (rope_scaling !in ['none', 'linear'] || sliding != 0))
@@ -220,7 +245,8 @@ fn read_config(g &Gguf, architecture string) !Config {
 		delta:        if is_qwen35 { read_delta_config(g)! } else { DeltaConfig{} }
 		short_conv:   short_conv
 
-		bidirectional: is_gemma_embedding
+		bidirectional:    is_gemma_embedding
+		embedding_gemma2: encoder
 	}
 	return if is_gemma {
 		Config{ ...config, gemma: read_gemma_config(g, architecture, config, sliding)! }
@@ -232,7 +258,7 @@ fn read_config(g &Gguf, architecture string) !Config {
 fn load_model(source &Gguf, options ModelOptions) !Model {
 	architecture := source.value[string]('general.architecture')!
 	if architecture !in ['llama', 'qwen2', 'qwen3', 'qwen3moe', 'qwen35', 'qwen3vl', 'lfm2', 'gpt2',
-		'gemma', 'gemma2', 'gemma3', 'gemma-embedding', 'phi3', 'bitnet'] {
+		'gemma', 'gemma2', 'gemma3', 'gemma-embedding', 'gemma-embedding2', 'phi3', 'bitnet'] {
 		return error('unsupported model architecture: ${architecture}')
 	}
 	lora_budget := source.check_weight_budget(options)!
@@ -256,7 +282,8 @@ fn load_model(source &Gguf, options ModelOptions) !Model {
 	norm := g.vector(norm_name, c.dim)!
 	norm_bias := if is_gpt2 { g.vector('output_norm.bias', c.dim)! } else { []f32{} }
 	tied_gemma := architecture in ['gemma', 'gemma2']
-	has_output := !c.bitnet && !tied_gemma && 'output.weight' in g.tensors
+	is_gemma_embedding2 := c.embedding_gemma2.layer_width > 0
+	has_output := !c.bitnet && !tied_gemma && !is_gemma_embedding2 && 'output.weight' in g.tensors
 	has_output_bias := is_gpt2 && 'output.bias' in g.tensors
 	classifier_bias := if has_output_bias { g.vector('output.bias', vocab_size)! } else { []f32{} }
 	classifier := if has_output {
@@ -264,21 +291,26 @@ fn load_model(source &Gguf, options ModelOptions) !Model {
 	} else {
 		embedding
 	}
-	embedding_head := if c.bidirectional {
+	embedding_head := if architecture == 'gemma-embedding' {
 		load_gemma_embedding_head(g, c.dim)!
 	} else {
 		EmbeddingHead{}
 	}
+	encoder2_weights := if is_gemma_embedding2 {
+		load_gemma_embedding2_weights(g, c)!
+	} else {
+		GemmaEmbedding2Weights{}
+	}
 	is_qwen35 := architecture == 'qwen35'
-	has_post_norm := architecture in ['gemma2', 'gemma3', 'gemma-embedding']
+	has_post_norm := architecture in ['gemma2', 'gemma3'] || c.bidirectional
 	ffn_norm_name := if is_qwen35 { 'post_attention_norm.weight' } else { 'ffn_norm.weight' }
 	has_attention_bias := architecture == 'qwen2'
-	has_qk_norm := architecture in ['qwen3', 'qwen3moe', 'qwen35', 'qwen3vl', 'lfm2', 'gemma3',
-		'gemma-embedding']
+	has_qk_norm := architecture in ['qwen3', 'qwen3moe', 'qwen35', 'qwen3vl', 'lfm2', 'gemma3'] || c.bidirectional
 	dense_attention_count := 4 + 3 * int(has_attention_bias) + 2 * int(has_qk_norm)
 	ffn_tensor_count := if c.phi3 { 2 } else { 3 + int(c.expert_count > 0) }
 	mut expected_count := 2 + int(has_output) + 2 * int(is_gpt2) + int(has_output_bias)
 	expected_count += int(!isnil(embedding_head.first)) + int(!isnil(embedding_head.second))
+	expected_count += 3 * int(is_gemma_embedding2)
 	expected_count += int(c.phi3_rope.short_factors.len > 0) + int(c.phi3_rope.long_factors.len > 0)
 	mut rope_freq := c.rope_frequencies()
 	if architecture == 'llama' && 'rope_freqs.weight' in g.tensors {
@@ -294,9 +326,10 @@ fn load_model(source &Gguf, options ModelOptions) !Model {
 	mut layers := []Layer{cap: c.layers}
 	for i in 0 .. c.layers {
 		prefix := 'blk.${i}.'
+		shape := c.encoder_attention(i)
 		recurrent := c.delta.recurrent(i)
 		convolution := c.short_conv.recurrent(i)
-		gemma_qkv := tied_gemma || c.bidirectional
+		gemma_qkv := tied_gemma || architecture == 'gemma-embedding'
 		fused_attention := is_gpt2 || ((c.phi3 || gemma_qkv) && prefix + 'attn_qkv.weight' in g.tensors)
 		attention_count := if recurrent {
 			9
@@ -313,12 +346,13 @@ fn load_model(source &Gguf, options ModelOptions) !Model {
 			attention_count + 2 + ffn_tensor_count
 		}
 		expected_count += 2 * int(has_post_norm || c.bitnet)
+		expected_count += 4 * int(is_gemma_embedding2)
 		mut attention_weights := if recurrent || convolution {
 			AttentionWeights{}
 		} else if fused_attention {
-			load_fused_attention(g, prefix, c, is_gpt2, has_qk_norm)!
+			load_fused_attention(g, prefix, shape, is_gpt2, has_qk_norm)!
 		} else {
-			load_attention(g, prefix, c, has_attention_bias, has_qk_norm)!
+			load_attention(g, prefix, shape, has_attention_bias, has_qk_norm)!
 		}
 		if gemma_qkv {
 			biases := gemma_attention_biases(g, prefix, c, fused_attention)!
@@ -333,44 +367,49 @@ fn load_model(source &Gguf, options ModelOptions) !Model {
 			}
 		}
 		layers << Layer{
-			attn_norm:      g.vector(prefix + 'attn_norm.weight', c.dim)!
-			attn_norm_bias: if is_gpt2 {
+			attn_norm:       g.vector(prefix + 'attn_norm.weight', c.dim)!
+			attn_norm_bias:  if is_gpt2 {
 				g.vector(prefix + 'attn_norm.bias', c.dim)!
 			} else {
 				[]f32{}
 			}
-			post_attn_norm: if has_post_norm {
+			post_attn_norm:  if has_post_norm {
 				g.vector(prefix + 'post_attention_norm.weight', c.dim)!
 			} else {
 				[]f32{}
 			}
-			window:         c.gemma.window_at(i)
-			attention:      attention_weights
-			delta:          if recurrent {
+			window:          c.gemma.window_at(i)
+			attention:       attention_weights
+			delta:           if recurrent {
 				load_delta_layer(g, prefix, c.dim, c.delta)!
 			} else {
 				unsafe { nil }
 			}
-			short_conv:     if convolution {
+			short_conv:      if convolution {
 				load_short_conv(g, prefix, c.dim, c.short_conv.kernel)!
 			} else {
 				unsafe { nil }
 			}
-			ffn_norm:       g.vector(prefix + ffn_norm_name, c.dim)!
-			ffn_norm_bias:  if is_gpt2 {
+			ffn_norm:        g.vector(prefix + ffn_norm_name, c.dim)!
+			ffn_norm_bias:   if is_gpt2 {
 				g.vector(prefix + 'ffn_norm.bias', c.dim)!
 			} else {
 				[]f32{}
 			}
-			post_ffn_norm:  if has_post_norm {
+			post_ffn_norm:   if has_post_norm {
 				g.vector(prefix + 'post_ffw_norm.weight', c.dim)!
 			} else {
 				[]f32{}
 			}
-			ffn:            if is_gpt2 {
+			ffn:             if is_gpt2 {
 				load_gpt2_feed_forward(g, prefix, c)!
 			} else {
 				load_feed_forward(g, prefix, c)!
+			}
+			input_embedding: if is_gemma_embedding2 {
+				load_per_layer_embedding(g, prefix, c)!
+			} else {
+				PerLayerEmbedding{}
 			}
 		}
 	}
@@ -392,6 +431,7 @@ fn load_model(source &Gguf, options ModelOptions) !Model {
 		classifier:         classifier
 		classifier_bias:    classifier_bias
 		embedding_head:     embedding_head
+		gemma2_encoder:     encoder2_weights
 		layers:             layers
 		rope_freq:          rope_freq
 		options:            options
@@ -881,7 +921,7 @@ fn (m &Model) forward_hidden(mut x []f32, position int, context int, need_output
 			attention_index++
 			value
 		}
-		layer.finish(mut x, projected, c, index, norm_options, mut backend)!
+		layer.finish(mut x, projected, c, index, norm_options, [], mut backend)!
 		if index < c.qwen3vl.deepstack_layers && input.deepstack.len > 0 {
 			start := index * c.dim
 			float32.axpy_unitary(1.0, input.deepstack[start..start + c.dim], mut x)
@@ -894,7 +934,7 @@ fn (m &Model) forward_hidden(mut x []f32, position int, context int, need_output
 	return normalize(x, m.norm, m.norm_bias, c.epsilon, norm_options)
 }
 
-fn (layer &Layer) finish(mut x []f32, projected []f32, c Config, index int, norm_options RmsNormOptions, mut backend ProjectorHandle) ! {
+fn (layer &Layer) finish(mut x []f32, projected []f32, c Config, index int, norm_options RmsNormOptions, per_layer_input []f32, mut backend ProjectorHandle) ! {
 	attention_output := if layer.post_attn_norm.len > 0 {
 		rms_norm(projected, layer.post_attn_norm, c.epsilon, norm_options)
 	} else {
@@ -915,6 +955,9 @@ fn (layer &Layer) finish(mut x []f32, projected []f32, c Config, index int, norm
 		down
 	}
 	float32.axpy_unitary(1.0, ffn_output, mut x)
+	if !isnil(layer.input_embedding.gate) {
+		layer.input_embedding.apply(mut x, per_layer_input, c.epsilon, mut backend)!
+	}
 	if !isnil(backend.control_vector) {
 		backend.control_vector.apply(index, mut x)
 	}

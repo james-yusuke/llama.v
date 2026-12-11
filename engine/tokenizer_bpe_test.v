@@ -114,3 +114,25 @@ fn test_end_tokens_use_vocab_and_special_token_metadata() ! {
 	ids := end_token_ids(&g, tokens, 0)!
 	assert ids.keys().sorted() == [0, 1, 2, 4, 5, 6]
 }
+
+fn test_gemma4_raw_bpe_keeps_linebreaks_and_uses_byte_fallback() ! {
+	g := Gguf{
+		meta: {
+			'tokenizer.ggml.model':         Metadata('gemma4')
+			'tokenizer.ggml.tokens':        ['<pad>', '<eos>', '<bos>', '<unk>', '<|tool_response>',
+				'</s>', '▁', 'a', '▁a', '\n', '\n\n', '<0xF0>', '<0x9F>', '<0xA6>', '<0x8A>']
+			'tokenizer.ggml.token_type':    [i32(3), 3, 3, 2, 4, 1, 1, 1, 1, 1, 1, 6, 6, 6, 6]
+			'tokenizer.ggml.merges':        ['▁ a']
+			'tokenizer.ggml.bos_token_id':  u32(2)
+			'tokenizer.ggml.eos_token_id':  u32(1)
+			'tokenizer.ggml.add_eos_token': true
+		}
+	}
+	tokenizer := new_tokenizer(&g)!
+	assert tokenizer.encode(' a\n\n🦊<|tool_response>', 12)! == [2, 8, 10, 11, 12, 13, 14, 4,
+		1]
+	assert tokenizer.piece(8) == ' a'
+	assert tokenizer.piece(10) == '\n\n'
+	assert tokenizer.is_end(1) && tokenizer.is_end(4)
+	assert !tokenizer.is_end(5) && tokenizer.piece(5) == '</s>'
+}

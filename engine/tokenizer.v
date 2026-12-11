@@ -27,7 +27,7 @@ struct Tokenizer {
 
 fn new_tokenizer(g &Gguf) !Tokenizer {
 	algorithm := g.value[string]('tokenizer.ggml.model')!
-	if algorithm !in ['llama', 'gpt2'] {
+	if algorithm !in ['llama', 'gpt2', 'gemma4'] {
 		return error('unsupported GGUF tokenizer: ${algorithm}')
 	}
 	if g.optional[bool]('tokenizer.ggml.remove_extra_whitespaces', false)! {
@@ -38,8 +38,8 @@ fn new_tokenizer(g &Gguf) !Tokenizer {
 	if tokens.len == 0 || types.len != tokens.len {
 		return error('GGUF tokenizer arrays have inconsistent lengths')
 	}
-	if algorithm == 'gpt2' {
-		return new_bpe_tokenizer(g, tokens, types)
+	if algorithm != 'llama' {
+		return new_bpe_tokenizer(g, tokens, types, algorithm)
 	}
 	scores := g.value[[]f32]('tokenizer.ggml.scores')!
 	if scores.len != tokens.len {
@@ -224,9 +224,12 @@ fn (t &Tokenizer) append_merged(text string, context int, mut ids []int) ! {
 		// SmolLM skips byte symbols that are absent from its vocabulary.
 		if id := t.vocab[piece] {
 			ids << id
-		} else if t.bpe == none {
+		} else if t.bytes.len > 0 {
 			for j in symbol.start .. symbol.end {
-				ids << t.bytes[text[j]]
+				byte_id := t.bytes[text[j]]
+				if byte_id >= 0 {
+					ids << byte_id
+				}
 			}
 		}
 		if ids.len > context {

@@ -165,13 +165,25 @@ fn (mut r Reader) metadata(key string) !Metadata {
 					}
 					return heads
 				}
+				'gemma-embedding2.attention.head_count', 'gemma-embedding2.attention.head_count_kv' {
+					if item_kind !in [u32(4), 5] || count > 128 {
+						return error('invalid ${key} head counts')
+					}
+					mut heads := []u32{len: int(count)}
+					for i in 0 .. heads.len {
+						heads[i] = r.uint32()!
+					}
+					return heads
+				}
 				'clip.vision.is_deepstack_layers' {
 					if item_kind != 7 || count > 128 {
 						return error('invalid vision DeepStack layer flags')
 					}
 					return r.take(count)!.map(it != 0)
 				}
-				'gemma2.attention.sliding_window_pattern', 'gemma3.attention.sliding_window_pattern' {
+				'gemma2.attention.sliding_window_pattern', 'gemma3.attention.sliding_window_pattern',
+				'gemma-embedding.attention.sliding_window_pattern',
+				'gemma-embedding2.attention.sliding_window_pattern' {
 					if item_kind !in [u32(4), 5, 7] || count > 128 {
 						return error('invalid form of ${key}')
 					}

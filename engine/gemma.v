@@ -43,7 +43,11 @@ fn read_gemma_config(g &Gguf, arch string, c Config, window u32) !GemmaConfig {
 		if local_base <= 0 || math.is_nan(local_base) || math.is_inf(local_base, 0) {
 			return error('invalid ${arch} local RoPE base')
 		}
-		sliding = gemma_sliding_layers(g, arch, c.layers)!
+		sliding = if c.embedding_gemma2.layers.len > 0 {
+			c.embedding_gemma2.local_layers
+		} else {
+			gemma_sliding_layers(g, arch, c.layers)!
+		}
 	}
 	// The 27B configurations use the hidden width per head as their scale.
 	scale_width := if (is_gemma2 && c.layers == 46) || (arch == 'gemma3' && c.layers == 62) {
@@ -56,7 +60,11 @@ fn read_gemma_config(g &Gguf, arch string, c Config, window u32) !GemmaConfig {
 	}
 	return GemmaConfig{
 		embedding_scale:   f32(math.sqrt(c.dim))
-		query_scale:       1.0 / f32(math.sqrt(scale_width))
+		query_scale:       if c.embedding_gemma2.layers.len > 0 {
+			f32(1)
+		} else {
+			1.0 / f32(math.sqrt(scale_width))
+		}
 		attention_cap:     attention_cap
 		logit_softcap:     softcap
 		local_rope_base:   local_base

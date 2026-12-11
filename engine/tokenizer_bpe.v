@@ -1,6 +1,7 @@
 module engine
 
 import encoding.utf8
+import strconv
 import strings
 
 enum BpePreTokenizer {
@@ -9,6 +10,7 @@ enum BpePreTokenizer {
 	qwen2
 	qwen35
 	llama3
+	gemma4
 }
 
 struct BpeVocabulary {
@@ -19,20 +21,25 @@ struct BpeVocabulary {
 	special  map[u8][]int
 }
 
-fn new_bpe_tokenizer(g &Gguf, tokens []string, types []i32) !Tokenizer {
-	pre_name := g.value[string]('tokenizer.ggml.pre')!
+fn new_bpe_tokenizer(g &Gguf, tokens []string, types []i32, algorithm string) !Tokenizer {
+	pre_name := if algorithm == 'gemma4' {
+		'gemma4'
+	} else {
+		g.value[string]('tokenizer.ggml.pre')!
+	}
 	pre := match pre_name {
 		'smollm' { BpePreTokenizer.smollm }
 		'gpt-2' { BpePreTokenizer.gpt2 }
 		'qwen2', 'deepseek-r1-qwen' { BpePreTokenizer.qwen2 }
 		'qwen35' { BpePreTokenizer.qwen35 }
 		'llama3', 'llama-v3', 'llama-bpe', 'lfm2' { BpePreTokenizer.llama3 }
+		'gemma4' { BpePreTokenizer.gemma4 }
 		else { return error('unsupported GPT-2 BPE pre-tokenizer: ${pre_name}') }
 	}
 	if g.optional[bool]('tokenizer.ggml.add_space_prefix', false)! {
 		return error('unsupported GPT-2 BPE space prefix setting')
 	}
-	add_bos := g.optional[bool]('tokenizer.ggml.add_bos_token', pre == .llama3)!
+	add_bos := g.optional[bool]('tokenizer.ggml.add_bos_token', pre == .llama3)! || pre == .gemma4
 	bos := if add_bos {
 		g.value[u32]('tokenizer.ggml.bos_token_id')!
 	} else {
@@ -45,14 +52,28 @@ fn new_bpe_tokenizer(g &Gguf, tokens []string, types []i32) !Tokenizer {
 
 	mut vocab := map[string]int{}
 	mut special := map[u8][]int{}
+	end_tokens := end_token_ids(g, tokens, int(eos))!
+	mut token_types := types.clone()
+	mut fallback := []int{len: if pre == .gemma4 { 256 } else { 0 }, init: -1}
 	for id, token in tokens {
 		if token == '' {
 			continue
 		}
-		if types[id] in [i32(1), 4] {
+		if pre == .gemma4 {
+			if token == '</s>' && id !in end_tokens {
+				token_types[id] = 1
+			} else if id in end_tokens && token in turn_end_markers && types[id] != 4 {
+				token_types[id] = 3
+			}
+			if token.len == 6 && token.starts_with('<0x') && token.ends_with('>') {
+				byte := strconv.parse_uint(token[3..5], 16, 8)!
+				fallback[byte] = id
+			}
+		}
+		if pre == .gemma4 || types[id] in [i32(1), 4] {
 			vocab[token] = id
 		}
-		if types[id] in [i32(2), 3, 4] {
+		if token_types[id] in [i32(2), 3, 4] {
 			special[token[0]] << id
 		}
 	}
@@ -78,7 +99,7 @@ fn new_bpe_tokenizer(g &Gguf, tokens []string, types []i32) !Tokenizer {
 	for rank, pair in merges {
 		separator := pair.index(' ') or { return error('invalid BPE merge at rank ${rank}') }
 		if separator == 0 || separator == pair.len - 1 || pair in ranks
-			|| (pair[..separator] + pair[separator + 1..]) !in vocab {
+			|| (pre != .gemma4 && (pair[..separator] + pair[separator + 1..]) !in vocab) {
 			return error('invalid BPE merge at rank ${rank}')
 		}
 		ranks[pair] = rank
@@ -86,12 +107,13 @@ fn new_bpe_tokenizer(g &Gguf, tokens []string, types []i32) !Tokenizer {
 
 	return Tokenizer{
 		tokens:     tokens
-		types:      types
+		types:      token_types
 		vocab:      vocab
+		bytes:      fallback
 		bos:        int(bos)
 		eos:        int(eos)
 		infill_end: infill_end_token(g, tokens, int(eos))!
-		end_tokens: end_token_ids(g, tokens, int(eos))!
+		end_tokens: end_tokens
 		add_bos:    add_bos
 		add_eos:    g.optional[bool]('tokenizer.ggml.add_eos_token', false)!
 		bpe:        BpeVocabulary{ pre: pre, ranks: ranks, alphabet: alphabet, bytes: bytes, special: special }
@@ -99,6 +121,9 @@ fn new_bpe_tokenizer(g &Gguf, tokens []string, types []i32) !Tokenizer {
 }
 
 fn (bpe &BpeVocabulary) decode(token string) string {
+	if bpe.pre == .gemma4 {
+		return token.replace(space_marker, ' ')
+	}
 	mut raw := []u8{cap: token.len}
 	for character in token.runes() {
 		raw << bpe.bytes[character] or { return token }
@@ -137,12 +162,17 @@ fn (t &Tokenizer) append_bpe(prompt string, bpe &BpeVocabulary, context int, par
 }
 
 fn (t &Tokenizer) append_bpe_text(text string, bpe &BpeVocabulary, context int, mut ids []int) ! {
+	if bpe.pre == .gemma4 {
+		t.append_gemma4_text(text, context, mut ids)!
+		return
+	}
 	for start := 0; start < text.len; {
 		end := match bpe.pre {
 			.smollm, .gpt2 { gpt2_chunk_end(text, start, bpe.pre == .smollm) }
 			.qwen2 { qwen2_chunk_end(text, start) }
 			.qwen35 { bpe_chunk_end(text, start, true, 1) }
 			.llama3 { bpe_chunk_end(text, start, false, 3) }
+			.gemma4 { return error('Gemma 4 BPE requires raw UTF-8') }
 		}
 		mut word := strings.new_builder(2 * (end - start))
 		for pos in start .. end {
@@ -160,6 +190,26 @@ fn (t &Tokenizer) append_bpe_text(text string, bpe &BpeVocabulary, context int, 
 			}
 		}
 		t.append_merged(encoded, context, mut ids)!
+		start = end
+	}
+}
+
+fn (t &Tokenizer) append_gemma4_text(text string, context int, mut ids []int) ! {
+	for start := 0; start < text.len; {
+		linebreaks := text[start] == `\n`
+		mut end := start + 1
+		for end < text.len && (text[end] == `\n`) == linebreaks {
+			end++
+		}
+		word := text[start..end]
+		if linebreaks && word in t.vocab {
+			ids << t.vocab[word]
+			if ids.len > context {
+				return error('prompt exceeds the ${context}-token context')
+			}
+		} else {
+			t.append_merged(word.replace(' ', space_marker), context, mut ids)!
+		}
 		start = end
 	}
 }

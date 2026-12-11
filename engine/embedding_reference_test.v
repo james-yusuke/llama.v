@@ -115,22 +115,81 @@ fn test_embeddinggemma_matches_pinned_reference() ! {
 
 fn test_embeddinggemma_long_apple_cpu_reference() ! {
 	$if macos {
+		if os.getenv('LLAMA_V_EMBEDDING_GEMMA_LONG') != '1' {
+			return
+		}
 		models := os.getenv('LLAMA_V_EMBEDDING_GEMMA_MODELS')
-		if models != '' && os.getenv('LLAMA_V_EMBEDDING_GEMMA_LONG') == '1' {
+		if models != '' {
 			compare_embeddinggemma('embeddinggemma-long', models, .cpu,
 				context:       1024
 				pooling_cases: 1
 				max_error:     0.0025
 			)!
 		}
+		models2 := os.getenv('LLAMA_V_EMBEDDING_GEMMA2_MODELS')
+		if models2 != '' {
+			options := EmbeddingReplayOptions{
+				architecture:  'gemma-embedding2'
+				context:       1024
+				pooling_cases: 1
+				max_error:     0.0025
+			}
+			compare_embeddinggemma('embeddinggemma2-long', models2, .cpu, options)!
+			compare_embeddinggemma('embeddinggemma2-swa4-long', models2, .cpu, options)!
+		}
 	}
+}
+
+fn test_embeddinggemma2_matches_pinned_reference() ! {
+	models := os.getenv('LLAMA_V_EMBEDDING_GEMMA2_MODELS')
+	if models == '' {
+		return
+	}
+	backend := parse_backend(os.getenv_opt('LLAMA_V_EMBEDDING_BACKEND') or { 'cpu' })!
+	options := EmbeddingReplayOptions{
+		architecture: 'gemma-embedding2'
+		min_cosine:   0.994
+		max_error:    0.12
+		pooled_error: 0.05
+	}
+	full := compare_embeddinggemma('embeddinggemma2', models, backend, options)!
+	local := compare_embeddinggemma('embeddinggemma2-swa4', models, backend,
+		EmbeddingReplayOptions{ ...options, min_cosine: 0.97, max_error: 0.24 })!
+	assert compare_embedding_vectors(full, local).cosine < 0.995
+}
+
+fn test_embeddinggemma2_resolves_local_and_global_head_shapes() ! {
+	g := Gguf{
+		meta: {
+			'gemma-embedding2.attention.head_count':             Metadata(u32(4))
+			'gemma-embedding2.attention.head_count_kv':          [u32(2), 1]
+			'gemma-embedding2.attention.key_length':             u32(512)
+			'gemma-embedding2.attention.key_length_swa':         u32(256)
+			'gemma-embedding2.attention.value_length_swa':       u32(256)
+			'gemma-embedding2.attention.sliding_window_pattern': [true, false]
+			'gemma-embedding2.rope.dimension_count_swa':         u32(256)
+			'gemma-embedding2.embedding_length_per_layer_input': u32(512)
+			'gemma-embedding2.embedding_length_out':             u32(768)
+		}
+	}
+	shape := read_gemma_embedding2_config(&g, 512, 2)!
+	config := Config{ embedding_gemma2: shape }
+	local := config.encoder_attention(0)
+	global := config.encoder_attention(1)
+	assert local.q_size == 1024 && local.kv_heads == 2 && local.kv_size == 512
+	assert global.q_size == 2048 && global.kv_heads == 1 && global.kv_size == 512
+	assert local.rope_width == 256 && global.rope_width == 512
+	assert shape.output_width == 768 && shape.max_query == 2048
 }
 
 @[params]
 struct EmbeddingReplayOptions {
-	context       int = 64
-	pooling_cases int = 4
-	max_error     f64 = 0.06
+	architecture  string = 'gemma-embedding'
+	context       int    = 64
+	pooling_cases int    = 4
+	min_cosine    f64    = 0.9985
+	max_error     f64    = 0.06
+	pooled_error  f64    = 0.06
 }
 
 fn compare_embeddinggemma(name string, models string, backend Backend, options EmbeddingReplayOptions) ![]f32 {
@@ -140,7 +199,7 @@ fn compare_embeddinggemma(name string, models string, backend Backend, options E
 	assert spec.cases.len == options.pooling_cases
 	mut model := open_model(os.join_path(models, spec.file), backend: backend)!
 	defer { model.close() or { panic(err) } }
-	assert model.architecture() == 'gemma-embedding'
+	assert model.architecture() == options.architecture
 	assert model.mappings.len == 1
 	mapping := model.mappings[0]
 	assert mapping.size <= max_int
@@ -170,7 +229,12 @@ fn compare_embeddinggemma(name string, models string, backend Backend, options E
 			max_relative_error = math.max(max_relative_error, error.relative_error)
 		}
 		eprintln('${name} ${frame.pooling}: cosine >= ${min_cosine}, relative L2 error <= ${max_relative_error}')
-		assert min_cosine >= 0.9985 && max_relative_error <= options.max_error
+		error_limit := if pooling == .none {
+			options.max_error
+		} else {
+			math.min(options.max_error, options.pooled_error)
+		}
+		assert min_cosine >= options.min_cosine && max_relative_error <= error_limit
 		if pooling == .mean {
 			mean = rows[0]
 		}

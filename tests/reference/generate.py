@@ -31,6 +31,13 @@ EMBEDDING_GEMMA = (
 EMBEDDING_GEMMA_SWA4 = (
     "embeddinggemma-300M-swa4-Q8_0.gguf", "5ebcafe570e1b0401aed39e7a5a0127512fc1a8717f33d07709a7ecc8c7f064b",
 )
+EMBEDDING_GEMMA2 = (
+    "embeddinggemma-2-Q8_0.gguf", "2188ac1deca4b77dffefd603c2776a9d76d9d74ec01841392982ebb840b09135",
+)
+EMBEDDING_GEMMA2_SWA4 = (
+    "embeddinggemma-2-swa4-Q8_0.gguf", "5ff2fbcd9372656251a9c27cf8388dcb2c936ed880651fecf2e0922c444737f7",
+)
+EMBEDDING_GEMMA2_PROMPT = "東京の電車\n\n  café 42 🦊"
 PHI3_128K = (
     "Phi-3-mini-128k-instruct.Q4_K_M.gguf", "3b27c1a245243b3eadf6db453ddefd419a31e388820824beeba1c60eee17d05e",
 )
@@ -398,6 +405,8 @@ def main():
                         help="output directory for the generated DistilGPT2 IQ3 fixture")
     parser.add_argument("--case", choices=[case[0] for case in CASES] + ["samplers", "grammar", "embeddings",
                                                                       "embeddinggemma", "embeddinggemma-swa4", "embeddinggemma-long",
+                                                                      "embeddinggemma2", "embeddinggemma2-swa4",
+                                                                      "embeddinggemma2-long", "embeddinggemma2-swa4-long",
                                                                       "lora", "lora-moe", "control-vector", "draft-rejection",
                                                                       "ngram-simple", "ngram-map", "ngram-mod",
                                                                       "ngram-cache", "dry", "dry-bpe", "adaptive",
@@ -493,9 +502,15 @@ def main():
             ("embeddings", file, sha256, prompt),
             ("embeddinggemma", *EMBEDDING_GEMMA, "東京の電車"),
             ("embeddinggemma-swa4", *EMBEDDING_GEMMA_SWA4, "東京の電車"),
+            ("embeddinggemma2", *EMBEDDING_GEMMA2, EMBEDDING_GEMMA2_PROMPT),
+            ("embeddinggemma2-swa4", *EMBEDDING_GEMMA2_SWA4, EMBEDDING_GEMMA2_PROMPT),
         ]
         if args.case and "embeddinggemma-long" in args.case:
             embedding_cases.append(("embeddinggemma-long", *EMBEDDING_GEMMA, " blue sky" * 300 + " over 東京。"))
+        if args.case and "embeddinggemma2-long" in args.case:
+            embedding_cases.append(("embeddinggemma2-long", *EMBEDDING_GEMMA2, " blue sky" * 300 + " over 東京。"))
+        if args.case and "embeddinggemma2-swa4-long" in args.case:
+            embedding_cases.append(("embeddinggemma2-swa4-long", *EMBEDDING_GEMMA2_SWA4, " blue sky" * 300 + " over 東京。"))
         selected_embeddings = [case for case in embedding_cases if not args.case or case[0] in args.case]
         if selected_embeddings:
             embedding_probe = Path(directory) / "embedding_probe"
@@ -505,12 +520,15 @@ def main():
                 if name == "embeddinggemma-swa4" and not model.exists():
                     write_sliding_window_fixture(args.models / EMBEDDING_GEMMA[0], EMBEDDING_GEMMA[1],
                                                  model, "gemma-embedding", 512, 4, parser)
+                if name.startswith("embeddinggemma2-swa4") and not model.exists():
+                    write_sliding_window_fixture(args.models / EMBEDDING_GEMMA2[0], EMBEDDING_GEMMA2[1],
+                                                 model, "gemma-embedding2", 1024, 4, parser)
                 if digest(model) != sha256:
                     parser.error(f"unexpected SHA-256 for {model}")
                 command = [embedding_probe, model, prompt]
                 if name != "embeddings":
                     command.append("portable")
-                if name == "embeddinggemma-long":
+                if name.endswith("-long"):
                     command.append("mean")
                 result = json.loads(subprocess.check_output(command))
                 payload = dict(reference=REFERENCE, file=file, sha256=sha256, prompt=prompt, **result)

@@ -46,8 +46,11 @@ fn symmetric_attention_bounds(position int, positions int, window int) (int, int
 fn (mut model Model) embed_bidirectional(tokens []int, pooling EmbeddingPooling, options EmbeddingOptions) ![][]f32 {
 	c := model.config
 	positions := tokens.len
-	width := u64(c.dim) + u64(c.q_size) + 2 * u64(c.kv_size)
-	if u64(positions) * u64(c.kv_size) > max_int
+	encoder := c.embedding_gemma2
+	max_kv := math.max(c.kv_size, encoder.max_kv)
+	max_query := math.max(c.q_size, encoder.max_query)
+	width := u64(c.dim) + u64(max_query) + 2 * u64(max_kv) + u64(encoder.layer_width) * u64(c.layers)
+	if u64(positions) * u64(max_kv) > max_int
 		|| u64(positions) * width * sizeof(f32) > model.options.max_cache_bytes {
 		return error('bidirectional embedding workspace exceeds the context cache budget')
 	}
@@ -66,18 +69,23 @@ fn (mut model Model) embed_bidirectional(tokens []int, pooling EmbeddingPooling,
 	activations := lora_activations(backend.loras, tokens)
 	mut selections := [][]LoraSelection{len: positions}
 	mut hidden := [][]f32{len: positions}
+	mut layer_inputs := [][]f32{len: if encoder.layer_width > 0 { positions } else { 0 }}
 	for position, id in tokens {
 		backend.activate_loras(activations, position)
 		selections[position] = backend.loras
 		mut row := backend.embedding(model.embedding, id)!
 		float32.scal_unitary(c.gemma.embedding_scale, mut row)
 		hidden[position] = row
+		if encoder.layer_width > 0 {
+			layer_inputs[position] = model.gemma2_encoder.project_inputs(row, c, mut backend)!
+		}
 	}
 	mut queries := [][]f32{len: positions}
-	mut keys := []f32{len: positions * c.kv_size}
+	mut keys := []f32{len: positions * max_kv}
 	mut values := []f32{len: keys.len}
 	norm_options := RmsNormOptions{ round_variance: true }
 	for index, layer in model.layers {
+		shape := c.encoder_attention(index)
 		local := c.gemma.sliding_layers[index]
 		base := if local { c.gemma.local_rope_base } else { c.rope_base }
 		factor := if local { c.gemma.local_rope_factor } else { c.rope_factor }
@@ -85,12 +93,15 @@ fn (mut model Model) embed_bidirectional(tokens []int, pooling EmbeddingPooling,
 		for position, row in hidden {
 			backend.loras = selections[position]
 			normed := rms_norm(row, layer.attn_norm, c.epsilon, norm_options)
-			cosine, sine := ggml_rope_angles(c.rope_width, base, factor, position)
-			q, k, v, _ := layer.attention.positioned_qkv(normed, c, cosine, sine, mut backend)!
+			cosine, sine := ggml_rope_angles(shape.rope_width, base, factor, position)
+			q, k, mut v, _ := layer.attention.positioned_qkv(normed, shape, cosine, sine, mut backend)!
+			if encoder.layer_width > 0 {
+				normalize_attention_values(mut v, shape)
+			}
 			queries[position] = q
-			start := position * c.kv_size
-			copy(mut keys[start..start + c.kv_size], k)
-			copy(mut values[start..start + c.kv_size], v)
+			start := position * shape.kv_size
+			copy(mut keys[start..start + shape.kv_size], k)
+			copy(mut values[start..start + shape.kv_size], v)
 		}
 		for position, mut row in hidden {
 			backend.loras = selections[position]
@@ -99,12 +110,18 @@ fn (mut model Model) embed_bidirectional(tokens []int, pooling EmbeddingPooling,
 			} else {
 				0, positions
 			}
-			start := first * c.kv_size
-			limit := end * c.kv_size
-			attended := attention(queries[position], keys[start..limit], values[start..limit], c,
+			start := first * shape.kv_size
+			limit := end * shape.kv_size
+			attended := attention(queries[position], keys[start..limit], values[start..limit], shape,
 				end - first - 1)
 			projected := backend.project(layer.attention.wo, attended)!
-			layer.finish(mut row, projected, c, index, norm_options, mut backend)!
+			input := if encoder.layer_width > 0 {
+				offset := index * encoder.layer_width
+				layer_inputs[position][offset..offset + encoder.layer_width]
+			} else {
+				[]f32{}
+			}
+			layer.finish(mut row, projected, c, index, norm_options, input, mut backend)!
 		}
 	}
 	return model.pool_bidirectional(hidden, pooling, options.normalization, selections, mut backend)
@@ -114,21 +131,29 @@ fn (model &Model) pool_bidirectional(hidden [][]f32, pooling EmbeddingPooling, n
 	c := model.config
 	first := if pooling == .last { hidden.len - 1 } else { 0 }
 	end := if pooling == .cls { 1 } else { hidden.len }
+	output_width := if !isnil(model.gemma2_encoder.output) {
+		c.embedding_gemma2.output_width
+	} else {
+		c.dim
+	}
 	mut rows := [][]f32{cap: if pooling == .none { hidden.len } else { 1 }}
-	mut sum := []f64{len: if pooling == .mean { c.dim } else { 0 }}
+	mut sum := []f64{len: if pooling == .mean { output_width } else { 0 }}
 	for position in first .. end {
 		mut row := rms_norm(hidden[position], model.norm, c.epsilon, round_variance: true)
+		backend.loras = selections[position]
+		if !isnil(model.gemma2_encoder.output) {
+			row = backend.project(model.gemma2_encoder.output, row)!
+		}
 		if pooling == .mean {
 			for i, value in row {
 				sum[i] += value
 			}
 		} else {
-			backend.loras = selections[position]
 			rows << model.embedding_head.project(mut row, normalization, mut backend)!
 		}
 	}
 	if pooling == .mean {
-		mut mean := []f32{len: c.dim, init: f32(sum[index] / hidden.len)}
+		mut mean := []f32{len: output_width, init: f32(sum[index] / hidden.len)}
 		backend.loras = selections.last()
 		rows << model.embedding_head.project(mut mean, normalization, mut backend)!
 	}
