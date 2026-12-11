@@ -148,9 +148,9 @@ fn (m &Model) forward_image(rows [][]f32, begin int, capacity int, need_logits b
 		for i, row in hidden {
 			position := begin + i
 			cosine, sine := if layer.window > 0 {
-				gemma3_rope_angles(c.rope_width, c.gemma3.local_rope_base, 1, position)
+				ggml_rope_angles(c.rope_width, c.gemma3.local_rope_base, 1, position, [])
 			} else {
-				gemma3_rope_angles(c.rope_width, c.rope_base, c.rope_factor, position)
+				ggml_rope_angles(c.rope_width, c.rope_base, c.rope_factor, position, [])
 			}
 			normalized := rms_norm(row, layer.attn_norm, c.epsilon, norm_options)
 			query, _ := layer.attention.cache_query(normalized, c, layer_start + position * c.kv_size,

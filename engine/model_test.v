@@ -62,6 +62,22 @@ fn test_partial_rope_frequencies_use_the_rotated_width() {
 	assert math.abs(frequencies[1] - 0.1) < 1e-12
 }
 
+fn test_qwen3_asr_text_mrope_uses_zero_for_unassigned_frequency_pairs() ! {
+	g := Gguf{
+		meta: {
+			'qwen3vl.rope.dimension_sections': Metadata([u32(24), 20, 20, 0])
+		}
+	}
+	extra := read_qwen3vl_rope(&g, 128)!
+	assert extra.len == 64
+	assert !extra[..61].any(it)
+	assert extra[61] && extra[62] && !extra[63]
+	cosine, sine := ggml_rope_angles(128, 1000000, 1, 30000, extra)
+	assert cosine[61..63] == [f32(1), 1]
+	assert sine[61..63] == [f32(0), 0]
+	assert sine[63] != 0
+}
+
 fn test_gemma3_window_keeps_exactly_the_latest_tokens() ! {
 	zero := &WeightMatrix{ rows: 2, cols: 2, dense: vtl.zeros[f32]([2, 2]) }
 	unit := &WeightMatrix{

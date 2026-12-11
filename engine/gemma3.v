@@ -58,18 +58,3 @@ fn (config Gemma3Config) window_at(layer int) int {
 		0
 	}
 }
-
-fn gemma3_rope_angles(width int, base f32, factor f32, position int) ([]f32, []f32) {
-	mut cosine := []f32{len: width / 2}
-	mut sine := []f32{len: width / 2}
-	step := math.powf(base, -2.0 / f32(width))
-	scale := f32(1) / factor
-	mut theta := f32(position)
-	for i in 0 .. cosine.len {
-		angle := theta * scale
-		cosine[i] = math.cosf(angle)
-		sine[i] = math.sinf(angle)
-		theta *= step
-	}
-	return cosine, sine
-}

@@ -25,6 +25,7 @@ struct Config {
 	rope_factor  f32 = 1
 	rope_width   int
 	rope_layout  RopeLayout
+	mrope_extra  []bool
 	expert_count int
 	experts_used int
 	expert_scale f32
@@ -154,6 +155,11 @@ fn read_config(g &Gguf, architecture string) !Config {
 	if hidden == 0 || hidden > 32768 {
 		return error('invalid or unsupported ${architecture} feed-forward width')
 	}
+	mrope_extra := if architecture == 'qwen3vl' {
+		read_qwen3vl_rope(g, rope_width)!
+	} else {
+		[]bool{}
+	}
 	mut expert_scale := f32(1)
 	if expert_count > 0 {
 		if architecture !in ['llama', 'qwen3moe']
@@ -185,6 +191,7 @@ fn read_config(g &Gguf, architecture string) !Config {
 		rope_factor:  if rope_scaling == 'none' { f32(1) } else { rope_factor }
 		rope_width:   if is_gpt2 { 0 } else { int(rope_width) }
 		rope_layout:  if architecture == 'llama' { .interleaved } else { .split_half }
+		mrope_extra:  mrope_extra
 		expert_count: int(expert_count)
 		experts_used: int(experts_used)
 		expert_scale: expert_scale
@@ -198,9 +205,32 @@ fn read_config(g &Gguf, architecture string) !Config {
 	}
 }
 
+fn read_qwen3vl_rope(g &Gguf, rope_width u32) ![]bool {
+	if g.optional[u32]('qwen3vl.n_deepstack_layers', 0)! != 0 {
+		return error('Qwen3VL DeepStack inputs are unsupported')
+	}
+	sections := g.value[[]u32]('qwen3vl.rope.dimension_sections')!
+	mut frequencies := u64(0)
+	for section in sections {
+		frequencies += section
+	}
+	if frequencies == 0 || frequencies > rope_width {
+		return error('invalid Qwen3VL interleaved M-RoPE dimensions')
+	}
+	// Text positions are [p, p, p, 0]. Interleaving can select the fourth
+	// coordinate even when the declared sizes of the first three sum to
+	// the full width in pairs.
+	return []bool{len: int(rope_width / 2), init: qwen3vl_uses_extra_axis(index % int(frequencies), sections)}
+}
+
+fn qwen3vl_uses_extra_axis(sector int, sections []u32) bool {
+	return u64(sector) >= 3 * u64(sections[sector % 3])
+}
+
 fn load_model(g &Gguf, options ModelOptions) !Model {
 	architecture := g.value[string]('general.architecture')!
-	if architecture !in ['llama', 'qwen2', 'qwen3', 'qwen3moe', 'qwen35', 'lfm2', 'gpt2', 'gemma3'] {
+	if architecture !in ['llama', 'qwen2', 'qwen3', 'qwen3moe', 'qwen35', 'qwen3vl', 'lfm2', 'gpt2',
+		'gemma3'] {
 		return error('unsupported model architecture: ${architecture}')
 	}
 	lora_budget := g.check_weight_budget(options)!
@@ -233,7 +263,7 @@ fn load_model(g &Gguf, options ModelOptions) !Model {
 	is_gemma3 := architecture == 'gemma3'
 	ffn_norm_name := if is_qwen35 { 'post_attention_norm.weight' } else { 'ffn_norm.weight' }
 	has_attention_bias := architecture == 'qwen2'
-	has_qk_norm := architecture in ['qwen3', 'qwen3moe', 'qwen35', 'lfm2', 'gemma3']
+	has_qk_norm := architecture in ['qwen3', 'qwen3moe', 'qwen35', 'qwen3vl', 'lfm2', 'gemma3']
 	dense_attention_count := 4 + 3 * int(has_attention_bias) + 2 * int(has_qk_norm)
 	mut expected_count := 2 + int(has_output) + 2 * int(is_gpt2) + int(has_output_bias)
 	mut rope_freq := c.rope_frequencies()
@@ -544,8 +574,9 @@ fn (layer &AttentionWeights) cache_query(normed []f32, c Config, token_start int
 		q = unsafe { q[..c.q_size] }
 	}
 	if layer.q_norm.len > 0 {
-		rms_norm_heads(mut q, layer.q_norm, c.epsilon, round_variance: c.gemma3.query_scale > 0)
-		rms_norm_heads(mut k, layer.k_norm, c.epsilon, round_variance: c.gemma3.query_scale > 0)
+		round_variance := c.gemma3.query_scale > 0 || c.mrope_extra.len > 0
+		rms_norm_heads(mut q, layer.q_norm, c.epsilon, round_variance: round_variance)
+		rms_norm_heads(mut k, layer.k_norm, c.epsilon, round_variance: round_variance)
 	}
 	rotate(mut q, c.head_size, c.rope_layout, cosine, sine)
 	rotate(mut k, c.head_size, c.rope_layout, cosine, sine)
@@ -605,9 +636,24 @@ fn rope_angles(frequencies []f64, position int) ([]f32, []f32) {
 	return cosine, sine
 }
 
+fn ggml_rope_angles(width int, base f32, factor f32, position int, zero_position []bool) ([]f32, []f32) {
+	mut cosine := []f32{len: width / 2}
+	mut sine := []f32{len: width / 2}
+	step := math.powf(base, -2.0 / f32(width))
+	scale := f32(1) / factor
+	mut theta := f32(position)
+	for i in 0 .. cosine.len {
+		angle := if zero_position.len > 0 && zero_position[i] { f32(0) } else { theta * scale }
+		cosine[i] = math.cosf(angle)
+		sine[i] = math.sinf(angle)
+		theta *= step
+	}
+	return cosine, sine
+}
+
 fn (m &Model) forward_embedding(id int, position int, context int, need_output bool, mut cache KvCache, mut backend ProjectorHandle) ![]f32 {
 	c := m.config
-	norm_options := RmsNormOptions{ round_variance: c.gemma3.embedding_scale > 0 }
+	norm_options := RmsNormOptions{ round_variance: c.gemma3.embedding_scale > 0 || c.mrope_extra.len > 0 }
 	mut x := backend.embedding(m.embedding, id)!
 	if c.gemma3.embedding_scale > 0 {
 		float32.scal_unitary(c.gemma3.embedding_scale, mut x)
@@ -616,12 +662,14 @@ fn (m &Model) forward_embedding(id int, position int, context int, need_output b
 		float32.axpy_unitary(1, m.position_embedding.row(position), mut x)
 	}
 	cosine, sine := if c.gemma3.embedding_scale > 0 {
-		gemma3_rope_angles(c.rope_width, c.rope_base, c.rope_factor, position)
+		ggml_rope_angles(c.rope_width, c.rope_base, c.rope_factor, position, [])
+	} else if c.mrope_extra.len > 0 {
+		ggml_rope_angles(c.rope_width, c.rope_base, 1, position, c.mrope_extra)
 	} else {
 		rope_angles(m.rope_freq, position)
 	}
 	local_cosine, local_sine := if c.gemma3.sliding_window > 0 {
-		gemma3_rope_angles(c.rope_width, c.gemma3.local_rope_base, 1, position)
+		ggml_rope_angles(c.rope_width, c.gemma3.local_rope_base, 1, position, [])
 	} else {
 		[]f32{}, []f32{}
 	}

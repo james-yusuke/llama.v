@@ -46,6 +46,9 @@ CASES = [
     ("gemma3-270m-swa", *GEMMA3, "<start_of_turn>user\nRemember the word apricot."
      + " Rain snow wind sun." * 101
      + "\nWhat word should you remember?<end_of_turn>\n<start_of_turn>model\n", 640),
+    ("qwen3-asr-text", "Qwen3-ASR-0.6B-Q8_0.gguf", "05c9e10cecb37f6fc0cac0e786195dba82f12c15021f0b8a09473dbf3b6f090d",
+     "<|im_start|>system\n<|im_end|>\n<|im_start|>user\n日本語と English 123.<|im_end|>\n"
+     "<|im_start|>assistant\nlanguage Japanese<asr_text>", 64),
 ]
 INFILL_CODER = (
     "Qwen2.5-Coder-0.5B-Q4_0.gguf", "04ec983399a8d71f858d0fbe1f125aabacfe0b240dadd80bef5c11c5f3d79a42",

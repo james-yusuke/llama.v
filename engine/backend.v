@@ -22,7 +22,7 @@ fn (model &Model) new_projector_handle(options ContextOptions) !&ProjectorHandle
 	loras := model.resolve_loras(options.loras)!
 	model.validate_control_vector(options.control_vector)!
 	return &ProjectorHandle{
-		round_q8_0_inputs: model.config.gemma3.embedding_scale > 0
+		round_q8_0_inputs: model.config.gemma3.embedding_scale > 0 || model.arch == 'qwen3vl'
 		projector:         new_projector(model.options.backend)!
 		loras:             loras
 		control_vector:    options.control_vector

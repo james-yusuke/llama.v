@@ -167,6 +167,13 @@ fn test_extended_llama_cpp_reference() ! {
 	}
 }
 
+fn test_qwen3_asr_text_decoder_matches_pinned_reference() ! {
+	models := os.getenv('LLAMA_V_ASR_MODELS')
+	if models != '' {
+		compare_reference('qwen3-asr-text', models, f32(0.65))!
+	}
+}
+
 fn test_llama32_reference() ! {
 	if os.getenv('LLAMA_V_LLAMA32_PARITY') == '1' {
 		compare_reference('llama32', os.join_path(@VMODROOT, 'models'), f32(0.3))!

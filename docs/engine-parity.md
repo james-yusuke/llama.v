@@ -8,7 +8,7 @@ while the shipped engine uses V, VTL/VSL and the platform GPU drivers.
 | Area | Current coverage |
 | --- | --- |
 | Model loading | Little-endian GGUF v2/v3 with 64-bit tensor offsets and sharded files. Tests check missing shards, metadata mismatches, duplicate names, range errors and offsets above 4 GiB. Mapped files, decoded weights, GPU weights and caches have configurable byte budgets. |
-| Model architectures | Llama, Qwen2, Qwen3, Qwen3 MoE, Qwen3.5 text, Gemma 3 text and TinyGemma3 vision, GPT-2, and dense causal LFM2. |
+| Model architectures | Llama, Qwen2, Qwen3, Qwen3 MoE, Qwen3.5 text, the Qwen3-ASR text decoder (`qwen3vl`), Gemma 3 text and TinyGemma3 vision, GPT-2, and dense causal LFM2. |
 | Weights | F32, F16, BF16, Q4_0, Q4_1, Q5_0, Q5_1, Q8_0, Q2_K, Q3_K, Q4_K, Q5_K, Q6_K, IQ4_NL and IQ4_XS. F16 and BF16 weights use F32 projection storage. K-quant and IQ4_XS projections round activations to Q8_K. IQ4_NL uses Q8_0 rounding. The CPU uses integer inner products for Q2_K, Q3_K and both IQ4 formats. |
 | Tokenization | SentencePiece-style Llama and byte-level BPE, including Llama 3 and GPT-2. End-of-generation IDs match the recorded model fixtures. |
 | Inference state | V contexts keep a dense F32 KV cache and recurrent state for Qwen3.5 and LFM2. Gemma 3 local layers mask cached tokens outside the sliding window. Batch contexts keep separate caches and positions per sequence. |
@@ -279,6 +279,30 @@ snapshot test checks that inference can resume after an image prompt.
 
 With a matching GPU build, set `LLAMA_V_VISION_BACKEND` to `vulkan` or
 `metal` to run the same comparison on the device.
+
+### Qwen3-ASR text decoder comparison
+
+Place `Qwen3-ASR-0.6B-Q8_0.gguf` from the pinned Apache-2.0 revision in
+`models/`. The fixture checks text tokenization, EOG IDs and four replay
+steps with the model's `<asr_text>` delimiter. Audio projection and
+multidimensional image positions remain pending. [Pinned download](https://huggingface.co/ggml-org/Qwen3-ASR-0.6B-GGUF/tree/b98bf4381df3b400b929dcaff0dc83b6dafe221b)
+
+```sh
+python3 tests/reference/generate.py .build/port-reference/upstream .build/port-reference/build \
+  --case qwen3-asr-text --models models
+LLAMA_V_ASR_MODELS=models v -prod test engine/reference_test.v
+```
+
+On Apple M4, the prompt and EOG IDs matched on all three backends. The test
+allows a maximum absolute logit error of 0.65. On the same fixture, disabling
+llama.cpp's additional CPU buffers changed sampled logits by up to 0.359,
+with the same greedy IDs.
+
+| Apple M4 backend | Maximum sampled logit error | Greedy IDs matched |
+| --- | ---: | ---: |
+| CPU | 0.51122 | 4/4 |
+| VTL Vulkan | 0.44007 | 4/4 |
+| Metal | 0.48172 | 4/4 |
 
 ## Baseline observations
 

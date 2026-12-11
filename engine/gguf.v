@@ -143,6 +143,16 @@ fn (mut r Reader) metadata(key string) !Metadata {
 					}
 					return tokens
 				}
+				'qwen3vl.rope.dimension_sections' {
+					if item_kind !in [u32(4), 5] || count != 4 {
+						return error('invalid Qwen3VL RoPE dimension sections')
+					}
+					mut sections := []u32{len: 4}
+					for i in 0 .. sections.len {
+						sections[i] = r.uint32()!
+					}
+					return sections
+				}
 				'lfm2.attention.head_count_kv' {
 					if item_kind !in [u32(4), 5] || count > 128 {
 						return error('invalid LFM2 KV head counts')
