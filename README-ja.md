@@ -229,6 +229,8 @@ CLI は V の `engine` モジュールを経由します。`engine.open_model` �
 
 `model.new_batch_context` は複数系列のトークンを混ぜた入力を受け付けます。射影バックエンドを共有し、KV キャッシュ、トークン位置、再帰状態は系列ごとに保持します。キャッシュ上限はバッチコンテキスト全体に適用します。 [複数系列の使用例](engine_api_test.v)
 
+再帰状態を持たないモデルでは `model.new_shared_batch_context` で複数系列に共通の KV プールを割り当てられます。`BatchToken.shared_with` にほかの系列 ID を指定すると共通プレフィックスを一度だけ推論し、`share_sequence_range` で既存の範囲を別の系列に追加できます。 [共有キャッシュの挙動と比較テスト](docs/engine-parity.md#shared-batch-kv-cache)
+
 単一軸の注意機構を使い、再帰状態を持たないテキストモデルでは、`remove_sequence_range` でキャッシュを範囲指定で削除し、`shift_sequence_positions` や `divide_sequence_positions` で位置を変更できます。次の入力は残っている最大位置の直後に追加されます。`keep_sequence` でほかの系列を消去でき、編集後の系列は `save_sequence` と `restore_sequence` で保存・復元できます。 [キャッシュ操作と比較結果](docs/engine-parity.md#batch-cache-edits)
 
 `context.save_state` で KV キャッシュ、再帰状態、直近のロジットをバイト列として保存できます。同じ GGUF を開き、保存済みトークン列が入るコンテキストに `context.restore_state` で復元します。直近のロジットは `context.logits` で取得できます。 [状態の保存と復元の使用例](engine_api_test.v)

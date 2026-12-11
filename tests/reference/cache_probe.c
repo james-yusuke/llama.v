@@ -51,7 +51,7 @@ int main(int argc, char **argv) {
     llama_token tokens[64];
     const int n_tokens = llama_tokenize(vocab, argv[2], (int)strlen(argv[2]), tokens, 64, true, true);
     if (n_tokens < 1) return 1;
-    struct llama_batch batch = llama_batch_init(64, 0, 1);
+    struct llama_batch batch = llama_batch_init(64, 0, 2);
     printf("{\"tokens\":[");
     for (int i = 0; i < n_tokens; ++i) printf("%s%d", i ? "," : "", tokens[i]);
     printf("],\"frames\":[");
@@ -59,21 +59,25 @@ int main(int argc, char **argv) {
         char operation[16];
         int id, start, end, argument;
         if (sscanf(argv[i], "%15[^:]:%d:%d:%d:%d", operation, &id, &start, &end, &argument) != 5) return 2;
-        const bool output = strcmp(operation, "decode") == 0;
+        const bool shared = strcmp(operation, "prefill-shared") == 0 || strcmp(operation, "decode-shared") == 0;
+        const bool output = strcmp(operation, "decode") == 0 || strcmp(operation, "decode-shared") == 0;
         int position = -1;
-        if (output || strcmp(operation, "prefill") == 0) {
+        if (output || shared || strcmp(operation, "prefill") == 0) {
             position = llama_memory_seq_pos_max(memory, id) + 1;
             batch.n_tokens = output ? 1 : n_tokens;
             for (int j = 0; j < batch.n_tokens; ++j) {
                 batch.token[j] = output ? argument : tokens[j];
                 batch.pos[j] = position + j;
-                batch.n_seq_id[j] = 1;
+                batch.n_seq_id[j] = shared ? 2 : 1;
                 batch.seq_id[j][0] = id;
+                if (shared) batch.seq_id[j][1] = start;
                 batch.logits[j] = output;
             }
             if (llama_decode(ctx, batch) != 0) return 1;
         } else if (strcmp(operation, "remove") == 0) {
             if (!llama_memory_seq_rm(memory, id, start, end)) return 1;
+        } else if (strcmp(operation, "share") == 0) {
+            llama_memory_seq_cp(memory, id, argument, start, end);
         } else if (strcmp(operation, "keep") == 0) {
             llama_memory_seq_keep(memory, id);
         } else if (strcmp(operation, "shift") == 0) {

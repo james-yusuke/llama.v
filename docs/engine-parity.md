@@ -27,7 +27,7 @@ to compare the inventory with a clean checkout of the baseline revision.
 | Feature | Current implementation | Required comparison |
 | --- | --- | --- |
 | Model loading and inference | Supported text models and weights listed above | Exercise the pinned GGUF versions, tensor kinds, tokenizer families and inference architectures. Compare token IDs, end conditions, tensor operations and fixed-sequence logits. |
-| Batches and sequences | Selected logit positions, interleaved sequences with independent caches, and whole-prefix copy between sequence slots. Text batch tests cover range removal, position edits and continuation. | Port shared prefix cells, range copy, recurrent rollback and automatic sliding-window cache reuse. |
+| Batches and sequences | Selected logit positions, interleaved sequences, and independent or shared KV storage. Text batch tests cover shared inputs, range copy, removal, position edits and continuation. | Port recurrent rollback, shared recurrent state and automatic sliding-window cache reuse. |
 | State save and restore | V snapshots include the position, final logits, F32 KV cache and recurrent state. A batch context can save and restore one sequence independently, including edited positions and pending key rotations. | Compare additional state types and upstream sequence operations as they are ported. |
 | Sampling and constraints | Greedy and seeded CPU distribution, Mirostat v1/v2, adaptive-p, configurable order, logit bias, repeat/frequency/presence and DRY penalties, top-n-sigma, top-k, typical, top-p, min-p, XTC, infill, and static and dynamic temperature. GBNF constrains generated tokens eagerly or after a token or literal trigger. JSON Schema converts to the same GBNF engine. Pinned comparisons check sampler traces, grammar and schema masks, and EOG. | Port backend sampling and regular-expression grammar triggers. Expand schema comparison to regex edge cases, one-sided integer limits, numeric constant spellings, overlapping `allOf` properties and further vocabularies. |
 | Adapters and embeddings | GGUF LoRA with token embedding, dense and routed expert weights, adapter switching with a populated cache, and aLoRA invocation matching. GGUF control vectors support scales, inclusive layer ranges and switching on an existing cache. Token embeddings support mean, CLS and last-token pooling. | Check adapters across more model architectures and port encoders and reranker pooling. |
@@ -139,6 +139,46 @@ after combined division and shifting. [Pinned model parameters](https://github.c
 python3 tests/reference/generate.py .build/port-reference/upstream .build/port-reference/build --case cache
 v -prod engine/reference_test.v
 LLAMA_V_CACHE_EDIT_MODELS=models v -prod engine/reference_test.v
+```
+
+## Shared batch KV cache
+
+`model.new_shared_batch_context` takes a capacity for each sequence and a
+separate total capacity for KV cells. A token with additional sequence IDs in
+`BatchToken.shared_with` runs one inference step and adds one cell to the pool.
+Each member can append its own suffix. [Pinned unified cache](https://github.com/ggml-org/llama.cpp/blob/1579b02545274244eb159d204218d8dfab37baf0/include/llama.h#L421-L427)
+
+```mermaid
+flowchart LR
+    A[Sequence 0] --> P[Shared prefix cells]
+    B[Sequence 1] --> P
+    A --> S0[Sequence 0 suffix]
+    B --> S1[Sequence 1 suffix]
+```
+
+`share_sequence_range` attaches the selected cells to another sequence and
+preserves its existing memberships. Repeating the same attachment is
+idempotent. `copy_sequence` replaces the destination with the source's cells.
+Removing a sequence's membership frees a cell when its last owner leaves.
+Moving or dividing a shared cell's position affects all owners. An individual
+sequence snapshot restores its own cells in the destination pool. [Pinned range copy](https://github.com/ggml-org/llama.cpp/blob/1579b02545274244eb159d204218d8dfab37baf0/src/llama-kv-cache.cpp#L494-L535)
+
+Shared inputs require matching position bounds and RoPE offsets. When member histories have
+diverged within those bounds, the V API uses the history of `sequence_id`
+for attention. The pinned engine selects a member by iterating an unordered
+set. The comparison fixture uses shared inputs over a common history, then
+compares separate continuations after range attachment, removal and position
+edits. [Pinned batch membership](https://github.com/ggml-org/llama.cpp/blob/1579b02545274244eb159d204218d8dfab37baf0/src/llama-batch.cpp#L228-L249)
+
+With 16 pooled cells and two sequence capacities of 32, the stories260K
+fixture matched all seven greedy IDs and cached position bounds on Apple M4.
+The maximum sampled logit error was `0.00000906` on CPU, `0.00001574` on VTL
+Vulkan, `0.00001097` on Metal and `0.00000525` on OpenCL. The optional Gemma 3
+and Phi-3 cache fixtures also run in pooled mode on CPU. [Shared reference fixture](../tests/reference/cache-shared.json)
+
+```sh
+python3 tests/reference/generate.py .build/port-reference/upstream .build/port-reference/build --case cache-shared
+v -prod engine/reference_test.v
 ```
 
 ## Reproduce the reference

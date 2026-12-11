@@ -200,6 +200,68 @@ fn test_batch_cache_copy_and_rejected_edits() ! {
 	batch.decode([engine.BatchToken{ sequence_id: 1, token_id: tokens[0] }])!
 }
 
+fn test_shared_cache_releases_cells_only_when_the_last_sequence_leaves() ! {
+	mut model := engine.open_model(os.join_path(@VMODROOT, 'models', 'stories260K.gguf'))!
+	defer { model.close() or { panic(err) } }
+	mut batch := model.new_shared_batch_context({
+		0: 8
+		1: 8
+		2: 8
+	}, 5)!
+	defer { batch.close() }
+	tokens := model.tokenize('Once upon a time', 8)!
+	batch.decode(tokens[..3].map(engine.BatchToken{ token_id: it, shared_with: [1] }))!
+	primary := batch.save_sequence(0)!
+	secondary := batch.save_sequence(1)!
+	assert primary == secondary
+	batch.share_sequence_range(0, 2, 1, 3)!
+	if _ := batch.sequence_logits(2) {
+		assert false, 'a copied range alone has no decoded logits'
+	}
+	partial := batch.save_sequence(2)!
+	batch.reset_sequence(0)!
+	if _ := batch.decode(tokens[..3].map(engine.BatchToken{ token_id: it })) {
+		assert false, 'resetting one owner must leave the other members intact'
+	}
+	batch.decode([
+		engine.BatchToken{ sequence_id: 1, token_id: tokens[3], output: true },
+		engine.BatchToken{ sequence_id: 2, token_id: tokens[3], output: true },
+	])!
+	if _ := batch.restore_sequence(0, partial) {
+		assert false, 'restoring a snapshot must reserve its independent cells'
+	}
+	first, last := batch.sequence_position_range(0)!
+	assert first == -1 && last == -1
+	batch.keep_sequence(2)!
+	batch.restore_sequence(0, partial)!
+	restored := batch.save_sequence(0)!
+	assert restored == partial
+
+	mut independent := model.new_batch_context({
+		0: 8
+	})!
+	defer { independent.close() }
+	independent.restore_sequence(0, partial)!
+	batch.reset_sequence(2)!
+	input := [engine.BatchToken{ token_id: tokens[4], output: true }]
+	expected := independent.decode(input)!
+	actual := batch.decode(input)!
+	assert actual[0].position == 3 && actual[0].logits == expected[0].logits
+
+	batch.reset_sequence(0)!
+	batch.decode(tokens[..2].map(engine.BatchToken{ token_id: it, shared_with: [1] }))!
+	batch.decode([
+		engine.BatchToken{ sequence_id: 0, token_id: tokens[2] },
+		engine.BatchToken{ sequence_id: 1, token_id: tokens[3] },
+	])!
+	primary_only := batch.save_sequence(0)!
+	independent.restore_sequence(0, primary_only)!
+	primary_next := independent.decode(input)!
+	shared_next := batch.decode([engine.BatchToken{ token_id: tokens[4], output: true, shared_with: [1] }])!
+	assert shared_next[0].logits == primary_next[0].logits
+	assert batch.sequence_logits(1)! == primary_next[0].logits
+}
+
 fn test_batch_context_checks_the_combined_cache_budget() ! {
 	mut model := engine.open_model(os.join_path(@VMODROOT, 'models', 'stories260K.gguf'),
 		max_cache_bytes: 4096

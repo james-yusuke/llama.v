@@ -69,9 +69,9 @@ fn (mut context Context) snapshot_digest(position int) ![]u8 {
 	return digest.sum([]u8{})
 }
 
-fn (context &Context) snapshot_size(position int, header_size int) !int {
+fn (context &Context) snapshot_size(position int, header_size int, has_logits bool) !int {
 	attention, recurrent := context.model.config.cache_elements()
-	logits := if position > 0 { context.model.tokenizer.tokens.len } else { 0 }
+	logits := if has_logits { context.model.tokenizer.tokens.len } else { 0 }
 	size := header_size + (2 * attention * position + recurrent + logits) * i64(sizeof(f32)) + sha256.size
 	if size > max_int {
 		return error('context snapshot exceeds the supported byte range')
@@ -83,6 +83,21 @@ fn (context &Context) snapshot_size(position int, header_size int) !int {
 fn (context &Context) snapshot_cache(position int) [][]f32 {
 	mut arrays := [][]f32{}
 	c := context.model.config
+	if !isnil(context.cache.shared) {
+		pool := context.cache.shared
+		for layer in 0 .. c.layers {
+			base := layer * pool.capacity * c.kv_size
+			for slot in context.cache.shared_rows {
+				start := base + slot * c.kv_size
+				arrays << unsafe { pool.keys[start..start + c.kv_size] }
+			}
+			for slot in context.cache.shared_rows {
+				start := base + slot * c.kv_size
+				arrays << unsafe { pool.values[start..start + c.kv_size] }
+			}
+		}
+		return arrays
+	}
 	mut cache_index := 0
 	for layer, state in context.cache.recurrent {
 		if c.delta.recurrent(layer) || c.short_conv.recurrent(layer) {
@@ -99,19 +114,43 @@ fn (context &Context) snapshot_cache(position int) [][]f32 {
 	return arrays
 }
 
+fn (context &Context) snapshot_cells(has_logits bool) ([]CacheCell, bool) {
+	if isnil(context.cache.shared) {
+		if context.cache.cells.len == 0 && context.position > 0 && !has_logits {
+			return context.cache_cells(), context.cache.shift_pending
+		}
+		return context.cache.cells, context.cache.shift_pending
+	}
+	if context.position == 0 {
+		return []CacheCell{}, false
+	}
+	pending := context.cache.shared.shift_pending
+	if pending || !has_logits {
+		return context.cache_cells(), pending
+	}
+	for row, slot in context.cache.shared_rows {
+		if context.cache.shared.cells[slot].position != row {
+			return context.cache_cells(), false
+		}
+	}
+	return []CacheCell{}, false
+}
+
 // Save the positions, KV cache, recurrent state and last logits as native V state bytes.
 pub fn (mut context Context) save_state() ![]u8 {
 	if context.closed || context.failed {
 		return error('cannot save a closed or failed context')
 	}
-	version, header_size := if context.cache.cells.len > 0 {
+	has_logits := context.position > 0 && context.last_logits.len > 0
+	cells, pending := context.snapshot_cells(has_logits)
+	version, header_size := if cells.len > 0 {
 		edited_cache_state_version, edited_cache_header_size + context.position * 8
 	} else if context.rope_offset != 0 {
 		mrope_state_version, mrope_state_header_size
 	} else {
 		state_version, state_header_size
 	}
-	size := context.snapshot_size(context.position, header_size)!
+	size := context.snapshot_size(context.position, header_size, has_logits)!
 	model_digest := context.snapshot_digest(context.position)!
 	mut data := []u8{len: size}
 	for i, value in state_magic.bytes() {
@@ -125,8 +164,9 @@ pub fn (mut context Context) save_state() ![]u8 {
 	if version == mrope_state_version {
 		binary.little_endian_put_u32_at(mut data, u32(context.rope_offset), state_header_size)
 	} else if version == edited_cache_state_version {
-		binary.little_endian_put_u32_at(mut data, u32(context.cache.shift_pending), state_header_size)
-		for i, cell in context.cache.cells {
+		flags := u32(pending) | (u32(!has_logits) << 1)
+		binary.little_endian_put_u32_at(mut data, flags, state_header_size)
+		for i, cell in cells {
 			offset := edited_cache_header_size + i * 8
 			binary.little_endian_put_u32_at(mut data, u32(cell.position), offset)
 			binary.little_endian_put_u32_at(mut data, u32(cell.shift), offset + 4)
@@ -166,7 +206,13 @@ pub fn (mut context Context) restore_state(data []u8) ! {
 		edited_cache_state_version { edited_cache_header_size + int(position) * 8 }
 		else { return error('unsupported context snapshot version') }
 	}
-	if data.len != context.snapshot_size(int(position), header_size)! {
+	flags := if version == edited_cache_state_version && data.len >= edited_cache_header_size {
+		binary.little_endian_u32_at(data, state_header_size)
+	} else {
+		u32(0)
+	}
+	has_logits := position > 0 && flags & 2 == 0
+	if data.len != context.snapshot_size(int(position), header_size, has_logits)! {
 		return error('invalid context snapshot size')
 	}
 	footer := data.len - sha256.size
@@ -183,7 +229,7 @@ pub fn (mut context Context) restore_state(data []u8) ! {
 		return error('invalid M-RoPE offset in context snapshot')
 	}
 	cells, pending := if version == edited_cache_state_version {
-		context.restore_cache_cells(data, int(position))!
+		context.restore_cache_cells(data, int(position), flags)!
 	} else {
 		[]CacheCell{}, false
 	}
@@ -194,8 +240,11 @@ pub fn (mut context Context) restore_state(data []u8) ! {
 		}
 		return error('context snapshot belongs to a different GGUF model or LoRA selection or control vector')
 	}
+	if !isnil(context.cache.shared) {
+		context.allocate_snapshot_rows(int(position), cells, pending)!
+	}
 	mut arrays := context.snapshot_cache(int(position))
-	logit_count := if position > 0 { context.model.tokenizer.tokens.len } else { 0 }
+	logit_count := if has_logits { context.model.tokenizer.tokens.len } else { 0 }
 	context.last_logits = []f32{len: logit_count}
 	arrays << context.last_logits
 	mut offset := header_size
@@ -207,17 +256,19 @@ pub fn (mut context Context) restore_state(data []u8) ! {
 	}
 	context.position = int(position)
 	context.rope_offset = int(rope_offset)
-	context.cache.set_cells(cells, pending)
+	if isnil(context.cache.shared) {
+		context.cache.set_cells(cells, pending)
+	}
 	context.failed = false
 }
 
-fn (context &Context) restore_cache_cells(data []u8, count int) !([]CacheCell, bool) {
+fn (context &Context) restore_cache_cells(data []u8, count int, flags u32) !([]CacheCell, bool) {
 	if context.owns_backend {
 		return error('restore an edited sequence snapshot in a batch context')
 	}
-	flags := binary.little_endian_u32_at(data, state_header_size)
+	pending := flags & 1 != 0
 	_, recurrent := context.model.config.cache_elements()
-	if count == 0 || flags > 1 || recurrent > 0 || (flags == 1
+	if count == 0 || flags > 3 || recurrent > 0 || (pending
 		&& context.model.config.qwen3vl.rope_axes.len > 0) {
 		return error('invalid edited cache in context snapshot')
 	}
@@ -227,10 +278,10 @@ fn (context &Context) restore_cache_cells(data []u8, count int) !([]CacheCell, b
 		offset := edited_cache_header_size + i * 8
 		position := binary.little_endian_u32_at(data, offset)
 		shift := int(i32(binary.little_endian_u32_at(data, offset + 4)))
-		if position >= limit || (flags == 0 && shift != 0) {
+		if position >= limit || (!pending && shift != 0) {
 			return error('invalid KV position or shift in context snapshot')
 		}
 		cells << CacheCell{ position: int(position), shift: shift }
 	}
-	return cells, flags == 1
+	return cells, pending
 }

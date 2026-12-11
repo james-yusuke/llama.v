@@ -100,8 +100,18 @@ CACHE_SWA_OPERATIONS = [
     ("prefill", 0, 0, 0, 0), ("shift", 0, 4, 6, 5), ("decode", 0, 0, 0, 100),
     ("shift", 0, -1, 3, 512), ("remove", 0, 512, 513, 0), ("decode", 0, 0, 0, 42),
 ]
+CACHE_SHARED_OPERATIONS = [
+    ("prefill-shared", 0, 1, 0, 0), ("decode-shared", 0, 1, 0, 13),
+    ("decode", 0, 0, 0, 42), ("decode", 1, 0, 0, 100),
+    ("share", 0, 7, -1, 1), ("share", 0, 7, -1, 1), ("remove", 0, 1, 3, 0),
+    ("shift", 0, 3, 5, 2), ("divide", 1, 5, 7, 2),
+    ("decode", 1, 0, 0, 100), ("shift", 0, -1, 1, -1), ("decode", 0, 0, 0, 276),
+    ("keep", 1, 0, 0, 0), ("decode", 0, 0, 0, 1), ("remove", 1, -1, -1, 0),
+    ("decode", 0, 0, 0, 42),
+]
 CACHE_CASES = {
     "cache": ("stories", CACHE_OPERATIONS),
+    "cache-shared": ("stories", CACHE_SHARED_OPERATIONS),
     "cache-swa": ("gemma3-270m", CACHE_SWA_OPERATIONS),
     "cache-longrope": ("phi3-mini-128k-long", [op for op in CACHE_OPERATIONS if op[1] == 0]),
 }

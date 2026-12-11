@@ -54,7 +54,7 @@ struct CacheReference {
 	frames     []CacheReferenceFrame
 }
 
-fn compare_cache_reference(name string, models string, logit_limit f32) ! {
+fn compare_cache_reference(name string, models string, logit_limit f32, shared_capacity int) ! {
 	fixture := os.join_path(@VMODROOT, 'tests', 'reference', name + '.json')
 	spec := json2.decode[CacheReference](os.read_file(fixture)!)!
 	assert spec.reference == reference_revision
@@ -76,7 +76,11 @@ fn compare_cache_reference(name string, models string, logit_limit f32) ! {
 	for op in spec.operations {
 		capacities[op.id] = spec.context
 	}
-	mut batch := model.new_batch_context(capacities)!
+	mut batch := if shared_capacity > 0 {
+		model.new_shared_batch_context(capacities, shared_capacity)!
+	} else {
+		model.new_batch_context(capacities)!
+	}
 	defer { batch.close() }
 	mut max_error := f32(0)
 	mut outputs := 0
@@ -84,14 +88,19 @@ fn compare_cache_reference(name string, models string, logit_limit f32) ! {
 		frame := spec.frames[index]
 		match op.name {
 			'prefill' { batch.decode(tokens.map(BatchToken{ sequence_id: op.id, token_id: it }))! }
+			'prefill-shared' {
+				batch.decode(tokens.map(BatchToken{ sequence_id: op.id, token_id: it, shared_with: [op.start] }))!
+			}
+			'share' { batch.share_sequence_range(op.id, op.argument, op.start, op.end)! }
 			'remove' { batch.remove_sequence_range(op.id, op.start, op.end)! }
 			'keep' { batch.keep_sequence(op.id)! }
 			'shift' { batch.shift_sequence_positions(op.id, op.start, op.end, op.argument)! }
 			'divide' { batch.divide_sequence_positions(op.id, op.start, op.end, op.argument)! }
-			'decode' {
-				result := batch.decode([BatchToken{ sequence_id: op.id, token_id: op.argument, output: true }])!
+			'decode', 'decode-shared' {
+				members := if op.name == 'decode-shared' { [op.start] } else { []int{} }
+				result := batch.decode([BatchToken{ sequence_id: op.id, token_id: op.argument, output: true, shared_with: members }])!
 				assert result.len == 1 && result[0].position == frame.position
-				assert result[0].sequence_id == op.id
+				assert result[0].sequence_id == op.id && result[0].shared_with == members
 				mut logits := result[0].logits.clone()
 				greedy := sample(mut logits, 0)!
 				if greedy != frame.next {
@@ -102,6 +111,7 @@ fn compare_cache_reference(name string, models string, logit_limit f32) ! {
 				for score in frame.scores {
 					delta := math.abs(logits[score.id] - score.logit)
 					max_error = math.max(max_error, delta)
+					assert delta <= logit_limit, '${name}: operation ${index}, token ${score.id}, expected ${score.logit}, got ${logits[score.id]}'
 				}
 				outputs++
 			}
@@ -120,16 +130,24 @@ fn compare_cache_reference(name string, models string, logit_limit f32) ! {
 		}
 	}
 	assert outputs > 0
-	assert max_error <= logit_limit, '${name}: maximum sampled logit error ${max_error}'
 	eprintln('${name}: ${outputs} greedy IDs matched, maximum sampled logit error ${max_error}')
 }
 
 fn test_batch_cache_edits_match_pinned_reference() ! {
-	compare_cache_reference('cache', os.join_path(@VMODROOT, 'models'), 0.001)!
+	compare_cache_reference('cache', os.join_path(@VMODROOT, 'models'), 0.001, 0)!
 	models := os.getenv('LLAMA_V_CACHE_EDIT_MODELS')
 	if models != '' {
-		compare_cache_reference('cache-swa', models, 2.25)!
-		compare_cache_reference('cache-longrope', models, 2.5)!
+		compare_cache_reference('cache-swa', models, 2.25, 0)!
+		compare_cache_reference('cache-longrope', models, 2.5, 0)!
+	}
+}
+
+fn test_shared_batch_cache_matches_pinned_reference() ! {
+	compare_cache_reference('cache-shared', os.join_path(@VMODROOT, 'models'), 0.001, 16)!
+	models := os.getenv('LLAMA_V_CACHE_EDIT_MODELS')
+	if models != '' {
+		compare_cache_reference('cache-swa', models, 2.25, 32)!
+		compare_cache_reference('cache-longrope', models, 2.5, 16)!
 	}
 }
 

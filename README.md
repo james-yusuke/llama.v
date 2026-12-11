@@ -228,6 +228,8 @@ Use `context.decode_batch` with one Boolean per input token to retrieve logits a
 
 Use `model.new_batch_context` to decode interleaved tokens from multiple sequences. The sequences share the projection backend and keep independent KV caches, positions and recurrent state. The cache budget applies to the entire batch context. [Interleaved sequence example](engine_api_test.v)
 
+Use `model.new_shared_batch_context` to give attention-only sequences a common KV pool. Put the other sequence IDs in `BatchToken.shared_with` to decode a shared prefix once, or use `share_sequence_range` to attach an existing range to another sequence. [Shared-cache behavior and tests](docs/engine-parity.md#shared-batch-kv-cache)
+
 For text batches with single-axis attention and no recurrent state, use `remove_sequence_range` to evict cached tokens and `shift_sequence_positions` or `divide_sequence_positions` to change their positions. The next decode starts after the highest retained position. `keep_sequence` clears the other slots. Save and restore edited sequences with `save_sequence` and `restore_sequence`. [Cache operations and comparison results](docs/engine-parity.md#batch-cache-edits)
 
 `context.save_state` returns versioned bytes for the KV cache, recurrent state and last logits. Use `context.restore_state` with the same GGUF files and a context that can fit the saved prefix. `context.logits` retrieves the restored logits. [State round-trip example](engine_api_test.v)

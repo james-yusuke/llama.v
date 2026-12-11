@@ -226,7 +226,7 @@ fn (mut context Context) decode_token(id int, output bool, remember bool) ![]f32
 
 // Return a copy of the logits from the most recent decode or restored state.
 pub fn (context &Context) logits() ![]f32 {
-	if context.closed || context.failed || context.position == 0 {
+	if context.closed || context.failed || context.position == 0 || context.last_logits.len == 0 {
 		return error('context has no current logits')
 	}
 	return context.last_logits.clone()
@@ -248,6 +248,7 @@ pub fn (mut context Context) reset() ! {
 	}
 	context.position = 0
 	context.rope_offset = 0
+	context.cache.release_shared_rows()
 	context.cache.set_cells([], false)
 	context.failed = false
 	context.last_logits = []f32{}
@@ -260,6 +261,7 @@ pub fn (mut context Context) close() {
 	if context.owns_backend {
 		context.backend.close()
 	}
+	context.cache.release_shared_rows()
 	context.cache = KvCache{}
 	context.last_logits = []f32{}
 	context.closed = true

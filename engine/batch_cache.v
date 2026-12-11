@@ -9,11 +9,18 @@ mut:
 }
 
 fn (cache &KvCache) logical_position(row int) int {
+	if !isnil(cache.shared) {
+		return cache.shared.cells[cache.shared_rows[row]].position
+	}
 	return if cache.cells.len == 0 { row } else { cache.cells[row].position }
 }
 
 fn (context &Context) next_token_position() int {
-	return if context.cache.cells.len == 0 { context.position } else { context.cache.next_position }
+	return if context.cache.cells.len == 0 && isnil(context.cache.shared) {
+		context.position
+	} else {
+		context.cache.next_position
+	}
 }
 
 fn (context &Context) token_position_limit() int {
@@ -25,6 +32,9 @@ fn (context &Context) token_position_limit() int {
 }
 
 fn (context &Context) cache_cells() []CacheCell {
+	if !isnil(context.cache.shared) {
+		return context.cache.shared_rows.map(context.cache.shared.cells[it])
+	}
 	if context.cache.cells.len > 0 {
 		return context.cache.cells.clone()
 	}
@@ -41,6 +51,10 @@ fn (mut cache KvCache) set_cells(cells []CacheCell, pending bool) {
 }
 
 fn (mut batch BatchContext) flush_key_shifts() {
+	if !isnil(batch.shared) {
+		batch.flush_shared_key_shifts()
+		return
+	}
 	mut pending := false
 	for _, sequence in batch.sequences {
 		if sequence.cache.shift_pending {
@@ -60,34 +74,37 @@ fn (mut batch BatchContext) flush_key_shifts() {
 }
 
 fn (mut context Context) flush_key_shifts() {
-	c := context.model.config
-	if c.rope_width > 0 {
-		for row in 0 .. context.position {
-			shift := if context.cache.cells.len == 0 { 0 } else { context.cache.cells[row].shift }
-			if shift == 0 && (!c.phi3 || c.phi3_rope.amplitude == 1) {
-				continue
-			}
-			cosine, sine := context.model.decoder_angles(shift, context.capacity, none)
-			local_cosine, local_sine := if c.gemma3.sliding_window > 0 {
-				ggml_rope_angles(c.rope_width, c.gemma3.local_rope_base, 1, shift)
-			} else {
-				[]f32{}, []f32{}
-			}
-			for layer, weights in context.model.layers {
-				start := (layer * context.capacity + row) * c.kv_size
-				mut keys := unsafe { context.cache.keys[start..start + c.kv_size] }
-				if weights.window > 0 {
-					rotate(mut keys, c.head_size, c.rope_layout, local_cosine, local_sine)
-				} else {
-					rotate(mut keys, c.head_size, c.rope_layout, cosine, sine)
-				}
-			}
-		}
+	for row in 0 .. context.position {
+		shift := if context.cache.cells.len == 0 { 0 } else { context.cache.cells[row].shift }
+		context.model.rotate_cached_key_row(mut context.cache.keys, row, context.capacity, context.capacity,
+			shift)
 	}
 	for mut cell in context.cache.cells {
 		cell.shift = 0
 	}
 	context.cache.shift_pending = false
+}
+
+fn (model &Model) rotate_cached_key_row(mut data []f32, row int, stride int, rope_capacity int, shift int) {
+	c := model.config
+	if c.rope_width == 0 || (shift == 0 && (!c.phi3 || c.phi3_rope.amplitude == 1)) {
+		return
+	}
+	cosine, sine := model.decoder_angles(shift, rope_capacity, none)
+	local_cosine, local_sine := if c.gemma3.sliding_window > 0 {
+		ggml_rope_angles(c.rope_width, c.gemma3.local_rope_base, 1, shift)
+	} else {
+		[]f32{}, []f32{}
+	}
+	for layer, weights in model.layers {
+		start := (layer * stride + row) * c.kv_size
+		mut keys := unsafe { data[start..start + c.kv_size] }
+		if weights.window > 0 {
+			rotate(mut keys, c.head_size, c.rope_layout, local_cosine, local_sine)
+		} else {
+			rotate(mut keys, c.head_size, c.rope_layout, cosine, sine)
+		}
+	}
 }
 
 // Compact the retained physical rows in their existing order.
@@ -147,17 +164,22 @@ pub fn (batch &BatchContext) sequence_position_range(id int) !(int, int) {
 	if sequence.failed {
 		return error('reset the sequence after a failed decode')
 	}
-	if sequence.position == 0 {
+	return sequence.position_bounds()
+}
+
+fn (context &Context) position_bounds() (int, int) {
+	if context.position == 0 {
 		return -1, -1
 	}
-	mut first := 0
-	if sequence.cache.cells.len > 0 {
-		first = sequence.cache.next_position - 1
-		for cell in sequence.cache.cells {
-			first = math.min(first, cell.position)
-		}
+	last := context.next_token_position() - 1
+	if context.cache.cells.len == 0 && isnil(context.cache.shared) {
+		return 0, last
 	}
-	return first, sequence.next_token_position() - 1
+	mut first := last
+	for row in 0 .. context.position {
+		first = math.min(first, context.cache.logical_position(row))
+	}
+	return first, last
 }
 
 // Remove cached rows in [start, end). A negative bound means the start or end of the sequence.
@@ -168,10 +190,14 @@ pub fn (mut batch BatchContext) remove_sequence_range(id int, start int, end int
 		return
 	}
 	sequence.check_cache_edit()!
+	if !isnil(batch.shared) {
+		sequence.remove_shared_rows(start, end)
+		return
+	}
 	mut cells := sequence.cache_cells()
 	mut changed := false
 	for mut cell in cells {
-		if cell.position >= start && (end < 0 || cell.position < end) {
+		if cache_position_in_range(cell.position, start, end) {
 			cell.position = -1
 			changed = true
 		}
@@ -193,24 +219,22 @@ pub fn (mut batch BatchContext) keep_sequence(id int) ! {
 
 // Shift positions in [start, end) by delta and evict rows that move below zero.
 pub fn (mut batch BatchContext) shift_sequence_positions(id int, start int, end int, delta int) ! {
-	mut sequence := batch.sequence(id)!
-	if delta != 0 {
-		sequence.change_cache_positions(start, end, delta, 1)!
-	}
+	batch.change_cache_positions(id, start, end, delta, 1)!
 }
 
 // Divide the positions in [start, end) by divisor using integer truncation.
 pub fn (mut batch BatchContext) divide_sequence_positions(id int, start int, end int, divisor int) ! {
-	mut sequence := batch.sequence(id)!
 	if divisor < 1 {
 		return error('position divisor must be positive')
 	}
-	if divisor > 1 {
-		sequence.change_cache_positions(start, end, 0, divisor)!
-	}
+	batch.change_cache_positions(id, start, end, 0, divisor)!
 }
 
-fn (mut context Context) change_cache_positions(start int, end int, delta int, divisor int) ! {
+fn (mut batch BatchContext) change_cache_positions(id int, start int, end int, delta int, divisor int) ! {
+	mut context := batch.sequence(id)!
+	if delta == 0 && divisor == 1 {
+		return
+	}
 	context.check_cache_edit()!
 	if delta < min_i32 || delta > max_i32 {
 		return error('KV position shift exceeds the supported range')
@@ -220,31 +244,40 @@ fn (mut context Context) change_cache_positions(start int, end int, delta int, d
 	if recurrent > 0 || c.qwen3vl.rope_axes.len > 0 {
 		return error('KV position shifts require single-axis attention without recurrent state')
 	}
+	if !isnil(batch.shared) {
+		batch.change_shared_positions(context, start, end, delta, divisor)!
+		return
+	}
 	mut cells := context.cache_cells()
 	mut changed := false
 	for mut cell in cells {
-		old := cell.position
-		if old < start || (end >= 0 && old >= end) {
-			continue
+		if cache_position_in_range(cell.position, start, end) {
+			cell = move_cache_cell(cell, delta, divisor, context.token_position_limit())!
+			changed = true
 		}
-		position := i64(old / divisor) + i64(delta)
-		if position >= context.token_position_limit() {
-			return error('KV position exceeds the supported range')
-		}
-		if position < 0 {
-			cell.position = -1
-		} else {
-			// The pinned seq_div applies old - new to the cached key rotation.
-			key_shift := i64(cell.shift) + if divisor > 1 { old - position } else { i64(delta) }
-			if key_shift < min_i32 || key_shift > max_i32 {
-				return error('accumulated KV key rotation exceeds the supported range')
-			}
-			cell.position = int(position)
-			cell.shift = int(key_shift)
-		}
-		changed = true
 	}
 	if changed {
 		context.edit_cache(cells, true)!
 	}
+}
+
+fn cache_position_in_range(position int, start int, end int) bool {
+	return position >= start && (end < 0 || position < end)
+}
+
+fn move_cache_cell(cell CacheCell, delta int, divisor int, limit int) !CacheCell {
+	old := cell.position
+	position := i64(old / divisor) + i64(delta)
+	if position >= limit {
+		return error('KV position exceeds the supported range')
+	}
+	if position < 0 {
+		return CacheCell{ position: -1 }
+	}
+	// The pinned seq_div applies old - new to the cached key rotation.
+	key_shift := i64(cell.shift) + if divisor > 1 { old - position } else { i64(delta) }
+	if key_shift < min_i32 || key_shift > max_i32 {
+		return error('accumulated KV key rotation exceeds the supported range')
+	}
+	return CacheCell{ position: int(position), shift: int(key_shift) }
 }

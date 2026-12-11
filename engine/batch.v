@@ -2,9 +2,10 @@ module engine
 
 pub struct BatchToken {
 pub:
-	sequence_id int
+	sequence_id int // The sequence whose history supplies attention.
 	token_id    int
 	output      bool
+	shared_with []int // Additional members of the same KV cell.
 }
 
 pub struct SequenceLogits {
@@ -12,19 +13,31 @@ pub:
 	sequence_id int
 	position    int
 	logits      []f32
+	shared_with []int
 }
 
-// A BatchContext holds independent sequence caches on one projection backend.
+// A BatchContext holds several sequences on one projection backend.
 @[heap; noinit]
 pub struct BatchContext {
 mut:
 	backend   &ProjectorHandle
 	model     &Model
 	sequences map[int]&Context
+	shared    &SharedKvCache = unsafe { nil }
 	closed    bool
 }
 
 pub fn (mut model Model) new_batch_context(sequence_positions map[int]int, options ContextOptions) !&BatchContext {
+	return model.make_batch_context(sequence_positions, none, options)
+}
+
+// Allocate one pool of KV cells for attention-only sequences. A shared token
+// uses one cell regardless of the number of sequence IDs it belongs to.
+pub fn (mut model Model) new_shared_batch_context(sequence_positions map[int]int, cache_capacity int, options ContextOptions) !&BatchContext {
+	return model.make_batch_context(sequence_positions, cache_capacity, options)
+}
+
+fn (mut model Model) make_batch_context(sequence_positions map[int]int, shared_capacity ?int, options ContextOptions) !&BatchContext {
 	model.lifecycle.lock()
 	defer { model.lifecycle.unlock() }
 	if model.closed {
@@ -35,22 +48,41 @@ pub fn (mut model Model) new_batch_context(sequence_positions map[int]int, optio
 	}
 	attention, recurrent := model.config.cache_elements()
 	mut remaining := model.options.max_cache_bytes
+	mut rope_capacity := 0
 	for sequence, positions in sequence_positions {
 		if positions < 1 || positions > model.config.context {
 			return error('sequence ${sequence} capacity must be between 1 and ${model.config.context}')
 		}
-		bytes := u64(2 * attention * positions + recurrent) * sizeof(f32)
-		if bytes > remaining || i64(positions) > model.config.max_cache_positions(remaining) {
-			return error('batch sequence caches exceed the context cache budget')
+		if shared_capacity != none {
+			rope := model.config.phi3_rope
+			if rope_capacity != 0 && rope.context_dependent()
+				&& rope.uses_long_factors(rope_capacity) != rope.uses_long_factors(positions) {
+				return error('shared batch sequences require the same Phi-3 RoPE mode')
+			}
+			rope_capacity = positions
+		} else {
+			bytes := u64(2 * attention * positions + recurrent) * sizeof(f32)
+			if bytes > remaining || i64(positions) > model.config.max_cache_positions(remaining) {
+				return error('batch sequence caches exceed the context cache budget')
+			}
+			remaining -= bytes
 		}
-		remaining -= bytes
+	}
+	shared := if capacity := shared_capacity {
+		new_shared_kv_cache(attention, recurrent, capacity, rope_capacity, remaining)!
+	} else {
+		&SharedKvCache(unsafe { nil })
 	}
 	mut backend := model.new_projector_handle(options)!
 	mut sequences := map[int]&Context{}
 	for sequence, positions in sequence_positions {
-		cache := new_cache(model.config, positions, model.options.max_cache_bytes) or {
-			backend.close()
-			return err
+		cache := if isnil(shared) {
+			new_cache(model.config, positions, model.options.max_cache_bytes) or {
+				backend.close()
+				return err
+			}
+		} else {
+			KvCache{ shared: shared }
 		}
 		sequences[sequence] = &Context{
 			capacity: positions
@@ -60,7 +92,7 @@ pub fn (mut model Model) new_batch_context(sequence_positions map[int]int, optio
 		}
 	}
 	model.live_contexts += sequences.len
-	return &BatchContext{ backend: backend, model: model, sequences: sequences }
+	return &BatchContext{ backend: backend, model: model, sequences: sequences, shared: shared }
 }
 
 // set_loras switches the adapters for future tokens in every batch sequence.
@@ -83,22 +115,18 @@ pub fn (mut batch BatchContext) decode(tokens []BatchToken) ![]SequenceLogits {
 	if tokens.len == 0 {
 		return error('batch is empty')
 	}
+	if batch.closed {
+		return error('batch context is closed')
+	}
+	if !isnil(batch.shared) && tokens.len > batch.shared.available() {
+		return error('batch exceeds the available shared KV cells')
+	}
 	mut pending := map[int]int{}
 	for token in tokens {
-		sequence := batch.sequence(token.sequence_id)!
-		if sequence.failed {
-			return error('reset sequence ${token.sequence_id} after a failed decode')
-		}
-		if token.token_id < 0 || token.token_id >= sequence.model.tokenizer.tokens.len {
+		if token.token_id < 0 || token.token_id >= batch.model.tokenizer.tokens.len {
 			return error('token ID ${token.token_id} is outside the model vocabulary')
 		}
-		pending[token.sequence_id]++
-		if pending[token.sequence_id] > sequence.capacity - sequence.position {
-			return error('batch exceeds the remaining positions for sequence ${token.sequence_id}')
-		}
-		if i64(sequence.next_token_position()) + pending[token.sequence_id] > sequence.token_position_limit() {
-			return error('batch exceeds the position limit for sequence ${token.sequence_id}')
-		}
+		batch.check_batch_token(token, mut pending)!
 	}
 	batch.flush_key_shifts()
 	mut outputs := []SequenceLogits{}
@@ -106,12 +134,57 @@ pub fn (mut batch BatchContext) decode(tokens []BatchToken) ![]SequenceLogits {
 		mut sequence := batch.sequence(token.sequence_id)!
 		position := sequence.next_token_position()
 		pending[token.sequence_id]--
-		logits := sequence.decode_token(token.token_id, token.output, pending[token.sequence_id] == 0)!
+		logits := if isnil(batch.shared) {
+			sequence.decode_token(token.token_id, token.output, pending[token.sequence_id] == 0)!
+		} else {
+			batch.decode_shared_token(token, mut sequence, mut pending)!
+		}
 		if token.output {
-			outputs << SequenceLogits{ sequence_id: token.sequence_id, position: position, logits: logits }
+			outputs << SequenceLogits{ sequence_id: token.sequence_id, position: position, logits: logits, shared_with: token.shared_with.clone() }
 		}
 	}
 	return outputs
+}
+
+fn (batch &BatchContext) check_batch_token(token BatchToken, mut pending map[int]int) ! {
+	primary := batch.sequence(token.sequence_id)!
+	primary.check_batch_position(token.sequence_id, mut pending)!
+	if token.shared_with.len == 0 {
+		return
+	}
+	if isnil(batch.shared) {
+		return error('a token with multiple sequence IDs requires a shared batch context')
+	}
+	first, last := primary.position_bounds()
+	mut seen := {
+		token.sequence_id: true
+	}
+	for id in token.shared_with {
+		if seen[id] {
+			return error('a batch token contains duplicate sequence ID ${id}')
+		}
+		seen[id] = true
+		sequence := batch.sequence(id)!
+		sequence.check_batch_position(id, mut pending)!
+		other_first, other_last := sequence.position_bounds()
+		if first != other_first || last != other_last || primary.rope_offset != sequence.rope_offset
+			|| pending[token.sequence_id] != pending[id] {
+			return error('shared token sequences must have matching position bounds and RoPE offsets')
+		}
+	}
+}
+
+fn (sequence &Context) check_batch_position(id int, mut pending map[int]int) ! {
+	if sequence.failed {
+		return error('reset sequence ${id} after a failed decode')
+	}
+	pending[id]++
+	if pending[id] > sequence.capacity - sequence.position {
+		return error('batch exceeds the remaining positions for sequence ${id}')
+	}
+	if i64(sequence.next_token_position()) + pending[id] > sequence.token_position_limit() {
+		return error('batch exceeds the position limit for sequence ${id}')
+	}
 }
 
 pub fn (mut batch BatchContext) reset_sequence(id int) ! {
@@ -137,15 +210,22 @@ pub fn (mut batch BatchContext) copy_sequence(source_id int, destination_id int)
 		&& rope.uses_long_factors(source.capacity) != rope.uses_long_factors(destination.capacity) {
 		return error('cannot copy a prefix across different Phi-3 RoPE modes')
 	}
-	source_arrays := source.snapshot_cache(source.position)
-	mut destination_arrays := destination.snapshot_cache(source.position)
-	for i, mut values in destination_arrays {
-		copy(mut values, source_arrays[i])
+	if isnil(batch.shared) {
+		source_arrays := source.snapshot_cache(source.position)
+		mut destination_arrays := destination.snapshot_cache(source.position)
+		for i, mut values in destination_arrays {
+			copy(mut values, source_arrays[i])
+		}
+		destination.cache.set_cells(source.cache.cells.clone(), source.cache.shift_pending)
+	} else {
+		destination.cache.release_shared_rows()
+		for slot in source.cache.shared_rows {
+			destination.cache.retain_shared_row(slot)
+		}
 	}
 	destination.last_logits = source.last_logits.clone()
 	destination.position = source.position
 	destination.rope_offset = source.rope_offset
-	destination.cache.set_cells(source.cache.cells.clone(), source.cache.shift_pending)
 	destination.failed = false
 }
 
@@ -172,5 +252,6 @@ pub fn (mut batch BatchContext) close() {
 	for _, mut sequence in batch.sequences {
 		sequence.close()
 	}
+	batch.shared = unsafe { nil }
 	batch.closed = true
 }

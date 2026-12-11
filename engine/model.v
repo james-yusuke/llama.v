@@ -395,6 +395,8 @@ mut:
 	cells         []CacheCell
 	next_position int
 	shift_pending bool
+	shared        &SharedKvCache = unsafe { nil }
+	shared_rows   []int
 }
 
 const cache_byte_limit = u64(128) * 1024 * 1024
@@ -525,6 +527,7 @@ fn softmax(mut values []f32) {
 @[params]
 struct AttentionMask {
 	cells          []CacheCell
+	rows           []int
 	first_position int
 }
 
@@ -543,18 +546,20 @@ fn attention(query []f32, keys []f32, values []f32, c Config, position int, mask
 		q_head := unsafe { query[q_start..q_start + c.head_size] }
 		kv_head := head / group_size * c.head_size
 		for time in 0 .. position + 1 {
-			if mask.cells.len > 0 && mask.cells[time].position < mask.first_position {
+			row := if mask.rows.len > 0 { mask.rows[time] } else { time }
+			if mask.cells.len > 0 && mask.cells[row].position < mask.first_position {
 				scores[time] = f32(math.inf(-1))
 				continue
 			}
-			offset := time * c.kv_size + kv_head
+			offset := row * c.kv_size + kv_head
 			k_head := unsafe { keys[offset..offset + c.head_size] }
 			scores[time] = float32.dot_unitary(q_head, k_head) * scale
 		}
 		softmax(mut scores)
 		mut out_head := unsafe { result[q_start..q_start + c.head_size] }
 		for time, weight in scores {
-			offset := time * c.kv_size + kv_head
+			row := if mask.rows.len > 0 { mask.rows[time] } else { time }
+			offset := row * c.kv_size + kv_head
 			v_head := unsafe { values[offset..offset + c.head_size] }
 			float32.axpy_unitary(weight, v_head, mut out_head)
 		}
@@ -563,8 +568,13 @@ fn attention(query []f32, keys []f32, values []f32, c Config, position int, mask
 }
 
 fn (layer &AttentionWeights) project(normed []f32, c Config, position int, context int, cache_index int, window int, cosine []f32, sine []f32, mut cache KvCache, mut backend Projector) ![]f32 {
-	layer_start := cache_index * context * c.kv_size
-	q, gate := layer.cache_query(normed, c, layer_start + position * c.kv_size, cosine, sine,
+	stride, row := if isnil(cache.shared) {
+		context, position
+	} else {
+		cache.shared.capacity, cache.shared_rows[position]
+	}
+	layer_start := cache_index * stride * c.kv_size
+	q, gate := layer.cache_query(normed, c, layer_start + row * c.kv_size, cosine, sine,
 		mut cache, mut backend)!
 	return layer.project_cached(q, gate, c, position, position + 1, layer_start, window, cache, mut backend)
 }
@@ -596,14 +606,45 @@ fn (layer &AttentionWeights) cache_query(normed []f32, c Config, token_start int
 	} else if c.phi3 {
 		float32.scal_unitary(f32(1) / math.sqrtf(f32(c.head_size)), mut q)
 	}
-	for j in 0 .. c.kv_size {
-		cache.keys[token_start + j] = k[j]
-		cache.values[token_start + j] = v[j]
+	if isnil(cache.shared) {
+		for j in 0 .. c.kv_size {
+			cache.keys[token_start + j] = k[j]
+			cache.values[token_start + j] = v[j]
+		}
+	} else {
+		for j in 0 .. c.kv_size {
+			cache.shared.keys[token_start + j] = k[j]
+			cache.shared.values[token_start + j] = v[j]
+		}
 	}
 	return q, gate
 }
 
 fn (layer &AttentionWeights) project_cached(query []f32, gate []f32, c Config, position int, end_position int, layer_start int, window int, cache &KvCache, mut backend Projector) ![]f32 {
+	mut attended := if isnil(cache.shared) {
+		attend_dense_cache(query, c, position, end_position, layer_start, window, cache)
+	} else {
+		end := layer_start + cache.shared.capacity * c.kv_size
+		attention(query, unsafe { cache.shared.keys[layer_start..end] },
+			unsafe { cache.shared.values[layer_start..end] }, c, end_position - 1,
+			cells:          if window > 0 { cache.shared.cells } else { []CacheCell{} }
+			rows:           cache.shared_rows
+			first_position: if window > 0 {
+				cache.logical_position(position) + 1 - window
+			} else {
+				0
+			}
+		)
+	}
+	for i, value in gate {
+		attended[i] *= sigmoid(value)
+	}
+	mut output := backend.project(layer.wo, attended)!
+	add_bias(mut output, layer.o_bias)
+	return output
+}
+
+fn attend_dense_cache(query []f32, c Config, position int, end_position int, layer_start int, window int, cache &KvCache) []f32 {
 	end := layer_start + end_position * c.kv_size
 	mut first := 0
 	mut first_position := 0
@@ -617,17 +658,11 @@ fn (layer &AttentionWeights) project_cached(query []f32, gate []f32, c Config, p
 		}
 	}
 	start := layer_start + first * c.kv_size
-	mut attended := attention(query, unsafe { cache.keys[start..end] },
-		unsafe { cache.values[start..end] }, c, end_position - first - 1,
+	return attention(query, unsafe { cache.keys[start..end] }, unsafe { cache.values[start..end] },
+		c, end_position - first - 1,
 		cells:          cells
 		first_position: first_position
 	)
-	for i, value in gate {
-		attended[i] *= sigmoid(value)
-	}
-	mut output := backend.project(layer.wo, attended)!
-	add_bias(mut output, layer.o_bias)
-	return output
 }
 
 @[params]
