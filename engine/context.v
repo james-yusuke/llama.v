@@ -14,6 +14,7 @@ pub mut:
 pub struct TokenizeOptions {
 pub:
 	add_bos bool = true
+	add_eos bool = true
 }
 
 @[params]
@@ -56,7 +57,7 @@ pub fn (mut model Model) tokenize(text string, limit int, options TokenizeOption
 	if model.closed {
 		return error('model is closed')
 	}
-	return model.tokenizer.encode_with_bos(text, limit, options.add_bos)
+	return model.tokenizer.encode_prompt(text, limit, options)
 }
 
 pub fn (mut model Model) token_label(id int) string {
@@ -118,6 +119,13 @@ mut:
 }
 
 pub fn (mut model Model) new_context(positions int, options ContextOptions) !&Context {
+	if model.config.bidirectional {
+		return error('this model provides bidirectional embeddings. Use Model.embed')
+	}
+	return model.new_inference_context(positions, options)
+}
+
+fn (mut model Model) new_inference_context(positions int, options ContextOptions) !&Context {
 	model.lifecycle.lock()
 	defer { model.lifecycle.unlock() }
 	if model.closed {
@@ -126,9 +134,13 @@ pub fn (mut model Model) new_context(positions int, options ContextOptions) !&Co
 	if positions < 1 || positions > model.config.context {
 		return error('context positions must be between 1 and ${model.config.context}')
 	}
-	cache := new_cache(model.config, positions, model.options.max_cache_bytes,
-		rollback_slots: options.recurrent_rollback_slots
-	)!
+	cache := if model.config.bidirectional {
+		KvCache{}
+	} else {
+		new_cache(model.config, positions, model.options.max_cache_bytes,
+			rollback_slots: options.recurrent_rollback_slots
+		)!
+	}
 	backend := model.new_projector_handle(options)!
 	model.live_contexts++
 	return &Context{ capacity: positions, model: model, cache: cache, backend: backend, owns_backend: true }

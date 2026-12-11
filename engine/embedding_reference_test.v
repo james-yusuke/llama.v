@@ -16,6 +16,7 @@ struct EmbeddingReference {
 	sha256    string
 	prompt    string
 	tokens    []int
+	eog       []int
 	cases     []EmbeddingReferenceCase
 }
 
@@ -71,4 +72,112 @@ fn test_embedding_normalization_modes() {
 	mut zeros := [f32(0), 0]
 	normalize_embedding(mut zeros, 2)
 	assert zeros == [f32(0), 0]
+}
+
+fn test_symmetric_embedding_window_includes_both_endpoints() {
+	start, end := symmetric_attention_bounds(3, 8, 4)
+	assert start == 1 && end == 6
+	first, first_end := symmetric_attention_bounds(0, 8, 4)
+	assert first == 0 && first_end == 3
+	last, last_end := symmetric_attention_bounds(7, 8, 4)
+	assert last == 5 && last_end == 8
+}
+
+fn test_prompt_tokenizer_reserves_space_for_automatic_eos() ! {
+	tokenizer := Tokenizer{
+		bos:     2
+		eos:     1
+		add_bos: true
+		add_eos: true
+		vocab:   {
+			'x': 3
+		}
+	}
+	assert tokenizer.encode('x', 3)! == [2, 3, 1]
+	assert tokenizer.encode_prompt('x', 2, add_bos: false)! == [3, 1]
+	assert tokenizer.encode_prompt('x', 2, add_eos: false)! == [2, 3]
+	if _ := tokenizer.encode('x', 2) {
+		assert false, 'the EOS token also consumes a context position'
+	}
+}
+
+fn test_embeddinggemma_matches_pinned_reference() ! {
+	models := os.getenv('LLAMA_V_EMBEDDING_GEMMA_MODELS')
+	if models == '' {
+		return
+	}
+	backend := parse_backend(os.getenv_opt('LLAMA_V_EMBEDDING_BACKEND') or { 'cpu' })!
+	full := compare_embeddinggemma('embeddinggemma', models, backend)!
+	local := compare_embeddinggemma('embeddinggemma-swa4', models, backend)!
+	// The shortened local window changes the representation of the same tokens.
+	assert compare_embedding_vectors(full, local).cosine < 0.995
+}
+
+fn compare_embeddinggemma(name string, models string, backend Backend) ![]f32 {
+	fixture := os.join_path(@VMODROOT, 'tests', 'reference', name + '.json')
+	spec := json2.decode[EmbeddingReference](os.read_file(fixture)!)!
+	assert spec.reference == '1579b02545274244eb159d204218d8dfab37baf0'
+	assert spec.cases.len == 4
+	mut model := open_model(os.join_path(models, spec.file), backend: backend)!
+	defer { model.close() or { panic(err) } }
+	assert model.architecture() == 'gemma-embedding'
+	assert model.mappings.len == 1
+	mapping := model.mappings[0]
+	assert mapping.size <= max_int
+	assert sha256.sum(unsafe { mapping.data.vbytes(int(mapping.size)) }).hex() == spec.sha256
+	tokens := model.tokenize(spec.prompt, 64)!
+	without_eos := model.tokenize(spec.prompt, 64, add_eos: false)!
+	assert tokens == spec.tokens
+	assert without_eos == spec.tokens[..spec.tokens.len - 1]
+	mut eog := []int{}
+	for id in 0 .. model.tokenizer.tokens.len {
+		if model.is_end(id) {
+			eog << id
+		}
+	}
+	assert eog == spec.eog
+	mut mean := []f32{}
+	for frame in spec.cases {
+		pooling := parse_embedding_pooling(frame.pooling)!
+		rows := model.embed(spec.tokens, pooling: pooling)!
+		assert rows.len == frame.rows.len
+		mut min_cosine := f64(1)
+		mut max_relative_error := f64(0)
+		for i, row in rows {
+			assert row.len == 768 && row.len == frame.rows[i].len
+			error := compare_embedding_vectors(row, frame.rows[i])
+			min_cosine = math.min(min_cosine, error.cosine)
+			max_relative_error = math.max(max_relative_error, error.relative_error)
+		}
+		eprintln('${name} ${frame.pooling}: cosine >= ${min_cosine}, relative L2 error <= ${max_relative_error}')
+		assert min_cosine >= 0.9985 && max_relative_error <= 0.06
+		if pooling == .mean {
+			mean = rows[0]
+		}
+	}
+	return mean
+}
+
+struct EmbeddingComparison {
+	cosine         f64
+	relative_error f64
+}
+
+fn compare_embedding_vectors(actual []f32, expected []f32) EmbeddingComparison {
+	mut dot := f64(0)
+	mut actual_norm := f64(0)
+	mut expected_norm := f64(0)
+	mut error := f64(0)
+	for i, item in actual {
+		a, b := f64(item), f64(expected[i])
+		delta := a - b
+		dot += a * b
+		actual_norm += a * a
+		expected_norm += b * b
+		error += delta * delta
+	}
+	return EmbeddingComparison{
+		cosine:         dot / math.sqrt(actual_norm * expected_norm)
+		relative_error: math.sqrt(error / expected_norm)
+	}
 }

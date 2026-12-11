@@ -84,6 +84,8 @@ Pass them to `projector.encode` after `model.open_audio_projector`, then use
 
 `--embedding` prints JSON vectors for the input. `--pooling none` returns one vector per token. `mean`, `cls`, and `last` return one vector per input. The CLI uses L2 normalization by default. Use `--embd-normalize -1` for raw vectors. V callers can pass token IDs to `model.embed`.
 
+EmbeddingGemma 300M uses bidirectional attention and returns a 768-dimensional vector with the model's default mean pooling. Use `--embedding` or `Model.embed` with this model. [EmbeddingGemma download and example](models/README.md#download-and-run)
+
 ## Speculative decoding
 
 ```sh
@@ -236,7 +238,7 @@ For Qwen3.5 and LFM2, set `recurrent_rollback_slots` when creating a context to 
 
 `context.save_state` returns versioned bytes for the KV cache, recurrent state and last logits. Use `context.restore_state` with the same GGUF files and a context that can fit the saved prefix. `context.logits` retrieves the restored logits. [State round-trip example](engine_api_test.v)
 
-- Little-endian GGUF v2 and v3 with `llama`, `qwen2`, `qwen3`, `qwen3moe`, text-only `qwen35`, `qwen3vl` for Qwen3-VL and Qwen3-ASR, `gemma`, `gemma2`, `gemma3`, `gpt2`, `phi3`, `bitnet`, or dense causal `lfm2` layers. For a split model, pass the first `*-00001-of-*.gguf` file to `-m` and keep the remaining shards in the same directory. Qwen3.5 alternates gated full attention with Gated DeltaNet. The CPU updates its recurrent state, and the selected backend runs its projections.
+- Little-endian GGUF v2 and v3 with `llama`, `qwen2`, `qwen3`, `qwen3moe`, text-only `qwen35`, `qwen3vl` for Qwen3-VL and Qwen3-ASR, `gemma`, `gemma2`, `gemma3`, `gemma-embedding`, `gpt2`, `phi3`, `bitnet`, or dense causal `lfm2` layers. For a split model, pass the first `*-00001-of-*.gguf` file to `-m` and keep the remaining shards in the same directory. Qwen3.5 alternates gated full attention with Gated DeltaNet. The CPU updates its recurrent state, and the selected backend runs its projections.
 - GGUF loading validates the storage layouts of all 36 tensor types in the pinned reference. Q4_1 and Q5_1 projections use Q8_1 activations. [Tensor and projection checks](docs/engine-parity.md#auxiliary-gguf-tensors-and-q8_1-projections)
 - F32, F16, BF16, F8_E4M3, Q1_0, Q2_0, Q4_0, Q4_1, Q5_0, Q5_1, Q8_0, Q2_K, Q3_K, Q4_K, Q5_K, Q6_K, IQ1_S, IQ1_M, IQ2_XXS, IQ2_XS, IQ2_S, IQ3_XXS, IQ3_S, IQ4_NL, IQ4_XS, TQ1_0, TQ2_0, MXFP4, and NVFP4 weights. F16, BF16, and F8_E4M3 weights are expanded to F32. The CPU reads packed matrices from the memory-mapped GGUF. Vulkan, CUDA, Metal, and OpenCL upload the packed blocks and decode them during projection. [Weight format verification](docs/engine-parity.md#k-quants-and-iq4)
 - The defaults are 12 GiB for the total mapped GGUF size, 768 MiB for decoded host weights, 12 GiB for GPU weights, and 128 MiB for the KV cache and recurrent state per context. Override them in MiB with `--model-budget-mib`, `--host-weight-budget-mib`, `--gpu-budget-mib`, and `--cache-budget-mib`, or set the byte limits in V `engine.ModelOptions`. Start Qwen3.5 with `-c 256` for short prompts.

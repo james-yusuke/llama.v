@@ -49,11 +49,21 @@ fn gelu_with_half_rounding(value f32) f32 {
 	return half_to_float(float_to_half(result))
 }
 
-fn load_fused_attention(g &Gguf, prefix string, c Config, has_bias bool) !AttentionWeights {
+fn load_fused_attention(g &Gguf, prefix string, c Config, has_bias bool, has_qk_norm bool) !AttentionWeights {
 	rows := c.q_size + 2 * c.kv_size
 	return AttentionWeights{
 		wqkv:     g.matrix(prefix + 'attn_qkv.weight', rows, c.dim)!
 		qkv_bias: if has_bias { g.vector(prefix + 'attn_qkv.bias', rows)! } else { []f32{} }
+		q_norm:   if has_qk_norm {
+			g.vector(prefix + 'attn_q_norm.weight', c.head_size)!
+		} else {
+			[]f32{}
+		}
+		k_norm:   if has_qk_norm {
+			g.vector(prefix + 'attn_k_norm.weight', c.head_size)!
+		} else {
+			[]f32{}
+		}
 		wo:       g.matrix(prefix + 'attn_output.weight', c.dim, c.q_size)!
 		o_bias:   if has_bias { g.vector(prefix + 'attn_output.bias', c.dim)! } else { []f32{} }
 	}

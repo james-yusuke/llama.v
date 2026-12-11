@@ -35,6 +35,8 @@ struct Config {
 	delta        DeltaConfig
 	short_conv   ShortConvConfig
 	gemma        GemmaConfig
+
+	bidirectional bool
 }
 
 fn (c Config) rope_frequencies() []f64 {
@@ -86,6 +88,7 @@ pub struct Model {
 	norm_bias          []f32
 	classifier         &WeightMatrix = unsafe { nil }
 	classifier_bias    []f32
+	embedding_head     EmbeddingHead
 	layers             []Layer
 	rope_freq          []f64
 	options            ModelOptions
@@ -125,18 +128,19 @@ fn read_config(g &Gguf, architecture string) !Config {
 	is_qwen35 := architecture == 'qwen35'
 	is_gemma3 := architecture == 'gemma3'
 	is_gemma2 := architecture == 'gemma2'
-	is_gemma := architecture == 'gemma' || is_gemma2 || is_gemma3
+	is_gemma_embedding := architecture == 'gemma-embedding'
+	is_gemma := architecture == 'gemma' || is_gemma2 || is_gemma3 || is_gemma_embedding
 	is_bitnet := architecture == 'bitnet'
 	is_phi3 := architecture == 'phi3'
 	head_size := g.optional[u32]('${architecture}.attention.key_length', dim / heads)!
 	rope_width := g.optional[u32]('${architecture}.rope.dimension_count', head_size)!
 	q_size := u64(head_size) * heads
 	// The pinned Phi-3 graph uses full attention even with a sliding-window hint.
-	sliding := g.optional[u32]('${architecture}.attention.sliding_window', if is_gemma2 {
-		4096
+	sliding := if is_gemma_embedding {
+		g.value[u32]('${architecture}.attention.sliding_window')!
 	} else {
-		0
-	})!
+		g.optional[u32]('${architecture}.attention.sliding_window', if is_gemma2 { 4096 } else { 0 })!
+	}
 	rope_scaling := g.optional[string]('${architecture}.rope.scaling.type', if is_gemma3 {
 		'linear'
 	} else {
@@ -215,6 +219,8 @@ fn read_config(g &Gguf, architecture string) !Config {
 		expert_scale: expert_scale
 		delta:        if is_qwen35 { read_delta_config(g)! } else { DeltaConfig{} }
 		short_conv:   short_conv
+
+		bidirectional: is_gemma_embedding
 	}
 	return if is_gemma {
 		Config{ ...config, gemma: read_gemma_config(g, architecture, config, sliding)! }
@@ -226,7 +232,7 @@ fn read_config(g &Gguf, architecture string) !Config {
 fn load_model(source &Gguf, options ModelOptions) !Model {
 	architecture := source.value[string]('general.architecture')!
 	if architecture !in ['llama', 'qwen2', 'qwen3', 'qwen3moe', 'qwen35', 'qwen3vl', 'lfm2', 'gpt2',
-		'gemma', 'gemma2', 'gemma3', 'phi3', 'bitnet'] {
+		'gemma', 'gemma2', 'gemma3', 'gemma-embedding', 'phi3', 'bitnet'] {
 		return error('unsupported model architecture: ${architecture}')
 	}
 	lora_budget := source.check_weight_budget(options)!
@@ -258,14 +264,21 @@ fn load_model(source &Gguf, options ModelOptions) !Model {
 	} else {
 		embedding
 	}
+	embedding_head := if c.bidirectional {
+		load_gemma_embedding_head(g, c.dim)!
+	} else {
+		EmbeddingHead{}
+	}
 	is_qwen35 := architecture == 'qwen35'
-	has_post_norm := architecture in ['gemma2', 'gemma3']
+	has_post_norm := architecture in ['gemma2', 'gemma3', 'gemma-embedding']
 	ffn_norm_name := if is_qwen35 { 'post_attention_norm.weight' } else { 'ffn_norm.weight' }
 	has_attention_bias := architecture == 'qwen2'
-	has_qk_norm := architecture in ['qwen3', 'qwen3moe', 'qwen35', 'qwen3vl', 'lfm2', 'gemma3']
+	has_qk_norm := architecture in ['qwen3', 'qwen3moe', 'qwen35', 'qwen3vl', 'lfm2', 'gemma3',
+		'gemma-embedding']
 	dense_attention_count := 4 + 3 * int(has_attention_bias) + 2 * int(has_qk_norm)
 	ffn_tensor_count := if c.phi3 { 2 } else { 3 + int(c.expert_count > 0) }
 	mut expected_count := 2 + int(has_output) + 2 * int(is_gpt2) + int(has_output_bias)
+	expected_count += int(!isnil(embedding_head.first)) + int(!isnil(embedding_head.second))
 	expected_count += int(c.phi3_rope.short_factors.len > 0) + int(c.phi3_rope.long_factors.len > 0)
 	mut rope_freq := c.rope_frequencies()
 	if architecture == 'llama' && 'rope_freqs.weight' in g.tensors {
@@ -283,13 +296,14 @@ fn load_model(source &Gguf, options ModelOptions) !Model {
 		prefix := 'blk.${i}.'
 		recurrent := c.delta.recurrent(i)
 		convolution := c.short_conv.recurrent(i)
-		fused_attention := is_gpt2 || ((c.phi3 || tied_gemma) && prefix + 'attn_qkv.weight' in g.tensors)
+		gemma_qkv := tied_gemma || c.bidirectional
+		fused_attention := is_gpt2 || ((c.phi3 || gemma_qkv) && prefix + 'attn_qkv.weight' in g.tensors)
 		attention_count := if recurrent {
 			9
 		} else if convolution {
 			3
 		} else if fused_attention {
-			2
+			2 + 2 * int(has_qk_norm)
 		} else {
 			dense_attention_count
 		}
@@ -302,11 +316,11 @@ fn load_model(source &Gguf, options ModelOptions) !Model {
 		mut attention_weights := if recurrent || convolution {
 			AttentionWeights{}
 		} else if fused_attention {
-			load_fused_attention(g, prefix, c, is_gpt2)!
+			load_fused_attention(g, prefix, c, is_gpt2, has_qk_norm)!
 		} else {
 			load_attention(g, prefix, c, has_attention_bias, has_qk_norm)!
 		}
-		if tied_gemma {
+		if gemma_qkv {
 			biases := gemma_attention_biases(g, prefix, c, fused_attention)!
 			expected_count += int(biases.qkv.len > 0) + int(biases.q.len > 0) +
 				int(biases.k.len > 0) + int(biases.v.len > 0)
@@ -377,6 +391,7 @@ fn load_model(source &Gguf, options ModelOptions) !Model {
 		norm_bias:          norm_bias
 		classifier:         classifier
 		classifier_bias:    classifier_bias
+		embedding_head:     embedding_head
 		layers:             layers
 		rope_freq:          rope_freq
 		options:            options
@@ -639,6 +654,22 @@ fn (layer &AttentionWeights) project(normed []f32, c Config, position int, conte
 }
 
 fn (layer &AttentionWeights) cache_query(normed []f32, c Config, token_start int, cosine []f32, sine []f32, mut cache KvCache, mut backend Projector) !([]f32, []f32) {
+	q, k, v, gate := layer.positioned_qkv(normed, c, cosine, sine, mut backend)!
+	if isnil(cache.shared) {
+		for j in 0 .. c.kv_size {
+			cache.keys[token_start + j] = k[j]
+			cache.values[token_start + j] = v[j]
+		}
+	} else {
+		for j in 0 .. c.kv_size {
+			cache.shared.keys[token_start + j] = k[j]
+			cache.shared.values[token_start + j] = v[j]
+		}
+	}
+	return q, gate
+}
+
+fn (layer &AttentionWeights) positioned_qkv(normed []f32, c Config, cosine []f32, sine []f32, mut backend Projector) !([]f32, []f32, []f32, []f32) {
 	mut q, mut k, v := layer.project_qkv(normed, c, mut backend)!
 	mut gate := []f32{}
 	if c.delta.interval > 0 {
@@ -665,18 +696,7 @@ fn (layer &AttentionWeights) cache_query(normed []f32, c Config, token_start int
 	} else if c.phi3 {
 		float32.scal_unitary(f32(1) / math.sqrtf(f32(c.head_size)), mut q)
 	}
-	if isnil(cache.shared) {
-		for j in 0 .. c.kv_size {
-			cache.keys[token_start + j] = k[j]
-			cache.values[token_start + j] = v[j]
-		}
-	} else {
-		for j in 0 .. c.kv_size {
-			cache.shared.keys[token_start + j] = k[j]
-			cache.shared.values[token_start + j] = v[j]
-		}
-	}
-	return q, gate
+	return q, k, v, gate
 }
 
 fn (layer &AttentionWeights) project_cached(query []f32, gate []f32, c Config, position int, end_position int, layer_start int, window int, cache &KvCache, mut backend Projector) ![]f32 {

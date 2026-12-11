@@ -43,6 +43,9 @@ fn (mut model Model) make_batch_context(sequence_positions map[int]int, shared_c
 	if model.closed {
 		return error('model is closed')
 	}
+	if model.config.bidirectional {
+		return error('this model provides bidirectional embeddings. Use Model.embed')
+	}
 	if sequence_positions.len == 0 {
 		return error('a batch context needs at least one sequence')
 	}

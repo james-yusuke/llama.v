@@ -13,9 +13,11 @@ struct Tokenizer {
 	vocab        map[string]int
 	bytes        []int
 	bos          int
+	eos          int
 	infill_end   int = -1
 	end_tokens   map[int]bool
 	add_bos      bool
+	add_eos      bool
 	space_prefix bool
 	space_first  bool
 	spm_special  []int
@@ -28,9 +30,8 @@ fn new_tokenizer(g &Gguf) !Tokenizer {
 	if algorithm !in ['llama', 'gpt2'] {
 		return error('unsupported GGUF tokenizer: ${algorithm}')
 	}
-	if g.optional[bool]('tokenizer.ggml.remove_extra_whitespaces', false)!
-		|| g.optional[bool]('tokenizer.ggml.add_eos_token', false)! {
-		return error('unsupported tokenizer whitespace or automatic EOS setting')
+	if g.optional[bool]('tokenizer.ggml.remove_extra_whitespaces', false)! {
+		return error('unsupported tokenizer whitespace setting')
 	}
 	tokens := g.value[[]string]('tokenizer.ggml.tokens')!
 	types := g.value[[]i32]('tokenizer.ggml.token_type')!
@@ -96,9 +97,11 @@ fn new_tokenizer(g &Gguf) !Tokenizer {
 		vocab:        vocab
 		bytes:        bytes
 		bos:          int(bos)
+		eos:          int(eos)
 		infill_end:   infill_end_token(g, tokens, int(eos))!
 		end_tokens:   end_tokens
 		add_bos:      g.optional[bool]('tokenizer.ggml.add_bos_token', true)!
+		add_eos:      g.optional[bool]('tokenizer.ggml.add_eos_token', false)!
 		space_prefix: g.optional[bool]('tokenizer.ggml.add_space_prefix', true)!
 		space_first:  g.optional[string]('tokenizer.ggml.metaspace.prepend_scheme', '')! == 'first'
 		spm_special:  special
@@ -148,7 +151,18 @@ fn (t &Tokenizer) queue_merge(text string, symbols []Symbol, left int, mut queue
 }
 
 fn (t &Tokenizer) encode(prompt string, context int) ![]int {
-	return t.encode_with_bos(prompt, context, true)
+	return t.encode_prompt(prompt, context, TokenizeOptions{})
+}
+
+fn (t &Tokenizer) encode_prompt(prompt string, context int, options TokenizeOptions) ![]int {
+	mut ids := t.encode_with_bos(prompt, context, options.add_bos)!
+	if options.add_eos && t.add_eos {
+		if ids.len >= context {
+			return error('prompt exceeds the ${context}-token context')
+		}
+		ids << t.eos
+	}
+	return ids
 }
 
 fn (t &Tokenizer) encode_with_bos(prompt string, context int, add_bos bool) ![]int {

@@ -4,10 +4,11 @@
 #include <string.h>
 
 int main(int argc, char **argv) {
-    if (argc != 3) return 2;
+    if (argc != 3 && (argc != 4 || strcmp(argv[3], "portable"))) return 2;
     llama_backend_init();
     struct llama_model_params mp = llama_model_default_params();
     mp.n_gpu_layers = 0;
+    if (argc == 4) mp.use_extra_bufts = false;
     struct llama_model *model = llama_model_load_from_file(argv[1], mp);
     if (!model) return 1;
     const struct llama_vocab *vocab = llama_model_get_vocab(model);
@@ -18,6 +19,16 @@ int main(int argc, char **argv) {
     const char *names[] = {"none", "mean", "cls", "last"};
     printf("{\"tokens\":[");
     for (int i = 0; i < count; ++i) printf("%s%d", i ? "," : "", tokens[i]);
+    if (argc == 4) {
+        printf("],\"eog\":[");
+        const char *separator = "";
+        for (llama_token id = 0; id < llama_vocab_n_tokens(vocab); ++id) {
+            if (llama_vocab_is_eog(vocab, id)) {
+                printf("%s%d", separator, id);
+                separator = ",";
+            }
+        }
+    }
     printf("],\"cases\":[");
     for (int p = LLAMA_POOLING_TYPE_NONE; p <= LLAMA_POOLING_TYPE_LAST; ++p) {
         struct llama_context_params cp = llama_context_default_params();

@@ -25,6 +25,12 @@ GEMMA2 = (
     "gemma-2-2b-it-Q4_0.gguf", "2c1a93b3dfaaff7345ef184956f3adc78e37e6a3a4fd7bddb25bff01607ef12c",
 )
 GEMMA_CHAT_PROMPT = "<start_of_turn>user\nWhat is the capital of France? Answer in one word.<end_of_turn>\n<start_of_turn>model\n"
+EMBEDDING_GEMMA = (
+    "embeddinggemma-300M-Q8_0.gguf", "b5ce9d77a3fc4b3b39ccb5643c36777911cc4eb46a66962eadfa3f5f60490d63",
+)
+EMBEDDING_GEMMA_SWA4 = (
+    "embeddinggemma-300M-swa4-Q8_0.gguf", "5ebcafe570e1b0401aed39e7a5a0127512fc1a8717f33d07709a7ecc8c7f064b",
+)
 PHI3_128K = (
     "Phi-3-mini-128k-instruct.Q4_K_M.gguf", "3b27c1a245243b3eadf6db453ddefd419a31e388820824beeba1c60eee17d05e",
 )
@@ -220,20 +226,20 @@ def digest(path):
             sha.update(chunk)
         return sha.hexdigest()
 
-def write_gemma2_swa_fixture(source, output, parser):
-    if digest(source) != GEMMA2[1]:
+def write_sliding_window_fixture(source, sha256, output, architecture, old, new, parser):
+    if digest(source) != sha256:
         parser.error(f"unexpected SHA-256 for {source}")
-    key = b"gemma2.attention.sliding_window"
-    entry = struct.pack("<Q", len(key)) + key + struct.pack("<II", 4, 4096)
+    key = f"{architecture}.attention.sliding_window".encode()
+    entry = struct.pack("<Q", len(key)) + key + struct.pack("<II", 4, old)
     with source.open("rb") as original:
         prefix = original.read(1024 * 1024)
         if prefix.count(entry) != 1:
-            parser.error(f"missing Gemma 2 sliding-window metadata in {source}")
+            parser.error(f"missing {architecture} sliding-window metadata in {source}")
         stream = tempfile.NamedTemporaryFile(dir=output.parent, delete=False)
         staged = Path(stream.name)
         try:
             with stream:
-                stream.write(prefix.replace(entry, entry[:-4] + struct.pack("<I", 8)))
+                stream.write(prefix.replace(entry, entry[:-4] + struct.pack("<I", new)))
                 shutil.copyfileobj(original, stream, 1024 * 1024)
             staged.replace(output)
         finally:
@@ -391,6 +397,7 @@ def main():
     parser.add_argument("--iq3-models", type=Path, default=HERE.parent.parent / ".build/port-reference/iq3-models",
                         help="output directory for the generated DistilGPT2 IQ3 fixture")
     parser.add_argument("--case", choices=[case[0] for case in CASES] + ["samplers", "grammar", "embeddings",
+                                                                      "embeddinggemma", "embeddinggemma-swa4",
                                                                       "lora", "lora-moe", "control-vector", "draft-rejection",
                                                                       "ngram-simple", "ngram-map", "ngram-mod",
                                                                       "ngram-cache", "dry", "dry-bpe", "adaptive",
@@ -481,16 +488,30 @@ def main():
             payload = dict(reference=REFERENCE, file=file, sha256=sha256, cases=grammar_cases)
             (HERE / "grammar.json").write_text(json.dumps(payload, ensure_ascii=False, indent=2) + "\n",
                                                encoding="utf-8")
-        if not args.case or "embeddings" in args.case:
+        _, file, sha256, prompt, _ = CASES[0]
+        embedding_cases = [
+            ("embeddings", file, sha256, prompt),
+            ("embeddinggemma", *EMBEDDING_GEMMA, "東京の電車"),
+            ("embeddinggemma-swa4", *EMBEDDING_GEMMA_SWA4, "東京の電車"),
+        ]
+        selected_embeddings = [case for case in embedding_cases if not args.case or case[0] in args.case]
+        if selected_embeddings:
             embedding_probe = Path(directory) / "embedding_probe"
             build_probe(args.checkout, libraries, "embedding_probe.c", embedding_probe)
-            _, file, sha256, prompt, _ = CASES[0]
-            model = args.models / file
-            if digest(model) != sha256:
-                parser.error(f"unexpected SHA-256 for {model}")
-            result = json.loads(subprocess.check_output([embedding_probe, model, prompt]))
-            payload = dict(reference=REFERENCE, file=file, sha256=sha256, prompt=prompt, **result)
-            (HERE / "embeddings.json").write_text(json.dumps(payload, indent=2) + "\n", encoding="utf-8")
+            for name, file, sha256, prompt in selected_embeddings:
+                model = args.models / file
+                if name == "embeddinggemma-swa4" and not model.exists():
+                    write_sliding_window_fixture(args.models / EMBEDDING_GEMMA[0], EMBEDDING_GEMMA[1],
+                                                 model, "gemma-embedding", 512, 4, parser)
+                if digest(model) != sha256:
+                    parser.error(f"unexpected SHA-256 for {model}")
+                command = [embedding_probe, model, prompt]
+                if name != "embeddings":
+                    command.append("portable")
+                result = json.loads(subprocess.check_output(command))
+                payload = dict(reference=REFERENCE, file=file, sha256=sha256, prompt=prompt, **result)
+                (HERE / f"{name}.json").write_text(json.dumps(payload, ensure_ascii=False, indent=2) + "\n",
+                                                    encoding="utf-8")
         cache_cases = [name for name in CACHE_CASES if not args.case or name in args.case]
         if cache_cases:
             cache_probe = Path(directory) / "cache_probe"
@@ -641,7 +662,7 @@ def main():
         for name, file, sha256, prompt, context in model_cases:
             model = args.models / file
             if name == "gemma2-2b-swa8" and not model.exists():
-                write_gemma2_swa_fixture(args.models / GEMMA2[0], model, parser)
+                write_sliding_window_fixture(args.models / GEMMA2[0], GEMMA2[1], model, "gemma2", 4096, 8, parser)
             if digest(model) != sha256:
                 parser.error(f"unexpected SHA-256 for {model}")
             portable = name.startswith(("bitnet-", "smollm-iq1-", "smollm-iq2-", "smollm-iq3-"))

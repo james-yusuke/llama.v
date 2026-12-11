@@ -60,11 +60,14 @@ pub fn (mut model Model) embed(tokens []int, options EmbeddingOptions) ![][]f32 
 		}
 	}
 	pooling := model.embedding_pooling(options.pooling)!
-	// CLS pooling uses the first causal token, independent of later context.
-	positions := if pooling == .cls { 1 } else { tokens.len }
 	if tokens.len > model.config.context {
 		return error('embedding tokens exceed the model context')
 	}
+	if model.config.bidirectional {
+		return model.embed_bidirectional(tokens, pooling, options)
+	}
+	// CLS pooling uses the first causal token, independent of later context.
+	positions := if pooling == .cls { 1 } else { tokens.len }
 	mut context := model.new_context(positions,
 		loras:          options.loras
 		control_vector: options.control_vector

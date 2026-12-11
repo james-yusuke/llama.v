@@ -85,6 +85,8 @@ V API では `engine.decode_audio` でモノラル 16 kHz のサンプルを得�
 
 `--embedding` は入力の埋め込みベクトルを JSON で出力します。`--pooling none` はトークンごとに1本、`mean`、`cls`、`last` は入力全体で1本返します。CLI は既定で L2 正規化を適用します。元の値を得るには `--embd-normalize -1` を指定します。V API では `model.embed` にトークン ID を渡せます。
 
+EmbeddingGemma 300M は双方向アテンションを使い、既定の平均プーリングで768次元のベクトルを返します。CLI では `--embedding`、V API では `Model.embed` を使います。 [EmbeddingGemma の取得と実行例](models/README-ja.md#取得と実行)
+
 ## 投機デコード
 
 ```sh
@@ -237,7 +239,7 @@ Qwen3.5 と LFM2 では、コンテキスト作成時に `recurrent_rollback_slo
 
 `context.save_state` で KV キャッシュ、再帰状態、直近のロジットをバイト列として保存できます。同じ GGUF を開き、保存済みトークン列が入るコンテキストに `context.restore_state` で復元します。直近のロジットは `context.logits` で取得できます。 [状態の保存と復元の使用例](engine_api_test.v)
 
-- リトルエンディアンの GGUF v2 と v3 に対応します。対象は `llama`、`qwen2`、`qwen3`、`qwen3moe`、テキスト推論用の `qwen35`、Qwen3-VL と Qwen3-ASR の `qwen3vl`、`gemma`、`gemma2`、`gemma3`、`gpt2`、`phi3`、`bitnet`、および因果推論用の密モデル `lfm2` です。分割モデルは同じディレクトリに全ファイルを置き、先頭の `*-00001-of-*.gguf` を `-m` に指定します。Qwen3.5 はゲート付き全区間アテンションと Gated DeltaNet を組み合わせます。再帰状態は CPU で更新し、射影は選択したバックエンドで計算します。
+- リトルエンディアンの GGUF v2 と v3 に対応します。対象は `llama`、`qwen2`、`qwen3`、`qwen3moe`、テキスト推論用の `qwen35`、Qwen3-VL と Qwen3-ASR の `qwen3vl`、`gemma`、`gemma2`、`gemma3`、`gemma-embedding`、`gpt2`、`phi3`、`bitnet`、および因果推論用の密モデル `lfm2` です。分割モデルは同じディレクトリに全ファイルを置き、先頭の `*-00001-of-*.gguf` を `-m` に指定します。Qwen3.5 はゲート付き全区間アテンションと Gated DeltaNet を組み合わせます。再帰状態は CPU で更新し、射影は選択したバックエンドで計算します。
 - GGUF ローダーは固定版の全36テンソル型について保存形式を検証します。Q4_1 と Q5_1 の射影は Q8_1 に丸めた活性値を使います。 [テンソルと射影の検証結果](docs/engine-parity.md#auxiliary-gguf-tensors-and-q8_1-projections)
 - 重み形式は F32、F16、BF16、F8_E4M3、Q1_0、Q2_0、Q4_0、Q4_1、Q5_0、Q5_1、Q8_0、Q2_K、Q3_K、Q4_K、Q5_K、Q6_K、IQ1_S、IQ1_M、IQ2_XXS、IQ2_XS、IQ2_S、IQ3_XXS、IQ3_S、IQ4_NL、IQ4_XS、TQ1_0、TQ2_0、MXFP4、NVFP4 です。F16、BF16、F8_E4M3 の重みは F32 に展開します。CPU は圧縮した行列をメモリマップした GGUF から読み取ります。Vulkan、CUDA、Metal、OpenCL は圧縮したブロックを転送し、行列とベクトルの積を計算しながら展開します。 [重み形式の検証結果](docs/engine-parity.md#k-quants-and-iq4)
 - 既定の上限は、GGUF 全体で 12 GiB、ホストで展開する重みで 768 MiB、GPU 重みで 12 GiB、コンテキストごとの KV キャッシュと再帰状態で 128 MiB です。CLI の `--model-budget-mib`、`--host-weight-budget-mib`、`--gpu-budget-mib`、`--cache-budget-mib` で MiB 単位、V の `engine.ModelOptions` でバイト単位の上限を指定できます。Qwen3.5 を短いプロンプトで試す場合は `-c 256` を指定できます。

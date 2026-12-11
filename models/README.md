@@ -13,6 +13,7 @@ flowchart LR
     choose -->|"Text completion"| base["SmolLM2-135M<br/>DistilGPT2"]
     choose -->|"Try BitNet"| bitnet["BitNet b1.58-large 700M"]
     choose -->|"Answer a prompt"| chat["Gemma 2B / Gemma 2 2B / Gemma 3 270M Instruct<br/>SmolLM2-135M-Instruct<br/>Qwen2.5-0.5B-Instruct<br/>Llama 3.2 1B Instruct<br/>Phi-3 Mini 4K / 128K Instruct"]
+    choose -->|"Create text embeddings"| embedding["EmbeddingGemma 300M"]
     choose -->|"Fill a code gap"| coder["Qwen2.5-Coder-0.5B"]
     choose -->|"Try an image prompt"| vision["TinyGemma3 + mmproj<br/>Qwen3-VL-2B + mmproj"]
     choose -->|"Transcribe speech"| asr["Qwen3-ASR-0.6B + mmproj"]
@@ -51,6 +52,7 @@ flowchart LR
 | `gemma-2b-it-Q4_0.gguf` | Q4_0 | 1.42 GB |
 | `gemma-2-2b-it-Q4_0.gguf` | Q4_0 | 1.63 GB |
 | `gemma-3-270m-it-Q8_0.gguf` | Q8_0 | 291.5 MB |
+| `embeddinggemma-300M-Q8_0.gguf` | Q8_0 | 333.6 MB |
 | `tinygemma3-Q8_0.gguf` | Q8_0 | 47.2 MB |
 | `mmproj-tinygemma3.gguf` | Q8_0 / F16 / F32 | 1.04 MB |
 | `Qwen3VL-2B-Instruct-Q4_K_M.gguf` | Q4_K_M | 1.11 GB |
@@ -206,6 +208,24 @@ printf '%s  %s\n' 0ef57d2c838458a1952664260dcba38e5bdda37494f3af732f06e4add24068
 ./llama-v -m "models/$file" -c 128 -n auto \
   -p $'<start_of_turn>user\nWhat is 2 + 2? Answer with just the number.<end_of_turn>\n<start_of_turn>model\n'
 ```
+
+</details>
+
+<details>
+<summary>EmbeddingGemma 300M text embeddings</summary>
+
+```bash
+revision=0f741b5a6585bd53aeb15cd1372c56f2a0f65e12
+file=embeddinggemma-300M-Q8_0.gguf
+curl -fL "https://huggingface.co/ggml-org/embeddinggemma-300M-GGUF/resolve/$revision/$file" \
+  -o "models/$file" &&
+printf '%s  %s\n' 'b5ce9d77a3fc4b3b39ccb5643c36777911cc4eb46a66962eadfa3f5f60490d63' "models/$file" |
+  shasum -a 256 -c - &&
+./llama-v -m "models/$file" --embedding -p '東京の電車'
+```
+
+This returns one L2-normalized JSON vector with 768 components. For retrieval,
+use the query and document prefixes appropriate for your task. [Model card](https://huggingface.co/google/embeddinggemma-300m)
 
 </details>
 
@@ -522,6 +542,7 @@ curl -fL "https://huggingface.co/bartowski/DeepSeek-R1-Distill-Qwen-1.5B-GGUF/re
 - **Original Gemma 2B Instruct** uses the Gemma Terms of Use. Download the pinned GGUF from its distributor for local use. [Original model](https://huggingface.co/google/gemma-2b-it) · [Pinned GGUF](https://huggingface.co/second-state/Gemma-2b-it-GGUF/tree/5edbf96ca7d2a2cd7b4b83fa8cb1d35ed02a94b8) · [Gemma Terms of Use](https://gemma.ai/resources/terms/)
 - **Gemma 2 2B Instruct** lists the Gemma Terms of Use for the original model and GGUF conversion. Download the GGUF from its distributor for local use. [Original model](https://huggingface.co/google/gemma-2-2b-it) · [Pinned GGUF](https://huggingface.co/second-state/gemma-2-2b-it-GGUF/tree/b7d6a1a55228d89cc129757c687384b96781f97e) · [Gemma Terms of Use](https://gemma.ai/resources/terms/)
 - **Gemma 3 270M Instruct** uses the Gemma Terms of Use. Download the GGUF from the publisher for local use. [Original model](https://huggingface.co/google/gemma-3-270m-it) · [Pinned GGUF](https://huggingface.co/ggml-org/gemma-3-270m-it-GGUF/blob/e7647be17ae1108f2f605ed061ca0608b171afff/gemma-3-270m-it-Q8_0.gguf) · [Gemma Terms of Use](https://gemma.ai/resources/terms/)
+- **EmbeddingGemma 300M** uses the Gemma Terms of Use. Download the pinned GGUF for local use. [Original model](https://huggingface.co/google/embeddinggemma-300m) · [Pinned GGUF](https://huggingface.co/ggml-org/embeddinggemma-300M-GGUF/tree/0f741b5a6585bd53aeb15cd1372c56f2a0f65e12) · [Gemma Terms of Use](https://gemma.ai/resources/terms/)
 - **TinyGemma3** lists WTFPL for the model and its vision projector. [Model card](https://huggingface.co/ggml-org-dev/tinygemma3-GGUF)
 - **Qwen3-VL-2B Instruct** and its vision projector are Apache-2.0. [Pinned GGUF release](https://huggingface.co/Qwen/Qwen3-VL-2B-Instruct-GGUF/tree/52d6c8ffea26cc873ac5ad116f8631268d7eb503)
 - **Qwen3-ASR-0.6B** and its audio projector are Apache-2.0. The test WAV is an excerpt from John F. Kennedy's public-domain inaugural address. [Pinned GGUF release](https://huggingface.co/ggml-org/Qwen3-ASR-0.6B-GGUF/tree/b98bf4381df3b400b929dcaff0dc83b6dafe221b) · [Recording and rights](https://commons.wikimedia.org/wiki/File:JFK_inaugural_address.ogg)
