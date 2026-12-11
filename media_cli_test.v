@@ -82,12 +82,15 @@ fn test_embedding_media_flags_preserve_order_and_fill_missing_markers() ! {
 	assert prompt_with_media_markers(text, opts.media.len) == text
 }
 
-fn test_audio_stream_flag_requires_audio_embedding() ! {
+fn test_audio_stream_flag_requires_audio_and_a_supported_model() ! {
 	base := ['-m', 'embeddinggemma-2.gguf', '--mmproj', 'mmproj.gguf', '--audio-stream']
-	for flags in [['--audio', 'speech.wav'], ['--embedding', '--image', 'cat.png']] {
-		if _ := parse_options([...base, ...flags]) {
-			assert false, 'accepted audio streaming without an audio embedding input'
-		}
+	if _ := parse_options([...base, '--embedding', '--image', 'cat.png']) {
+		assert false, 'accepted streaming without audio'
+	}
+	streaming := parse_options([...base, '--audio', 'speech.wav'])!
+	streaming.validate_media_model('gemma4')!
+	if _ := streaming.validate_media_model('qwen3vl') {
+		assert false, 'accepted streaming with a non-streaming model'
 	}
 	assert parse_options([...base, '--embedding', '--audio', 'speech.wav'])!.audio_stream
 }
@@ -101,13 +104,17 @@ fn test_video_options_and_display_geometry() ! {
 	assert opts.video_options == CliVideoOptions{ fps: 2.5, timestamp_interval_ms: 0, bin_dir: 'tools' }
 	for args in [
 		['-m', 'e.gguf', '--video', 'clip.mkv'],
-		['-m', 'e.gguf', '--mmproj', 'p.gguf', '--video', 'clip.mkv'],
 		['-m', 'e.gguf', '--embedding', '--mmproj', 'p.gguf', '--video', 'clip.mkv', '--video-fps',
 			'NaN'],
 	] {
 		if _ := parse_options(args) {
 			assert false, 'accepted an invalid video configuration'
 		}
+	}
+	video := parse_options(['-m', 'g.gguf', '--mmproj', 'p.gguf', '--video', 'clip.mkv'])!
+	video.validate_media_model('gemma4')!
+	if _ := video.validate_media_model('qwen3vl') {
+		assert false, 'accepted video with a model without video support'
 	}
 	stream := VideoStream{
 		width:               64
@@ -318,19 +325,31 @@ fn test_embeddinggemma2_audio_stream_matches_pinned_reference() ! {
 		return
 	}
 	backend := engine.parse_backend(os.getenv_opt('LLAMA_V_EMBEDDING_GEMMA2_AUDIO_STREAM_BACKEND') or { 'cpu' })!
+	check_audio_stream_reference(model_directory, backend, 'embeddinggemma2-audio-stream.json',
+		'embeddinggemma-2-Q8_0.gguf', 'mmproj-embeddinggemma-2-Q8_0.gguf')!
+}
+
+fn test_gemma4_e2b_audio_stream_matches_pinned_reference() ! {
+	model_directory := os.getenv('LLAMA_V_GEMMA4_MEDIA_MODELS')
+	if model_directory == '' {
+		return
+	}
+	backend := engine.parse_backend(os.getenv_opt('LLAMA_V_GEMMA4_MEDIA_BACKEND') or { 'cpu' })!
+	check_audio_stream_reference(model_directory, backend, 'gemma4-e2b-audio-stream.json',
+		'gemma-4-E2B-it-Q4_0.gguf', 'mmproj-gemma-4-E2B-it-Q8_0.gguf')!
+}
+
+fn check_audio_stream_reference(model_directory string, backend engine.Backend, reference_file string, model_file string, projector_file string) ! {
 	references := os.join_path(@VMODROOT, 'tests', 'reference')
-	fixture := json2.decode[AudioStreamReference](os.read_file(os.join_path(references,
-		'embeddinggemma2-audio-stream.json'))!)!
+	fixture := json2.decode[AudioStreamReference](os.read_file(os.join_path(references, reference_file))!)!
 	assert fixture.reference == '1579b02545274244eb159d204218d8dfab37baf0'
 	for name, hash in fixture.sha256 {
 		assert digest_media_file(os.join_path(model_directory, name))! == hash
 	}
-	mut model := engine.open_model(os.join_path(model_directory, 'embeddinggemma-2-Q8_0.gguf'),
-		backend: backend
-	)!
+	mut model := engine.open_model(os.join_path(model_directory, model_file), backend: backend)!
 	defer { model.close() or { panic(err) } }
 	pcm := load_cli_audio(os.join_path(model_directory, 'jfk.wav'))!
-	projector_path := os.join_path(model_directory, 'mmproj-embeddinggemma-2-Q8_0.gguf')
+	projector_path := os.join_path(model_directory, projector_file)
 	for spec in fixture.cases {
 		mut stream := model.open_audio_stream(projector_path, step_ms: spec.step_ms)!
 		check_audio_stream(mut stream, spec, pcm, references, backend) or {
@@ -553,6 +572,116 @@ fn video_test_data() []u8 {
 	return data
 }
 
+fn test_gemma4_e2b_multimodal_matches_pinned_reference() ! {
+	model_dir := os.getenv('LLAMA_V_GEMMA4_MEDIA_MODELS')
+	if model_dir == '' {
+		return
+	}
+	backend := engine.parse_backend(os.getenv_opt('LLAMA_V_GEMMA4_MEDIA_BACKEND') or { 'cpu' })!
+	references := os.join_path(@VMODROOT, 'tests', 'reference')
+	fixture := json2.decode[MediaReference](os.read_file(os.join_path(references,
+		'gemma4-e2b-media.json'))!)!
+	assert fixture.reference == '1579b02545274244eb159d204218d8dfab37baf0'
+	for name, hash in fixture.sha256 {
+		assert digest_media_file(os.join_path(model_dir, name))! == hash
+	}
+	work := os.join_path(os.temp_dir(), 'llama-v-gemma4-${rand.uuid_v4()}')
+	os.mkdir(work)!
+	defer { os.rmdir_all(work) or {} }
+	pcm := load_cli_audio(os.join_path(model_dir, 'jfk.wav'))!
+	speech := os.join_path(work, 'gemma4-speech.wav')
+	write_pcm16_fixture(speech, pcm[..32001])!
+	video := os.join_path(work, 'gemma4-pattern.y4m')
+	video_data := video_test_data()
+	assert sha256.sum(video_data).hex() == fixture.video_sha256
+	os.write_file_array(video, video_data)!
+	files := {
+		'91_cat.png':         MediaFile{ kind: .image, path: os.join_path(model_dir, '91_cat.png') }
+		'gemma4-speech.wav':  MediaFile{ kind: .audio, path: speech }
+		'gemma4-pattern.y4m': MediaFile{ kind: .video, path: video }
+	}
+	mut model := engine.open_model(os.join_path(model_dir, 'gemma-4-E2B-it-Q4_0.gguf'),
+		backend: backend
+	)!
+	defer { model.close() or { panic(err) } }
+	mmproj := os.join_path(model_dir, 'mmproj-gemma-4-E2B-it-Q8_0.gguf')
+	for spec in fixture.cases {
+		mut ordered := []MediaFile{cap: spec.media.len}
+		for name in spec.media {
+			ordered << (files[name] or { return error('unknown reference input ${name}') })
+		}
+		projected := project_cli_media(mut model, mmproj, ordered, spec.context, CliVideoOptions{})!
+		check_gemma4_media_case(mut model, projected, spec, references, backend)!
+	}
+}
+
+fn write_pcm16_fixture(path string, samples []f32) ! {
+	mut data := []u8{len: 44 + samples.len * 2}
+	copy(mut data[..4], 'RIFF'.bytes())
+	copy(mut data[8..16], 'WAVEfmt '.bytes())
+	copy(mut data[36..40], 'data'.bytes())
+	binary.little_endian_put_u32_at(mut data, u32(data.len - 8), 4)
+	binary.little_endian_put_u32_at(mut data, 16, 16)
+	binary.little_endian_put_u32_at(mut data, 0x00010001, 20)
+	binary.little_endian_put_u32_at(mut data, 16000, 24)
+	binary.little_endian_put_u32_at(mut data, 32000, 28)
+	binary.little_endian_put_u32_at(mut data, 0x00100002, 32)
+	binary.little_endian_put_u32_at(mut data, u32(samples.len * 2), 40)
+	for i, sample in samples {
+		value := u16(i16(sample * 32768))
+		data[44 + i * 2] = u8(value)
+		data[45 + i * 2] = u8(value >> 8)
+	}
+	os.write_file_array(path, data)!
+}
+
+fn check_gemma4_media_case(mut model engine.Model, inputs []engine.MediaInput, spec MediaCase, references string, backend engine.Backend) ! {
+	mut rows := [][][]f32{}
+	for input in inputs {
+		match input {
+			engine.ImageEmbedding { rows << input.rows() }
+			engine.AudioEmbedding { rows << input.rows() }
+			engine.VideoEmbedding {
+				for frame in 0 .. input.frame_count() {
+					rows << input.frame_rows(frame)!
+				}
+			}
+		}
+	}
+	mut text_tokens := []int{}
+	mut current := 0
+	mut projection_error := f32(0)
+	for chunk in spec.chunks {
+		if chunk.rows == 0 {
+			text_tokens << chunk.tokens
+		} else {
+			assert current < rows.len
+			difference := compare_media_rows(references, rows[current], chunk)!
+			projection_error = math.max(projection_error, difference.rms_ratio)
+			current++
+		}
+	}
+	assert current == rows.len
+	prompt := model.prepare_media_prompt(spec.prompt, inputs, spec.context)!
+	assert prompt.tokens() == text_tokens
+	assert prompt.token_count() == spec.positions && prompt.position_count() == spec.positions
+	assert_media_eog(mut model, spec)
+	if _ := model.prepare_media_prompt(spec.prompt, inputs, spec.positions - 1) {
+		assert false, 'accepted media beyond the context limit'
+	}
+	mut context := model.new_context(spec.context)!
+	defer { context.close() }
+	mut logits := context.decode_media_prompt(prompt, [])!
+	if backend == .cpu && spec.name == 'mixed' {
+		assert_media_snapshot(mut model, mut context, spec.context, spec.frames[0].next)!
+	}
+	logit_error, matches := compare_media_logits(mut context, mut logits, spec.frames)!
+	eprintln('Gemma 4 ${spec.name} ${backend}: projection relative L2 ${projection_error}, max logit error ${logit_error}, ${matches}/${spec.frames.len} greedy IDs')
+	assert projection_error < 0.08
+	assert logit_error < 1.25
+	assert matches == spec.frames.len
+}
+
 fn test_embeddinggemma2_video_matches_pinned_reference() ! {
 	model_directory := os.getenv('LLAMA_V_EMBEDDING_GEMMA2_VIDEO_MODELS')
 	if model_directory == '' {
@@ -747,14 +876,17 @@ fn assert_media_snapshot(mut model engine.Model, mut context engine.Context, cap
 }
 
 fn test_audio_flags_and_default_prompt() ! {
-	for invalid in [
-		['--audio', 'speech.wav'],
-		['--mmproj', 'mmproj.gguf', '--audio', 'speech.wav', '--image', 'cat.png'],
-	] {
-		if _ := parse_options(['-m', 'qwen3-asr.gguf', ...invalid]) {
-			assert false, 'accepted invalid audio flags'
-		}
+	if _ := parse_options(['-m', 'qwen3-asr.gguf', '--audio', 'speech.wav']) {
+		assert false, 'accepted audio without a projector'
 	}
+	mixed := parse_options(['-m', 'g.gguf', '--mmproj', 'p.gguf', '--audio', 'speech.wav', '--image',
+		'cat.png'])!
+	mixed.validate_media_model('gemma4')!
+	if _ := mixed.validate_media_model('qwen3vl') {
+		assert false, 'accepted mixed media with a single-modality model'
+	}
+	assert gemma4_media_prompt_text('Before <__media__> after', 1) == '<|turn>user\nBefore <__media__> after<turn|>\n<|turn>model\n<|channel>thought\n<channel|>'
+	assert gemma4_media_prompt_text('<|turn>user\n<__media__>', 1) == '<|turn>user\n<__media__>'
 	opts := parse_options(['-m', 'qwen3-asr.gguf', '--mmproj', 'mmproj.gguf', '--audio', 'first.wav',
 		'--audio', 'second.wav'])!
 	assert opts.media == [MediaFile{ kind: .audio, path: 'first.wav' },

@@ -8,7 +8,7 @@ while the shipped engine uses V, VTL/VSL and the platform GPU drivers.
 | Area | Current coverage |
 | --- | --- |
 | Model loading | Little-endian GGUF v2/v3 with 64-bit tensor offsets, sharded files, and storage layouts for all 36 pinned GGML tensor types. Tests check missing shards, metadata mismatches, duplicate names, range errors and offsets above 4 GiB. Mapped files, decoded weights, GPU weights and caches have configurable byte budgets. |
-| Model architectures | Llama, Qwen2, Qwen3, Qwen3 MoE, Qwen3.5 text, Qwen3-VL with DeepStack, Qwen3-ASR, Gemma, Gemma 2 and Gemma 3 text, dense Gemma 4 text, EmbeddingGemma 300M text, EmbeddingGemma 2 text, images, audio clips and video, TinyGemma3 vision, GPT-2, Phi-3 Mini 4K and 128K, BitNet, and dense causal LFM2. |
+| Model architectures | Llama, Qwen2, Qwen3, Qwen3 MoE, Qwen3.5 text, Qwen3-VL with DeepStack, Qwen3-ASR, Gemma, Gemma 2 and Gemma 3 text, dense Gemma 4 text with E2B image, audio and video input, EmbeddingGemma 300M text, EmbeddingGemma 2 text, images, audio clips and video, TinyGemma3 vision, GPT-2, Phi-3 Mini 4K and 128K, BitNet, and dense causal LFM2. |
 | Weights | F32, F16, BF16, F8_E4M3, Q1_0, Q2_0, Q4_0, Q4_1, Q5_0, Q5_1, Q8_0, Q2_K, Q3_K, Q4_K, Q5_K, Q6_K, IQ1_S, IQ1_M, IQ2_XXS, IQ2_XS, IQ2_S, IQ3_XXS, IQ3_S, IQ4_NL, IQ4_XS, TQ1_0, TQ2_0, MXFP4, and NVFP4. F16, BF16, and F8_E4M3 use F32 projection storage. Q4_1 and Q5_1 round activations to Q8_1. K-quant, IQ1, IQ2, IQ3, IQ4_XS, TQ1_0, and TQ2_0 projections round activations to Q8_K. IQ4_NL, Q1_0, Q2_0, MXFP4, and NVFP4 use Q8_0 rounding. The CPU uses integer inner products for Q4_1, Q5_1, Q2_K, Q3_K, IQ1, IQ2, IQ3, both IQ4 formats, Q1_0, Q2_0, TQ1_0, TQ2_0, MXFP4, and NVFP4. |
 | Tokenization | SentencePiece-style Llama and byte-level BPE, including Llama 3, Gemma 4 and GPT-2. End-of-generation IDs match the recorded model fixtures. |
 | Inference state | V contexts keep an F32 KV cache and recurrent state for Qwen3.5 and LFM2. Gemma 2, Gemma 3 and Gemma 4 local layers mask cached tokens outside the sliding window. Gemma 4 layers can share KV storage and use different row widths. Batch contexts track cache rows and positions per sequence. |
@@ -32,7 +32,7 @@ to compare the inventory with a clean checkout of the baseline revision.
 | Sampling and constraints | Greedy and seeded CPU distribution, Mirostat v1/v2, adaptive-p, configurable order, logit bias, repeat/frequency/presence and DRY penalties, top-n-sigma, top-k, typical, top-p, min-p, XTC, infill, and static and dynamic temperature. GBNF constrains generated tokens eagerly or after a token or literal trigger. JSON Schema converts to the same GBNF engine. Pinned comparisons check sampler traces, grammar and schema masks, and EOG. | Port backend sampling and regular-expression grammar triggers. Expand schema comparison to regex edge cases, one-sided integer limits, numeric constant spellings, overlapping `allOf` properties and further vocabularies. |
 | Adapters and embeddings | GGUF LoRA with token embedding, dense and routed expert weights, adapter switching with a populated cache, and aLoRA invocation matching. GGUF control vectors support scales, inclusive layer ranges and switching on an existing cache. Causal models and both bidirectional EmbeddingGemma text encoders support per-token output and mean, CLS and last-token pooling. | Check adapters across more model architectures and port the remaining encoders and reranker pooling. |
 | Speculative decoding | Separate GGUF models propose greedy or probabilistic tokens. Token history proposals support `ngram-simple`, `ngram-map-k`, `ngram-map-k4v`, shared-index `ngram-mod`, and `ngram-cache` with pinned-format file persistence. Tests compare proposals, rejection, EOG, grammar and continuation after cache rollback. | Port model-specific draft architectures and compare their acceptance, rollback, and logits. |
-| Image and audio inference | TinyGemma3 uses Gemma 3 SigLIP image projection. Qwen3-VL-2B uses spatial M-RoPE and three DeepStack projections. EmbeddingGemma 2 embeds mixed image, audio, video and text prompts using the Gemma 4 projectors and supports incremental audio projection. Qwen3-ASR-0.6B transcribes WAV, native FLAC, and MPEG Audio Layers I–III. Reference tests check projected rows, text IDs, positions, EOG, and either fixed-sequence logits or pooled embeddings. | Verify larger checkpoints, port temporal video layouts and soundtracks for other model families, port the other streaming audio and media architectures and input formats, and verify draft-model decoding with multimodal inputs. [Multimodal support](https://github.com/ggml-org/llama.cpp/blob/v1.1.1/docs/multimodal.md) |
+| Image and audio inference | TinyGemma3 uses Gemma 3 SigLIP image projection. Qwen3-VL-2B uses spatial M-RoPE and three DeepStack projections. Gemma 4 E2B generates text from mixed media, and EmbeddingGemma 2 embeds mixed media. Both use the Gemma 4 projectors and support incremental audio projection. Qwen3-ASR-0.6B transcribes WAV, native FLAC, and MPEG Audio Layers I–III. Reference tests check projected rows, text IDs, positions, EOG, and either fixed-sequence logits or pooled embeddings. | Verify larger checkpoints, port temporal video layouts and soundtracks for other model families, port the other streaming audio and media architectures and input formats, and verify draft-model decoding with multimodal inputs. [Multimodal support](https://github.com/ggml-org/llama.cpp/blob/v1.1.1/docs/multimodal.md) |
 
 ## Backend verification
 
@@ -1121,9 +1121,8 @@ round trips with both per-sequence and shared batch-cache allocation.
 | Metal | 0.2796 | — | — |
 | OpenCL | 0.2669 | — | — |
 
-Gemma 4 MoE, image and audio decoding, and the separate assistant architecture
-remain to be ported. Only the published E2B Instruct Q4_0 weights were used for
-these model comparisons.
+Gemma 4 MoE and the separate assistant architecture remain to be ported.
+Only the published E2B Instruct Q4_0 weights were used for these text comparisons.
 
 ```sh
 reference=.build/port-reference
@@ -1132,6 +1131,41 @@ python3 tests/reference/generate.py "$reference/upstream" "$reference/build" --m
 LLAMA_V_GEMMA4_MODELS=models LLAMA_V_GEMMA4_LONG_MODELS=models LLAMA_V_GEMMA4_CACHE_MODELS=models \
   v -prod test engine/reference_test.v
 LLAMA_V_GEMMA4_MODELS=models LLAMA_V_TEST_METAL=1 v -prod -d metal test engine/reference_test.v
+```
+
+### Gemma 4 E2B image, audio and video
+
+The combined Q8_0 projector supplies 1,536-component rows. Gemma 4 E2B
+processes them causally, advances ordinary rotary positions, and uses the
+padding token for the per-layer token embeddings. Text and delimiter tokens
+continue to use their own embeddings. Use `Model.prepare_media_prompt` and
+`Context.decode_media_prompt` to prefill ordered images, audio clips and
+sampled video frames in V. [Pinned media decoding](https://github.com/ggml-org/llama.cpp/blob/1579b02545274244eb159d204218d8dfab37baf0/tools/mtmd/mtmd-helper.cpp) · [Model and projector downloads](../models/README.md#download-and-run)
+
+The reference uses the TinyGemma3 example photo, a 32,001-sample excerpt of
+`jfk.wav`, an interleaved audio and image prompt, and a four-frame generated
+video. These cases occupy 108, 71, 161, and 360 decode positions. The replay
+checks projected rows, text and EOG IDs, positions, and four greedy tokens
+and their top logits per case. The CPU mixed case also saves and restores
+the prefilled cache and resumes generation. [Multimodal fixture](../tests/reference/gemma4-e2b-media.json)
+
+The streaming replay compares the opening and closing marker embeddings,
+the projected rows, and the row counts at each push, pause, final flush, and
+EOF. The CLI's `--audio-stream` collects the projected audio rows before
+prefilling the prompt. [Streaming fixture](../tests/reference/gemma4-e2b-audio-stream.json)
+
+On the Apple M4 CPU, all 16 greedy selections matched. The maximum
+relative L2 error across the media projections was 2.56%, and the maximum
+absolute error across the sampled logits was 0.5384. Streaming audio rows
+and delimiters had 1.41% relative L2 error.
+
+```sh
+reference=.build/port-reference
+python3 tests/reference/generate.py "$reference/upstream" "$reference/build" --models models \
+  --case gemma4-e2b-media --case gemma4-e2b-audio-stream
+LLAMA_V_GEMMA4_MEDIA_MODELS=models v -prod test media_cli_test.v
+LLAMA_V_GEMMA4_MEDIA_MODELS=models LLAMA_V_GEMMA4_MEDIA_BACKEND=metal \
+  v -prod -d metal test media_cli_test.v
 ```
 
 ### GPT-2

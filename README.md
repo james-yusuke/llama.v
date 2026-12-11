@@ -256,7 +256,7 @@ For Qwen3.5 and LFM2, set `recurrent_rollback_slots` when creating a context to 
 - The original Gemma 2B Instruct Q4_0 uses full causal attention and shares its input and output weights. [Model download and example](models/README.md#download-and-run)
 - Gemma 2 2B Instruct Q4_0 alternates local and global attention and applies soft-capping to attention and output logits. [Model download and example](models/README.md#download-and-run)
 - Gemma 3 270M Instruct Q8_0 uses local and global attention with separate RoPE settings. CPU, Vulkan, and Metal passed the token comparisons on Apple M4. Pass the Gemma turn markers in the prompt. [Model download and example](models/README.md#download-and-run)
-- Gemma 4 E2B Instruct Q4_0 runs text generation with per-layer embeddings, shared KV, and separate local and global attention widths. Pass the Gemma 4 turn markers in the prompt. [Model download and example](models/README.md#download-and-run)
+- Gemma 4 E2B Instruct Q4_0 generates text from text, images, audio, and sampled video. Add `--mmproj` and supply the media with `--image`, `--audio`, or `--video`. [Model downloads and examples](models/README.md#download-and-run)
 - The official `Qwen2.5-0.5B-Instruct` Q4_0 and the `Tiny-Moe` Q8_0 conversion were tested on CPU and on Apple M4 with Vulkan. [Model downloads and examples](models/README.md)
 - `Loggenix MoE 0.12B-A0.08B` v2 Q8_0 was tested on CPU and on Apple M4 with Vulkan. The published model routes each token to two of its eight experts. [Loggenix download and example](models/README.md#download-and-run)
 

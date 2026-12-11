@@ -21,11 +21,39 @@ fn prompt_with_media_markers(text string, count int) string {
 	}
 }
 
+fn gemma4_media_prompt_text(text string, count int) string {
+	if text.starts_with('<|turn>') || text.starts_with('<bos>') {
+		return text
+	}
+	content := prompt_with_media_markers(text, count)
+	return '<|turn>user\n${content}<turn|>\n<|turn>model\n<|channel>thought\n<channel|>'
+}
+
+fn (opts &Options) validate_media_model(arch string) ! {
+	if opts.embedding || arch == 'gemma4' {
+		return
+	}
+	if opts.audio_stream {
+		return error('--audio-stream requires Gemma 4 generation or EmbeddingGemma 2 embeddings')
+	}
+	if opts.media.any(it.kind == .video) {
+		return error('--video requires Gemma 4 generation or EmbeddingGemma 2 embeddings')
+	}
+	if opts.media.any(it.kind == .image) && opts.media.any(it.kind == .audio) {
+		return error('combined images and audio require Gemma 4 generation or EmbeddingGemma 2 embeddings')
+	}
+}
+
 fn prepare_cli_embedding_prompt(mut model engine.Model, text string, mmproj string, files []MediaFile, context int, video_options CliVideoOptions, audio_options CliAudioOptions) !engine.MediaPrompt {
 	if model.architecture() != 'gemma-embedding2' {
 		return error('multimodal embeddings require an EmbeddingGemma 2 model')
 	}
 	prompt := prompt_with_media_markers(text, files.len)
+	return prepare_cli_media_prompt(mut model, prompt, mmproj, files, context, video_options,
+		audio_options)
+}
+
+fn prepare_cli_media_prompt(mut model engine.Model, prompt string, mmproj string, files []MediaFile, context int, video_options CliVideoOptions, audio_options CliAudioOptions) !engine.MediaPrompt {
 	if prompt.count(engine.media_marker) != files.len {
 		return error('media prompt requires one <__media__> marker per --image, --audio or --video input')
 	}

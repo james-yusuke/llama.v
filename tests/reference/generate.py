@@ -81,6 +81,12 @@ EMBEDDING_GEMMA2_AUDIO_FILES = {
     "jfk.wav": AUDIO_FILES["jfk.wav"],
 }
 EMBEDDING_GEMMA2_MIXED_FILES = EMBEDDING_GEMMA2_VISION_FILES | EMBEDDING_GEMMA2_AUDIO_FILES
+GEMMA4_MEDIA_FILES = {
+    GEMMA4_E2B[0]: GEMMA4_E2B[1],
+    "mmproj-gemma-4-E2B-it-Q8_0.gguf": "9406f99c16d68cda4f1f0552192dcc99021ea1fc6d2fd50b1dc3ccf30d04b292",
+    "91_cat.png": VISION_FILES["91_cat.png"],
+    "jfk.wav": AUDIO_FILES["jfk.wav"],
+}
 ADPCM_AUDIO_FILES = {
     "jfk-adpcm_ima_wav.wav": "d41e88236b103cc55b3915936bfcb82f16f06366cf7bdc8a7074d47eb730170f",
     "jfk-adpcm_ms.wav": "3d4748fae65e9deb118525af2e1d12456212e8d392843474abed8046412f566e",
@@ -390,21 +396,19 @@ def write_embeddinggemma2_audio_reference(probe, models, directory, parser):
                                                         encoding="utf-8")
 
 
-def write_embeddinggemma2_audio_stream_reference(probe, models, directory, parser):
-    for name, expected in EMBEDDING_GEMMA2_AUDIO_FILES.items():
-        if digest(models / name) != expected:
-            parser.error(f"unexpected SHA-256 for {models / name}")
-    model, projector, speech = EMBEDDING_GEMMA2_AUDIO_FILES
+def write_gemma4_audio_stream_reference(probe, models, directory, parser, name, files, inputs):
+    for file, expected in files.items():
+        if digest(models / file) != expected:
+            parser.error(f"unexpected SHA-256 for {models / file}")
+    model, projector, speech = files
     with wave.open(str(models / speech)) as wav:
         count = wav.getnframes()
         samples = struct.unpack(f"<{count}h", wav.readframes(count))
     pcm = Path(directory) / "stream-pcm.f32"
     cases = []
-    for name, sample_count, packet, pause, step_ms, first_row in [
-        ("speech", count, 2171, 3, 320, 0),
-        ("segment-reset", 482571, 160003, -1, 640, 749),
-        ("empty", 0, 2171, -1, 320, 0),
-    ]:
+    for case, sample_count, packet, pause, step_ms, first_row in inputs:
+        if sample_count is None:
+            sample_count = count
         pcm.write_bytes(struct.pack(f"={sample_count}f", *(samples[i % count] / 32768 for i in range(sample_count))))
         result = subprocess.run([probe, models / model, models / projector, pcm, str(packet),
                                  str(pause), str(step_ms)], check=True, capture_output=True)
@@ -416,13 +420,13 @@ def write_embeddinggemma2_audio_stream_reference(probe, models, directory, parse
         assert len(steps) == (sample_count + packet - 1) // packet + 2
         assert len(result.stdout) == sum(max(step["rows"], 0) for step in steps) * width * 4
         data = result.stdout[first_row * width * 4:]
-        rows_file = HERE / f"embeddinggemma2-audio-stream-{name}.f32"
+        rows_file = HERE / f"{name}-{case}.f32"
         rows_file.write_bytes(data)
-        cases.append(dict(name=name, samples=sample_count, packet=packet, pause=pause, step_ms=step_ms,
+        cases.append(dict(name=case, samples=sample_count, packet=packet, pause=pause, step_ms=step_ms,
                           width=width, begin=begin, end=end, first_row=first_row, rows_file=rows_file.name,
                           rows_sha256=digest(rows_file), steps=steps))
-    payload = dict(reference=REFERENCE, sha256=EMBEDDING_GEMMA2_AUDIO_FILES, cases=cases)
-    (HERE / "embeddinggemma2-audio-stream.json").write_text(json.dumps(payload, indent=2) + "\n", encoding="utf-8")
+    payload = dict(reference=REFERENCE, sha256=files, cases=cases)
+    (HERE / f"{name}.json").write_text(json.dumps(payload, indent=2) + "\n", encoding="utf-8")
 
 
 def write_embeddinggemma2_mixed_reference(probe, models, parser):
@@ -455,6 +459,35 @@ def video_test_data():
         data.extend((x * 3 + y * 5 + frame * 37 + plane * 43) % 196 + 30
                     for plane in range(3) for y in range(height) for x in range(width))
     return data
+
+
+def write_gemma4_media_reference(probe, models, directory, parser):
+    for name, expected in GEMMA4_MEDIA_FILES.items():
+        if digest(models / name) != expected:
+            parser.error(f"unexpected SHA-256 for {models / name}")
+    model, projector, cat, audio = GEMMA4_MEDIA_FILES
+    speech = Path(directory) / "gemma4-speech.wav"
+    with wave.open(str(models / audio)) as source, wave.open(str(speech), "wb") as target:
+        target.setparams(source.getparams())
+        target.writeframes(source.readframes(32001))
+    video = Path(directory) / "gemma4-pattern.y4m"
+    video.write_bytes(video_test_data())
+    cases = []
+    recorded = {}
+    for name, text, files in [
+        ("image", "<__media__>What animal is in this photo? Answer in one word.", [models / cat]),
+        ("audio", "<__media__>Transcribe what you hear.", [speech]),
+        ("mixed", "Listen to <__media__> and look at <__media__>. What animal is shown?", [speech, models / cat]),
+        ("video", "<__media__>Describe this short video in one sentence.", [video]),
+    ]:
+        prompt = "<|turn>user\n" + text + GEMMA4_E2B_SUFFIX
+        context = 512
+        result = json.loads(subprocess.check_output([probe, models / model, models / projector,
+                                                     prompt, str(context), "4", *files]))
+        save_projected_rows(result, f"gemma4-e2b-media-{name}", recorded)
+        cases.append(dict(name=name, prompt=prompt, context=context, media=[file.name for file in files], **result))
+    payload = dict(reference=REFERENCE, sha256=GEMMA4_MEDIA_FILES, video_sha256=digest(video), cases=cases)
+    (HERE / "gemma4-e2b-media.json").write_text(json.dumps(payload, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
 
 
 def write_embeddinggemma2_video_reference(probe, models, directory, parser):
@@ -586,7 +619,8 @@ def main():
                                                                       "auxiliary-tensors", "affine-quants",
                                                                       "json-schema", "vision", "qwen3vl-vision", "embeddinggemma2-vision",
                                                                       "embeddinggemma2-audio", "embeddinggemma2-mixed",
-                                                                      "embeddinggemma2-video", "embeddinggemma2-audio-stream", "audio",
+                                                                      "embeddinggemma2-video", "embeddinggemma2-audio-stream",
+                                                                      "gemma4-e2b-media", "gemma4-e2b-audio-stream", "audio",
                                                                       "audio-resampled", "audio-adpcm", "audio-mp3",
                                                                       "audio-mpeg", "wav", "flac", "mp3", "mpeg"]
                         + list(CACHE_CASES),
@@ -608,13 +642,24 @@ def main():
             write_audio_decoder_references(args.checkout, directory, audio_formats)
         audio_cases = [name for name in ("audio", "audio-resampled", "audio-adpcm", "audio-mp3", "audio-mpeg")
                        if not args.case or name in args.case]
-        if "embeddinggemma2-audio-stream" in (args.case or []):
+        stream_cases = {"embeddinggemma2-audio-stream", "gemma4-e2b-audio-stream"}.intersection(args.case or [])
+        if stream_cases:
             stream_probe = Path(directory) / "audio_stream_probe"
             build_probe(args.checkout, libraries, "audio_stream_probe.c", stream_probe,
                         link=("-I", args.checkout / "tools/mtmd", "-l", "mtmd"))
-            write_embeddinggemma2_audio_stream_reference(stream_probe, args.models, directory, parser)
+            if "embeddinggemma2-audio-stream" in stream_cases:
+                write_gemma4_audio_stream_reference(stream_probe, args.models, directory, parser,
+                    "embeddinggemma2-audio-stream", EMBEDDING_GEMMA2_AUDIO_FILES, [
+                        ("speech", None, 2171, 3, 320, 0),
+                        ("segment-reset", 482571, 160003, -1, 640, 749),
+                        ("empty", 0, 2171, -1, 320, 0),
+                    ])
+            if "gemma4-e2b-audio-stream" in stream_cases:
+                files = {name: digest for name, digest in GEMMA4_MEDIA_FILES.items() if name != "91_cat.png"}
+                write_gemma4_audio_stream_reference(stream_probe, args.models, directory, parser,
+                    "gemma4-e2b-audio-stream", files, [("speech", 32001, 2171, 3, 320, 0)])
         media_cases = {"vision", "qwen3vl-vision", "embeddinggemma2-vision", "embeddinggemma2-audio",
-                       "embeddinggemma2-mixed"}
+                       "embeddinggemma2-mixed", "gemma4-e2b-media"}
         if audio_cases or not args.case or media_cases.intersection(args.case) or "embeddinggemma2-video" in args.case:
             media_probe = Path(directory) / "media_probe"
             build_probe(args.checkout, libraries, "media_probe.c", media_probe,
@@ -631,6 +676,8 @@ def main():
                 write_embeddinggemma2_mixed_reference(media_probe, args.models, parser)
             if "embeddinggemma2-video" in args.case:
                 write_embeddinggemma2_video_reference(media_probe, args.models, directory, parser)
+            if "gemma4-e2b-media" in (args.case or []):
+                write_gemma4_media_reference(media_probe, args.models, directory, parser)
             for variant in audio_cases:
                 write_audio_reference(media_probe, args.audio_models or args.models, directory, parser, variant)
         quant_cases = [name for name in ["k-quants", "iq1", "iq2", "iq3", "iq4", "compact-quants",

@@ -13,8 +13,8 @@ const usage = 'Usage: llama-v -m MODEL.gguf [options]
       --mmproj PATH      Vision and/or audio projector GGUF
       --image PATH       Load an image for a <__media__> prompt marker (repeatable)
       --audio PATH       Load a WAV, FLAC, or MPEG audio clip for a <__media__> marker (repeatable)
-      --audio-stream     Project audio files in streaming batches (EmbeddingGemma 2)
-      --video PATH       Load sampled video frames for a <__media__> marker (repeatable, requires --embedding)
+      --audio-stream     Project audio files in streaming batches (Gemma 4 and EmbeddingGemma 2)
+      --video PATH       Load sampled video frames for a <__media__> marker (repeatable)
       --video-fps FPS    Sample video at this rate (default: 4, non-positive: source rate)
       --video-timestamp-interval-ms N  Timestamp interval (default: 5000, non-positive: disabled)
       --video-ffmpeg-bin-dir DIR       Find ffmpeg and ffprobe in this directory
@@ -349,14 +349,8 @@ fn parse_options(args []string) !Options {
 	if opts.model == '' {
 		return error('specify a model with --model')
 	}
-	if !opts.embedding && opts.media.any(it.kind == .image) && opts.media.any(it.kind == .audio) {
-		return error('using --image and --audio together requires --embedding')
-	}
-	if !opts.embedding && opts.media.any(it.kind == .video) {
-		return error('--video requires --embedding')
-	}
-	if opts.audio_stream && (!opts.embedding || !opts.media.any(it.kind == .audio)) {
-		return error('--audio-stream requires --embedding and --audio')
+	if opts.audio_stream && !opts.media.any(it.kind == .audio) {
+		return error('--audio-stream requires --audio')
 	}
 	has_media := opts.media.len > 0
 	if has_media != (opts.mmproj != '') {
@@ -405,6 +399,8 @@ fn run(opts Options) ! {
 	defer {
 		model.close() or { eprintln('llama-v: ${err}') }
 	}
+	architecture := model.architecture()
+	opts.validate_media_model(architecture)!
 	mut context := if opts.context == 0 { model.context_limit() } else { opts.context }
 	if context > model.context_limit() {
 		return error('--ctx-size exceeds the model context (${model.context_limit()})')
@@ -436,6 +432,7 @@ fn run(opts Options) ! {
 	}
 	images := opts.media.filter(it.kind == .image).map(it.path)
 	audio := opts.media.filter(it.kind == .audio).map(it.path)
+	gemma4_media := architecture == 'gemma4' && opts.media.len > 0
 	mut grammar := if source := opts.grammar {
 		model.new_grammar(source, opts.grammar_root, opts.triggers)!
 	} else if path := opts.grammar_file {
@@ -448,10 +445,13 @@ fn run(opts Options) ! {
 	} else {
 		&engine.Grammar(unsafe { nil })
 	}
-	prompt_text := if audio.len > 0 {
+	prompt_text := if gemma4_media {
+		text := prepare_prompt(opts.prompt, architecture, opts.thinking || opts.until_answer)!
+		gemma4_media_prompt_text(text, opts.media.len)
+	} else if audio.len > 0 {
 		audio_prompt_text(opts.prompt, audio.len)
 	} else {
-		prepare_prompt(opts.prompt, model.architecture(), opts.thinking || opts.until_answer)!
+		prepare_prompt(opts.prompt, architecture, opts.thinking || opts.until_answer)!
 	}
 	predict := opts.predict or { if opts.until_answer { automatic_tokens } else { 32 } }
 	automatic := predict == automatic_tokens
@@ -462,26 +462,38 @@ fn run(opts Options) ! {
 			return error('inference cache has no room for a prompt and generated tokens')
 		}
 	}
-	image_prompt := if images.len > 0 {
+	media_prompt := if gemma4_media {
+		?engine.MediaPrompt(prepare_cli_media_prompt(mut model, prompt_text, opts.mmproj,
+			opts.media, context, opts.video_options,
+			stream: opts.audio_stream
+		)!)
+	} else {
+		none
+	}
+	image_prompt := if !gemma4_media && images.len > 0 {
 		?engine.ImagePrompt(prepare_cli_image_prompt(mut model, prompt_text, opts.mmproj, images,
 			context)!)
 	} else {
 		none
 	}
-	audio_prompt := if audio.len > 0 {
+	audio_prompt := if !gemma4_media && audio.len > 0 {
 		?engine.AudioPrompt(prepare_cli_audio_prompt(mut model, prompt_text, opts.mmproj, audio,
 			context)!)
 	} else {
 		none
 	}
-	prompt := if prepared := image_prompt {
+	prompt := if prepared := media_prompt {
+		prepared.tokens()
+	} else if prepared := image_prompt {
 		prepared.tokens()
 	} else if prepared := audio_prompt {
 		prepared.tokens()
 	} else {
 		model.tokenize(prompt_text, context)!
 	}
-	prompt_positions := if prepared := image_prompt {
+	prompt_positions := if prepared := media_prompt {
+		prepared.token_count()
+	} else if prepared := image_prompt {
 		prepared.token_count()
 	} else if prepared := audio_prompt {
 		prepared.token_count()
@@ -533,7 +545,9 @@ fn run(opts Options) ! {
 	defer {
 		session.close()
 	}
-	mut logits := if prepared := image_prompt {
+	mut logits := if prepared := media_prompt {
+		session.decode_media_prompt(prepared, loras)!
+	} else if prepared := image_prompt {
 		session.decode_image_prompt(prepared, loras)!
 	} else if prepared := audio_prompt {
 		session.decode_audio_prompt(prepared, loras)!

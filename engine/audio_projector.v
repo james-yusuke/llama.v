@@ -119,7 +119,7 @@ pub fn (mut model Model) open_audio_projector(path string) !&AudioProjector {
 }
 
 fn (model &Model) open_audio_projector_locked(path string) !&AudioProjector {
-	if model.closed || model.arch !in ['qwen3vl', 'gemma-embedding2'] {
+	if model.closed || (model.arch !in ['qwen3vl', 'gemma-embedding2'] && !model.causal_gemma4_media()) {
 		return error('audio prompts require an open audio-capable model')
 	}
 	mut projector := open_audio_projector(path, model.lora_budget)!
@@ -127,7 +127,8 @@ fn (model &Model) open_audio_projector_locked(path string) !&AudioProjector {
 	matches := match encoder {
 		QwenAudioEncoder { model.arch == 'qwen3vl' && encoder.config.output == model.config.dim }
 		Gemma4Audio {
-			model.arch == 'gemma-embedding2' && encoder.output.weight.rows == model.config.dim
+			(model.arch == 'gemma-embedding2' || model.causal_gemma4_media())
+				&& encoder.output.weight.rows == model.config.dim
 		}
 	}
 	if !matches {

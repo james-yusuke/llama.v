@@ -135,7 +135,8 @@ pub fn open_vision_projector(path string, options ModelOptions) !&VisionProjecto
 pub fn (mut model Model) open_image_projector(path string) !&VisionProjector {
 	model.lifecycle.lock()
 	defer { model.lifecycle.unlock() }
-	if model.closed || model.arch !in ['gemma3', 'qwen3vl', 'gemma-embedding2'] {
+	if model.closed
+		|| (model.arch !in ['gemma3', 'qwen3vl', 'gemma-embedding2'] && !model.causal_gemma4_media()) {
 		return error('image prompts require an open image-capable model')
 	}
 	mut projector := open_vision_projector(path, model.lora_budget)!
@@ -143,7 +144,8 @@ pub fn (mut model Model) open_image_projector(path string) !&VisionProjector {
 	matches := match encoder {
 		Gemma3Vision { model.arch == 'gemma3' && encoder.config.output == model.config.dim }
 		Gemma4Vision {
-			model.arch == 'gemma-embedding2' && encoder.config.output == model.config.dim
+			(model.arch == 'gemma-embedding2' || model.causal_gemma4_media())
+				&& encoder.config.output == model.config.dim
 		}
 		Qwen3VLVision {
 			model.arch == 'qwen3vl' && encoder.config.output == model.config.dim

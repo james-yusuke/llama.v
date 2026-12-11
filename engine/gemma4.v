@@ -24,6 +24,11 @@ struct Gemma4InputWeights {
 	norm       []f32
 }
 
+fn (model &Model) causal_gemma4_media() bool {
+	// The pinned decoder uses causal attention for Gemma 4 E2B and E4B media rows.
+	return model.arch == 'gemma4' && model.config.dim in [1536, 2560]
+}
+
 fn read_gemma4_config(g &Gguf) !Config {
 	dim := g.value[u32]('gemma4.embedding_length')!
 	layers := g.value[u32]('gemma4.block_count')!

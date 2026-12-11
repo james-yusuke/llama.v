@@ -64,13 +64,13 @@ mut:
 	drained   bool
 }
 
-// open_audio_stream creates a Gemma 4 audio stream for an EmbeddingGemma 2
-// model. The stream owns its projector and can outlive the text model. Call close when done.
+// open_audio_stream creates a stream for an EmbeddingGemma 2 or causal Gemma 4 model.
+// The stream owns its projector and can outlive the text model. Call close when done.
 pub fn (mut model Model) open_audio_stream(path string, options AudioStreamOptions) !&AudioStream {
 	model.lifecycle.lock()
 	defer { model.lifecycle.unlock() }
-	if model.closed || model.arch != 'gemma-embedding2' {
-		return error('streaming audio requires an open EmbeddingGemma 2 model')
+	if model.closed || (model.arch != 'gemma-embedding2' && !model.causal_gemma4_media()) {
+		return error('streaming audio requires an open EmbeddingGemma 2 or causal Gemma 4 model')
 	}
 	delimiters := model.media_delimiters(.audio)!
 	mut projector := model.open_audio_projector_locked(path)!

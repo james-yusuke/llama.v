@@ -257,7 +257,7 @@ Qwen3.5 と LFM2 では、コンテキスト作成時に `recurrent_rollback_slo
 - 初代 Gemma 2B Instruct Q4_0 は全区間の因果アテンションを使い、入力と出力の重みを共有します。 [モデルの取得と実行例](models/README-ja.md#取得と実行)
 - Gemma 2 2B Instruct Q4_0 は局所と全区間のアテンションを交互に使い、アテンションと出力のロジットにソフトキャップを適用します。 [モデルの取得と実行例](models/README-ja.md#取得と実行)
 - Gemma 3 270M Instruct Q8_0 は局所アテンションと全区間アテンションで別々の RoPE 設定を使います。Apple M4 の CPU・Vulkan・Metal でトークン比較が通りました。会話用の区切りトークンはプロンプトに含めます。 [モデルの取得と実行例](models/README-ja.md#取得と実行)
-- Gemma 4 E2B Instruct Q4_0 は層別埋め込みと KV 共有を使い、局所アテンションと全区間アテンションで異なる幅を使って文章を生成します。Gemma 4 の会話用トークンをプロンプトに含めます。 [モデルの取得と実行例](models/README-ja.md#取得と実行)
+- Gemma 4 E2B Instruct Q4_0 はテキスト・画像・音声・動画から文章を生成します。`--mmproj` とともに `--image`、`--audio`、`--video` で入力を指定します。 [モデルの取得と実行例](models/README-ja.md#取得と実行)
 - `Qwen2.5-0.5B-Instruct` 公式 Q4_0 と `Tiny-Moe` の Q8_0 は、CPU と Apple M4 の Vulkan で動作確認済みです。 [モデルの取得と実行例](models/README-ja.md)
 - `Loggenix MoE 0.12B-A0.08B` v2 の Q8_0 は、CPU と Apple M4 の Vulkan で動作確認済みです。公開設定でトークンごとに8個中2個のエキスパートを選びます。 [Loggenix の取得と実行例](models/README-ja.md#取得と実行)
 

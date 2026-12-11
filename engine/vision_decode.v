@@ -24,7 +24,8 @@ pub fn (prompt &ImagePrompt) tokens() []int {
 pub fn (mut model Model) prepare_image_prompt(prompt string, images []ImageEmbedding, limit int) !ImagePrompt {
 	model.lifecycle.lock()
 	defer { model.lifecycle.unlock() }
-	if model.closed || model.arch !in ['gemma3', 'qwen3vl', 'gemma-embedding2'] {
+	if model.closed
+		|| (model.arch !in ['gemma3', 'qwen3vl', 'gemma-embedding2'] && !model.causal_gemma4_media()) {
 		return error('image prompts require an open image-capable model')
 	}
 	return ImagePrompt{
@@ -40,8 +41,9 @@ pub fn (mut context Context) decode_image_prompt(prompt ImagePrompt, selection [
 // decode_image appends one image to an open vision-capable sequence. The caller
 // supplies surrounding text tokens when using the model's image delimiters.
 pub fn (mut context Context) decode_image(image ImageEmbedding) ![]f32 {
-	if context.closed || context.failed || context.model.arch !in ['gemma3', 'qwen3vl'] {
-		return error('image decoding requires an open Gemma 3 or Qwen3VL context')
+	if context.closed || context.failed
+		|| (context.model.arch !in ['gemma3', 'qwen3vl'] && !context.model.causal_gemma4_media()) {
+		return error('image decoding requires an open vision-capable context')
 	}
 	embedding := MediaEmbedding{ rows: image.rows, grid: image.grid, kind: .image }
 	context.model.validate_media_rows(embedding, context.capacity - context.position)!
@@ -51,6 +53,9 @@ pub fn (mut context Context) decode_image(image ImageEmbedding) ![]f32 {
 fn (mut context Context) decode_image_rows(embedding MediaEmbedding, need_logits bool) ![]f32 {
 	if context.model.arch == 'qwen3vl' {
 		return context.decode_qwen3vl_image(embedding, need_logits)
+	}
+	if context.model.causal_gemma4_media() {
+		return context.decode_causal_media_rows(embedding.rows, need_logits, none)
 	}
 	logits := context.model.forward_image(embedding.rows, context.position, context.capacity, need_logits,
 		mut context.cache, mut context.backend) or {

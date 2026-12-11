@@ -74,8 +74,8 @@ pub fn (prompt &MediaPrompt) position_count() int {
 pub fn (mut model Model) prepare_media_prompt(prompt string, inputs []MediaInput, limit int) !MediaPrompt {
 	model.lifecycle.lock()
 	defer { model.lifecycle.unlock() }
-	if model.closed || model.arch != 'gemma-embedding2' {
-		return error('multimodal embeddings require an open EmbeddingGemma 2 model')
+	if model.closed || (model.arch != 'gemma-embedding2' && !model.causal_gemma4_media()) {
+		return error('mixed media prompts require an open EmbeddingGemma 2 or causal Gemma 4 model')
 	}
 	return model.tokenize_media_prompt(prompt, inputs, math.min(limit, model.config.context))
 }
@@ -87,7 +87,7 @@ struct MediaDelimiters {
 
 fn media_labels(arch string, kind MediaKind) (string, string) {
 	if kind == .audio {
-		if arch == 'gemma-embedding2' {
+		if arch in ['gemma-embedding2', 'gemma4'] {
 			return '<|audio>', '<audio|>'
 		}
 		return '<|audio_start|>', '<|audio_end|>'
@@ -95,7 +95,7 @@ fn media_labels(arch string, kind MediaKind) (string, string) {
 	if arch == 'qwen3vl' {
 		return '<|vision_start|>', '<|vision_end|>'
 	}
-	if arch == 'gemma-embedding2' {
+	if arch in ['gemma-embedding2', 'gemma4'] {
 		return '<|image>', '<image|>'
 	}
 	return '<start_of_image>', '<end_of_image>'
@@ -221,7 +221,8 @@ fn (m &Model) validate_media_rows(embedding MediaEmbedding, capacity int) ! {
 	}
 }
 
-fn (mut context Context) decode_media_prompt(prompt MediaPrompt, selection []LoraSelection) ![]f32 {
+// decode_media_prompt starts a fresh sequence from prepared text and projected media.
+pub fn (mut context Context) decode_media_prompt(prompt MediaPrompt, selection []LoraSelection) ![]f32 {
 	if context.closed || context.failed || context.position != 0 {
 		return error('media prompt decoding requires an open context at position zero')
 	}
@@ -235,11 +236,11 @@ fn (mut context Context) decode_media_prompt(prompt MediaPrompt, selection []Lor
 		if chunk.tokens.len > 0 {
 			output := context.decode_tokens(chunk.tokens, [], activations)!
 			logits = output[0].logits
-		} else if chunk.embedding.kind == .image {
+		} else if chunk.embedding.kind == .image && !context.model.causal_gemma4_media() {
 			context.backend.activate_loras(activations, context.position)
 			logits = context.decode_image_rows(chunk.embedding, i + 1 == prompt.chunks.len)!
 		} else {
-			logits = context.decode_audio_rows(chunk.embedding.rows, i + 1 == prompt.chunks.len,
+			logits = context.decode_causal_media_rows(chunk.embedding.rows, i + 1 == prompt.chunks.len,
 				activations)!
 		}
 	}
