@@ -108,13 +108,14 @@ pub fn (mut model Model) embed_audio_prompt(prompt AudioPrompt, options Embeddin
 	return model.embed_media_prompt(prompt.data, options)
 }
 
-fn (mut model Model) embed_media_prompt(data MediaPrompt, options EmbeddingOptions) ![][]f32 {
+// embed_media_prompt evaluates all text, image and audio positions together before pooling.
+pub fn (mut model Model) embed_media_prompt(data MediaPrompt, options EmbeddingOptions) ![][]f32 {
 	if model.arch != 'gemma-embedding2' {
-		return error('${data.kind} embeddings require an EmbeddingGemma 2 model')
+		return error('multimodal embeddings require an EmbeddingGemma 2 model')
 	}
 	if data.vocabulary != &model.tokenizer || data.positions.len == 0
 		|| data.positions.len > model.config.context {
-		return error('${data.kind} prompt belongs to another model or exceeds its context capacity')
+		return error('media prompt belongs to another model or exceeds its context capacity')
 	}
 	if options.normalization < -1 {
 		return error('embedding normalization must be -1 or greater')

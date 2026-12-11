@@ -10,7 +10,7 @@ const usage = 'Usage: llama-v -m MODEL.gguf [options]
 
   -m, --model PATH       Little-endian GGUF v2/v3 model or its first shard
   -p, --prompt TEXT      Text to continue (default: empty)
-      --mmproj PATH      Vision or audio projector GGUF
+      --mmproj PATH      Vision and/or audio projector GGUF
       --image PATH       Load an image for a <__media__> prompt marker (repeatable)
       --audio PATH       Load a WAV, FLAC, or MPEG audio clip for a <__media__> marker (repeatable)
   -n, --n-predict N|auto Maximum new tokens (default: 32), or generate to EOS
@@ -75,8 +75,7 @@ mut:
 	model          string
 	prompt         string
 	mmproj         string
-	images         []string
-	audio          []string
+	media          []MediaFile
 	predict        ?int
 	context        int
 	sampling       engine.SamplerOptions
@@ -184,8 +183,8 @@ fn parse_options(args []string) !Options {
 					'-m', '--model' { opts.model = value }
 					'-p', '--prompt' { opts.prompt = value }
 					'--mmproj' { opts.mmproj = value }
-					'--image' { opts.images << value }
-					'--audio' { opts.audio << value }
+					'--image' { opts.media << MediaFile{ kind: .image, path: value } }
+					'--audio' { opts.media << MediaFile{ kind: .audio, path: value } }
 					'-n', '--n-predict' {
 						opts.predict = if value == 'auto' {
 							automatic_tokens
@@ -328,10 +327,10 @@ fn parse_options(args []string) !Options {
 	if opts.model == '' {
 		return error('specify a model with --model')
 	}
-	if opts.images.len > 0 && opts.audio.len > 0 {
-		return error('choose either --image or --audio for the selected projector')
+	if !opts.embedding && opts.media.any(it.kind == .image) && opts.media.any(it.kind == .audio) {
+		return error('using --image and --audio together requires --embedding')
 	}
-	has_media := opts.images.len > 0 || opts.audio.len > 0
+	has_media := opts.media.len > 0
 	if has_media != (opts.mmproj != '') {
 		return error('pair --mmproj with --image or --audio')
 	}
@@ -394,18 +393,10 @@ fn run(opts Options) ! {
 	}
 	if opts.embedding {
 		embedding_options := engine.EmbeddingOptions{ ...opts.embed_options, loras: loras, control_vector: control_vector }
-		rows := if opts.images.len > 0 {
-			prompt := prepare_cli_image_prompt(mut model, opts.prompt, opts.mmproj, opts.images,
+		rows := if opts.media.len > 0 {
+			prompt := prepare_cli_embedding_prompt(mut model, opts.prompt, opts.mmproj, opts.media,
 				context)!
-			model.embed_image_prompt(prompt, embedding_options)!
-		} else if opts.audio.len > 0 {
-			prompt_text := if opts.prompt.contains(engine.media_marker) {
-				opts.prompt
-			} else {
-				engine.media_marker.repeat(opts.audio.len) + opts.prompt
-			}
-			prompt := prepare_cli_audio_prompt(mut model, prompt_text, opts.mmproj, opts.audio, context)!
-			model.embed_audio_prompt(prompt, embedding_options)!
+			model.embed_media_prompt(prompt, embedding_options)!
 		} else {
 			tokens := model.tokenize(opts.prompt, context)!
 			model.embed(tokens, embedding_options)!
@@ -413,6 +404,8 @@ fn run(opts Options) ! {
 		println(json2.encode(rows))
 		return
 	}
+	images := opts.media.filter(it.kind == .image).map(it.path)
+	audio := opts.media.filter(it.kind == .audio).map(it.path)
 	mut grammar := if source := opts.grammar {
 		model.new_grammar(source, opts.grammar_root, opts.triggers)!
 	} else if path := opts.grammar_file {
@@ -425,8 +418,8 @@ fn run(opts Options) ! {
 	} else {
 		&engine.Grammar(unsafe { nil })
 	}
-	prompt_text := if opts.audio.len > 0 {
-		audio_prompt_text(opts.prompt, opts.audio.len)
+	prompt_text := if audio.len > 0 {
+		audio_prompt_text(opts.prompt, audio.len)
 	} else {
 		prepare_prompt(opts.prompt, model.architecture(), opts.thinking || opts.until_answer)!
 	}
@@ -439,14 +432,14 @@ fn run(opts Options) ! {
 			return error('inference cache has no room for a prompt and generated tokens')
 		}
 	}
-	image_prompt := if opts.images.len > 0 {
-		?engine.ImagePrompt(prepare_cli_image_prompt(mut model, prompt_text, opts.mmproj, opts.images,
+	image_prompt := if images.len > 0 {
+		?engine.ImagePrompt(prepare_cli_image_prompt(mut model, prompt_text, opts.mmproj, images,
 			context)!)
 	} else {
 		none
 	}
-	audio_prompt := if opts.audio.len > 0 {
-		?engine.AudioPrompt(prepare_cli_audio_prompt(mut model, prompt_text, opts.mmproj, opts.audio,
+	audio_prompt := if audio.len > 0 {
+		?engine.AudioPrompt(prepare_cli_audio_prompt(mut model, prompt_text, opts.mmproj, audio,
 			context)!)
 	} else {
 		none

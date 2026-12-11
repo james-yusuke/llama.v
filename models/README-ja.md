@@ -14,7 +14,7 @@ flowchart LR
     choose -->|"BitNet を試す"| bitnet["BitNet b1.58-large 700M"]
     choose -->|"質問への回答を生成"| chat["初代 Gemma 2B / Gemma 2 2B / Gemma 3 270M Instruct<br/>SmolLM2-135M-Instruct<br/>Qwen2.5-0.5B-Instruct<br/>Llama 3.2 1B Instruct<br/>Phi-3 Mini 4K / 128K Instruct"]
     choose -->|"文章の埋め込みを生成"| embedding["EmbeddingGemma 300M / EmbeddingGemma 2"]
-    choose -->|"画像や音声を文章と一緒に埋め込む"| media_embedding["EmbeddingGemma 2 + mmproj"]
+    choose -->|"文章・画像・音声をまとめて埋め込む"| media_embedding["EmbeddingGemma 2 + mmproj"]
     choose -->|"コードの穴を埋める"| coder["Qwen2.5-Coder-0.5B"]
     choose -->|"画像付き推論を試す"| vision["TinyGemma3 + mmproj<br/>Qwen3-VL-2B + mmproj"]
     choose -->|"音声を文字起こし"| asr["Qwen3-ASR-0.6B + mmproj"]
@@ -261,6 +261,16 @@ printf '%s  %s\n' '0531309472a6bc6f4b146c3736eee7795ec9db1903c25490d3c937490cef6
 ```bash
 ./llama-v -m "models/$file" --embedding --mmproj "models/$projector" \
   --audio speech.wav -c 1024 -p '録音したスピーチ'
+```
+
+画像・音声・文章を混ぜるときは、ファイルごとに `<__media__>` を置きます。
+マーカーはコマンドで `--image` と `--audio` を指定した順に対応します。
+マーカーを省くと、指定順にファイルが文章の前に入ります。
+
+```bash
+./llama-v -m "models/$file" --embedding --mmproj "models/$projector" \
+  --image photo.png --audio speech.wav -c 2048 \
+  -p '写真 <__media__> と録音 <__media__>'
 ```
 
 CLI は既定で L2 正規化済みの768次元ベクトルを JSON で1本返します。入力がコンテキストに収まらないときは `-c` を増やします。 [モデルカード](https://huggingface.co/google/embeddinggemma-2)

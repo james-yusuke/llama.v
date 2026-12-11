@@ -7,12 +7,12 @@ pub struct AudioPrompt {
 }
 
 pub fn (prompt &AudioPrompt) token_count() int {
-	return prompt.data.positions.len
+	return prompt.data.token_count()
 }
 
 // tokens returns only the text token IDs. Audio rows occupy additional positions.
 pub fn (prompt &AudioPrompt) tokens() []int {
-	return prompt.data.text_tokens.clone()
+	return prompt.data.tokens()
 }
 
 // prepare_audio_prompt replaces each <__media__> marker with audio and the model's delimiters.
@@ -22,14 +22,9 @@ pub fn (mut model Model) prepare_audio_prompt(prompt string, inputs []AudioEmbed
 	if model.closed || model.arch !in ['qwen3vl', 'gemma-embedding2'] {
 		return error('audio prompts require an open audio-capable model')
 	}
-	begin, end := if model.arch == 'gemma-embedding2' {
-		'<|audio>', '<audio|>'
-	} else {
-		'<|audio_start|>', '<|audio_end|>'
-	}
 	return AudioPrompt{
-		data: model.prepare_media_prompt(prompt, inputs.map(MediaEmbedding{ rows: it.rows }), limit, .audio,
-			begin, end)!
+		data: model.tokenize_media_prompt(prompt, inputs.map(MediaEmbedding{ rows: it.rows, kind: .audio }),
+			limit)!
 	}
 }
 
@@ -43,8 +38,8 @@ pub fn (mut context Context) decode_audio(audio AudioEmbedding) ![]f32 {
 	if context.closed || context.failed || context.model.arch != 'qwen3vl' {
 		return error('audio decoding requires an open Qwen3-ASR context')
 	}
-	context.model.validate_media_rows(MediaEmbedding{ rows: audio.rows },
-		context.capacity - context.position, .audio)!
+	context.model.validate_media_rows(MediaEmbedding{ rows: audio.rows, kind: .audio },
+		context.capacity - context.position)!
 	return context.decode_audio_rows(audio.rows, true, none)
 }
 

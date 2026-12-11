@@ -7,17 +7,17 @@ pub struct ImagePrompt {
 }
 
 pub fn (prompt &ImagePrompt) token_count() int {
-	return prompt.data.positions.len
+	return prompt.data.token_count()
 }
 
 // position_count returns the next rotary coordinate for a freshly decoded prompt.
 pub fn (prompt &ImagePrompt) position_count() int {
-	return prompt.data.positions.len - prompt.data.rope_offset
+	return prompt.data.position_count()
 }
 
 // tokens returns only the text token IDs. Image rows occupy additional positions.
 pub fn (prompt &ImagePrompt) tokens() []int {
-	return prompt.data.text_tokens.clone()
+	return prompt.data.tokens()
 }
 
 // prepare_image_prompt replaces each <__media__> marker with an image and its delimiters.
@@ -27,16 +27,9 @@ pub fn (mut model Model) prepare_image_prompt(prompt string, images []ImageEmbed
 	if model.closed || model.arch !in ['gemma3', 'qwen3vl', 'gemma-embedding2'] {
 		return error('image prompts require an open image-capable model')
 	}
-	begin, end := if model.arch == 'qwen3vl' {
-		'<|vision_start|>', '<|vision_end|>'
-	} else if model.arch == 'gemma-embedding2' {
-		'<|image>', '<image|>'
-	} else {
-		'<start_of_image>', '<end_of_image>'
-	}
 	return ImagePrompt{
-		data: model.prepare_media_prompt(prompt, images.map(MediaEmbedding{ rows: it.rows, grid: it.grid }),
-			limit, .image, begin, end)!
+		data: model.tokenize_media_prompt(prompt, images.map(MediaEmbedding{ rows: it.rows, grid: it.grid, kind: .image }),
+			limit)!
 	}
 }
 
@@ -51,8 +44,8 @@ pub fn (mut context Context) decode_image(image ImageEmbedding) ![]f32 {
 	if context.closed || context.failed || context.model.arch !in ['gemma3', 'qwen3vl'] {
 		return error('image decoding requires an open Gemma 3 or Qwen3VL context')
 	}
-	embedding := MediaEmbedding{ rows: image.rows, grid: image.grid }
-	context.model.validate_media_rows(embedding, context.capacity - context.position, .image)!
+	embedding := MediaEmbedding{ rows: image.rows, grid: image.grid, kind: .image }
+	context.model.validate_media_rows(embedding, context.capacity - context.position)!
 	return context.decode_image_rows(embedding, true)
 }
 

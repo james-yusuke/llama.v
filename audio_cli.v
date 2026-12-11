@@ -28,15 +28,23 @@ fn prepare_cli_audio_prompt(mut model engine.Model, text string, mmproj string, 
 	if text.count(engine.media_marker) != paths.len {
 		return error('audio prompt requires one <__media__> marker per file')
 	}
+	audio := project_cli_audio(mut model, mmproj, paths, context)!
+	return model.prepare_audio_prompt(text, audio, context)
+}
+
+fn project_cli_audio(mut model engine.Model, mmproj string, paths []string, max_rows int) ![]engine.AudioEmbedding {
+	if paths.len == 0 {
+		return []engine.AudioEmbedding{}
+	}
 	mut projector := model.open_audio_projector(mmproj)!
 	defer { projector.close() }
 	mut inputs := []engine.AudioEmbedding{cap: paths.len}
-	mut remaining := context
+	mut remaining := max_rows
 	for path in paths {
 		pcm := load_cli_audio(path) or { return error('audio ${path}: ${err}') }
 		audio := projector.encode(pcm, remaining)!
 		remaining -= audio.row_count()
 		inputs << audio
 	}
-	return model.prepare_audio_prompt(text, inputs, context)
+	return inputs
 }

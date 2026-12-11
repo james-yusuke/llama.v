@@ -23,6 +23,7 @@ struct ImageGrid {
 struct MediaEmbedding {
 	rows [][]f32
 	grid ImageGrid
+	kind MediaKind
 }
 
 fn (embedding MediaEmbedding) rope_offset() int {
@@ -32,8 +33,19 @@ fn (embedding MediaEmbedding) rope_offset() int {
 	return embedding.rows.len - math.max(embedding.grid.width, embedding.grid.height)
 }
 
-struct MediaPrompt {
-	kind        MediaKind
+// MediaInput is one projected image or audio clip.
+pub type MediaInput = AudioEmbedding | ImageEmbedding
+
+fn (input MediaInput) embedding() MediaEmbedding {
+	return match input {
+		ImageEmbedding { MediaEmbedding{ rows: input.rows, grid: input.grid, kind: .image } }
+		AudioEmbedding { MediaEmbedding{ rows: input.rows, kind: .audio } }
+	}
+}
+
+// MediaPrompt contains text and projected media in prompt order.
+@[noinit]
+pub struct MediaPrompt {
 	chunks      []MediaPromptChunk
 	positions   []int
 	text_tokens []int
@@ -41,30 +53,91 @@ struct MediaPrompt {
 	rope_offset int
 }
 
-fn (model &Model) prepare_media_prompt(prompt string, inputs []MediaEmbedding, limit int, kind MediaKind, begin_label string, end_label string) !MediaPrompt {
+// tokens returns only the text token IDs. Projected media occupy additional positions.
+pub fn (prompt &MediaPrompt) tokens() []int {
+	return prompt.text_tokens.clone()
+}
+
+pub fn (prompt &MediaPrompt) token_count() int {
+	return prompt.positions.len
+}
+
+// position_count returns the next rotary coordinate after the prompt.
+pub fn (prompt &MediaPrompt) position_count() int {
+	return prompt.positions.len - prompt.rope_offset
+}
+
+// prepare_media_prompt replaces each <__media__> marker with the next input and its delimiters.
+pub fn (mut model Model) prepare_media_prompt(prompt string, inputs []MediaInput, limit int) !MediaPrompt {
+	model.lifecycle.lock()
+	defer { model.lifecycle.unlock() }
+	if model.closed || model.arch != 'gemma-embedding2' {
+		return error('multimodal embeddings require an open EmbeddingGemma 2 model')
+	}
+	return model.tokenize_media_prompt(prompt, inputs.map(it.embedding()), math.min(limit,
+		model.config.context))
+}
+
+struct MediaDelimiters {
+	begin int
+	end   int
+}
+
+fn media_labels(arch string, kind MediaKind) (string, string) {
+	if kind == .audio {
+		if arch == 'gemma-embedding2' {
+			return '<|audio>', '<audio|>'
+		}
+		return '<|audio_start|>', '<|audio_end|>'
+	}
+	if arch == 'qwen3vl' {
+		return '<|vision_start|>', '<|vision_end|>'
+	}
+	if arch == 'gemma-embedding2' {
+		return '<|image>', '<image|>'
+	}
+	return '<start_of_image>', '<end_of_image>'
+}
+
+fn (model &Model) media_delimiters(kind MediaKind) !MediaDelimiters {
+	begin, end := media_labels(model.arch, kind)
+	return MediaDelimiters{
+		begin: model.tokenizer.media_delimiter(begin)!
+		end:   model.tokenizer.media_delimiter(end)!
+	}
+}
+
+fn (model &Model) tokenize_media_prompt(prompt string, inputs []MediaEmbedding, limit int) !MediaPrompt {
 	if inputs.len == 0 || limit <= 0 || inputs.len > limit {
-		return error('provide ${kind} embeddings and a positive prompt capacity')
+		return error('provide media embeddings and a positive prompt capacity')
 	}
 	fragments := prompt.split(media_marker)
 	if fragments.len != inputs.len + 1 {
-		return error('prompt requires one <__media__> marker per ${kind} input')
+		return error('prompt requires one <__media__> marker per media input')
 	}
-	begin := model.tokenizer.media_delimiter(begin_label)!
-	end := model.tokenizer.media_delimiter(end_label)!
+	mut delimiters := map[MediaKind]MediaDelimiters{}
 	mut chunks := []MediaPromptChunk{}
 	mut positions := []int{}
 	mut text_tokens := []int{}
 	mut rope_offset := 0
+	mut end := 0
 	for i, fragment in fragments {
 		mut tokens := if i == 0 { []int{} } else { [end] }
 		tokens << model.tokenizer.encode_with_bos(fragment, limit - positions.len - tokens.len, i == 0)!
 		if i < inputs.len {
-			tokens << begin
+			kind := inputs[i].kind
+			markers := delimiters[kind] or {
+				pair := model.media_delimiters(kind)!
+				delimiters[kind] = pair
+				pair
+			}
+			tokens << markers.begin
+			end = markers.end
 		} else if model.tokenizer.add_eos {
 			tokens << model.tokenizer.eos
 		}
 		if tokens.len > limit - positions.len {
-			return error('${kind} prompt exceeds the ${limit}-token context')
+			return error('media prompt exceeds the ${limit}-token context')
 		}
 		if tokens.len > 0 {
 			chunks << MediaPromptChunk{ tokens: tokens }
@@ -73,13 +146,13 @@ fn (model &Model) prepare_media_prompt(prompt string, inputs []MediaEmbedding, l
 		}
 		if i < inputs.len {
 			embedding := inputs[i]
-			model.validate_media_rows(embedding, limit - positions.len, kind)!
+			model.validate_media_rows(embedding, limit - positions.len)!
 			chunks << MediaPromptChunk{ embedding: embedding }
 			positions << []int{len: embedding.rows.len, init: -1}
 			rope_offset += embedding.rope_offset()
 		}
 	}
-	return MediaPrompt{ kind: kind, chunks: chunks, positions: positions, text_tokens: text_tokens, vocabulary: &model.tokenizer, rope_offset: rope_offset }
+	return MediaPrompt{ chunks: chunks, positions: positions, text_tokens: text_tokens, vocabulary: &model.tokenizer, rope_offset: rope_offset }
 }
 
 fn (tokenizer &Tokenizer) media_delimiter(label string) !int {
@@ -96,7 +169,8 @@ fn (tokenizer &Tokenizer) media_delimiter(label string) !int {
 	return error('tokenizer has no ${label} delimiter')
 }
 
-fn (m &Model) validate_media_rows(embedding MediaEmbedding, capacity int, kind MediaKind) ! {
+fn (m &Model) validate_media_rows(embedding MediaEmbedding, capacity int) ! {
+	kind := embedding.kind
 	if embedding.rows.len == 0 || embedding.rows.len > capacity {
 		return error('${kind} rows are empty or exceed remaining context positions')
 	}
@@ -119,10 +193,10 @@ fn (m &Model) validate_media_rows(embedding MediaEmbedding, capacity int, kind M
 
 fn (mut context Context) decode_media_prompt(prompt MediaPrompt, selection []LoraSelection) ![]f32 {
 	if context.closed || context.failed || context.position != 0 {
-		return error('${prompt.kind} prompt decoding requires an open context at position zero')
+		return error('media prompt decoding requires an open context at position zero')
 	}
 	if prompt.vocabulary != &context.model.tokenizer || prompt.positions.len > context.capacity {
-		return error('${prompt.kind} prompt belongs to another model or exceeds context capacity')
+		return error('media prompt belongs to another model or exceeds context capacity')
 	}
 	loras := context.model.resolve_loras(selection)!
 	activations := lora_activations(loras, prompt.positions)
@@ -131,7 +205,7 @@ fn (mut context Context) decode_media_prompt(prompt MediaPrompt, selection []Lor
 		if chunk.tokens.len > 0 {
 			output := context.decode_tokens(chunk.tokens, [], activations)!
 			logits = output[0].logits
-		} else if prompt.kind == .image {
+		} else if chunk.embedding.kind == .image {
 			context.backend.activate_loras(activations, context.position)
 			logits = context.decode_image_rows(chunk.embedding, i + 1 == prompt.chunks.len)!
 		} else {

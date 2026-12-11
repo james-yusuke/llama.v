@@ -86,7 +86,7 @@ V API では `engine.decode_audio` でモノラル 16 kHz のサンプルを得�
 `--embedding` は入力の埋め込みベクトルを JSON で出力します。`--pooling none` はトークンごとに1本、`mean`、`cls`、`last` は入力全体で1本返します。CLI は既定で L2 正規化を適用します。元の値を得るには `--embd-normalize -1` を指定します。V API では `model.embed` にトークン ID を渡せます。
 
 EmbeddingGemma 300M と EmbeddingGemma 2 は、CLI の `--embedding` と V API の `Model.embed` でテキストの埋め込みを生成できます。どちらも双方向アテンションを使い、既定の平均プーリングで768次元のベクトルを返します。
-EmbeddingGemma 2 は画像または音声を文章と一緒に埋め込みにできます。CLI では `--embedding` と `--mmproj` に加え、`--image` または `--audio` を指定します。V API では準備済みのプロンプトを `Model.embed_image_prompt` または `Model.embed_audio_prompt` に渡します。 [モデルの取得と実行例](models/README-ja.md#取得と実行)
+EmbeddingGemma 2 は文章・画像・音声をまとめて埋め込みにできます。CLI では `--embedding` と `--mmproj` を指定し、`<__media__>` マーカーの順に `--image` と `--audio` を並べます。V API では `MediaInput` の配列を `Model.prepare_media_prompt` に渡し、得られたプロンプトを `Model.embed_media_prompt` で処理します。 [モデルの取得と実行例](models/README-ja.md#取得と実行)
 
 ## 投機デコード
 

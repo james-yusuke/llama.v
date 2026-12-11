@@ -23,20 +23,33 @@ fn load_cli_image(path string) !engine.RgbImage {
 }
 
 fn prepare_cli_image_prompt(mut model engine.Model, text string, mmproj string, paths []string, context int) !engine.ImagePrompt {
-	prompt := if text.contains(engine.image_marker) {
-		text
-	} else {
-		engine.image_marker.repeat(paths.len) + text
-	}
+	prompt := prompt_with_media_markers(text, paths.len)
 	if prompt.count(engine.image_marker) != paths.len {
 		return error('image prompt requires one <__media__> marker per image')
+	}
+	images := project_cli_images(mut model, mmproj, paths, context)!
+	return model.prepare_image_prompt(prompt, images, context)
+}
+
+fn project_cli_images(mut model engine.Model, mmproj string, paths []string, max_rows int) ![]engine.ImageEmbedding {
+	if paths.len == 0 {
+		return []engine.ImageEmbedding{}
 	}
 	mut projector := model.open_image_projector(mmproj)!
 	defer { projector.close() }
 	mut images := []engine.ImageEmbedding{cap: paths.len}
+	mut remaining := max_rows
 	for path in paths {
+		if remaining < 1 {
+			return error('images exceed remaining context positions')
+		}
 		image := load_cli_image(path) or { return error('image ${path}: ${err}') }
-		images << projector.encode(image)!
+		projected := projector.encode(image)!
+		remaining -= projected.row_count()
+		if remaining < 0 {
+			return error('images exceed remaining context positions')
+		}
+		images << projected
 	}
-	return model.prepare_image_prompt(prompt, images, context)
+	return images
 }

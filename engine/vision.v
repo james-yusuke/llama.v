@@ -55,6 +55,10 @@ pub fn (image &ImageEmbedding) rows() [][]f32 {
 	return image.rows.map(it.clone())
 }
 
+pub fn (image &ImageEmbedding) row_count() int {
+	return image.rows.len
+}
+
 fn read_vision_config(g &Gguf) !VisionConfig {
 	if g.value[string]('general.architecture')! != 'clip'
 		|| g.value[string]('clip.projector_type')! != 'gemma3'

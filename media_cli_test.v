@@ -32,6 +32,7 @@ struct MediaCase {
 	positions       int
 	images          []string
 	clips           []string
+	media           []string
 	audio           string
 	chunks          []MediaChunkReference
 	eog             []int
@@ -54,10 +55,27 @@ fn test_image_flags_require_their_pair() ! {
 	}
 	opts := parse_options(['-m', 'gemma3.gguf', '--mmproj', 'mmproj.gguf', '--image', 'cat.png',
 		'--image', 'truck.png'])!
-	assert opts.images == ['cat.png', 'truck.png']
+	assert opts.media == [MediaFile{ kind: .image, path: 'cat.png' },
+		MediaFile{ kind: .image, path: 'truck.png' }]
 	image_embedding := parse_options(['-m', 'embeddinggemma-2.gguf', '--embedding', '--mmproj',
 		'mmproj.gguf', '--image', 'cat.png'])!
-	assert image_embedding.embedding && image_embedding.images == ['cat.png']
+	assert image_embedding.embedding && image_embedding.media == [
+		MediaFile{ kind: .image, path: 'cat.png' },
+	]
+}
+
+fn test_embedding_media_flags_preserve_order_and_fill_missing_markers() ! {
+	opts := parse_options(['-m', 'embeddinggemma-2.gguf', '--audio', 'first.wav', '--mmproj',
+		'mmproj.gguf', '--image', 'cat.png', '--embedding', '--audio', 'second.wav'])!
+	assert opts.embedding
+	assert opts.media == [
+		MediaFile{ kind: .audio, path: 'first.wav' },
+		MediaFile{ kind: .image, path: 'cat.png' },
+		MediaFile{ kind: .audio, path: 'second.wav' },
+	]
+	assert prompt_with_media_markers('caption', opts.media.len) == '<__media__><__media__><__media__>caption'
+	text := '<__media__> beside <__media__> and <__media__>'
+	assert prompt_with_media_markers(text, opts.media.len) == text
 }
 
 fn vision_pattern(width int, height int) engine.RgbImage {
@@ -282,6 +300,79 @@ fn test_embeddinggemma2_audio_matches_pinned_reference() ! {
 	}
 }
 
+fn test_embeddinggemma2_mixed_media_matches_pinned_reference() ! {
+	model_directory := os.getenv('LLAMA_V_EMBEDDING_GEMMA2_MIXED_MODELS')
+	if model_directory == '' {
+		return
+	}
+	backend := engine.parse_backend(os.getenv_opt('LLAMA_V_EMBEDDING_GEMMA2_MIXED_BACKEND') or { 'cpu' })!
+	references := os.join_path(@VMODROOT, 'tests', 'reference')
+	fixture := json2.decode[MediaReference](os.read_file(os.join_path(references,
+		'embeddinggemma2-mixed.json'))!)!
+	assert fixture.reference == '1579b02545274244eb159d204218d8dfab37baf0'
+	for file, digest in fixture.sha256 {
+		assert digest_media_file(os.join_path(model_directory, file))! == digest
+	}
+	mut model := engine.open_model(os.join_path(model_directory, 'embeddinggemma-2-Q8_0.gguf'),
+		backend: backend
+	)!
+	defer { model.close() or { panic(err) } }
+	projector := os.join_path(model_directory, 'mmproj-embeddinggemma-2-Q8_0.gguf')
+	first := fixture.cases[0]
+	files := first.media.map(MediaFile{
+		kind: if it.ends_with('.png') { .image } else { .audio }
+		path: os.join_path(model_directory, it)
+	})
+	projected := project_cli_media(mut model, projector, files, first.context)!
+	assert projected.len == 2 && projected[0] is engine.ImageEmbedding
+	assert projected[1] is engine.AudioEmbedding
+	if _ := prepare_cli_embedding_prompt(mut model, engine.media_marker, projector, files,
+		first.context) {
+		assert false, 'accepted a mixed prompt with a missing marker'
+	}
+	mut inputs := map[string]engine.MediaInput{}
+	for i, name in first.media {
+		inputs[name] = projected[i]
+	}
+	for spec in fixture.cases {
+		mut ordered := []engine.MediaInput{cap: spec.media.len}
+		for name in spec.media {
+			ordered << (inputs[name] or { return error('missing projected fixture ${name}') })
+		}
+		mut input := 0
+		mut expected_tokens := []int{}
+		mut projection_error := f32(0)
+		for chunk in spec.chunks {
+			if chunk.rows == 0 {
+				expected_tokens << chunk.tokens
+			} else {
+				media := ordered[input]
+				rows := match media {
+					engine.ImageEmbedding { media.rows() }
+					engine.AudioEmbedding { media.rows() }
+				}
+				diff := compare_media_rows(references, rows, chunk)!
+				projection_error = math.max(projection_error, diff.rms_ratio)
+				input++
+			}
+		}
+		assert input == spec.media.len
+		prompt := model.prepare_media_prompt(spec.prompt, ordered, spec.context)!
+		assert prompt.tokens() == expected_tokens
+		assert prompt.token_count() == spec.positions && prompt.position_count() == spec.positions
+		assert_media_eog(mut model, spec)
+		if _ := model.prepare_media_prompt(spec.prompt, ordered, prompt.token_count() - 1) {
+			assert false, 'accepted a mixed prompt beyond its context limit'
+		}
+		actual := model.embed_media_prompt(prompt)!
+		assert actual.len == 1 && actual[0].len == 768 && spec.embedding.len == 768
+		pooled_error := relative_embedding_error(actual[0], spec.embedding)
+		eprintln('${spec.name} ${backend}: projection relative L2 ${projection_error}, pooled relative L2 ${pooled_error}')
+		assert projection_error <= 0.10
+		assert pooled_error <= 0.06
+	}
+}
+
 fn check_image_reference(config ImageReferenceConfig) ! {
 	model_directory := config.model_directory
 	if model_directory == '' {
@@ -422,10 +513,13 @@ fn test_audio_flags_and_default_prompt() ! {
 	}
 	opts := parse_options(['-m', 'qwen3-asr.gguf', '--mmproj', 'mmproj.gguf', '--audio', 'first.wav',
 		'--audio', 'second.wav'])!
-	assert opts.audio == ['first.wav', 'second.wav']
+	assert opts.media == [MediaFile{ kind: .audio, path: 'first.wav' },
+		MediaFile{ kind: .audio, path: 'second.wav' }]
 	embedding := parse_options(['-m', 'embeddinggemma-2.gguf', '--embedding', '--mmproj', 'mmproj.gguf',
 		'--audio', 'speech.wav'])!
-	assert embedding.embedding && embedding.audio == ['speech.wav']
+	assert embedding.embedding && embedding.media == [
+		MediaFile{ kind: .audio, path: 'speech.wav' },
+	]
 	assert audio_prompt_text('', 1) == '<|im_start|>system\n<|im_end|>\n<|im_start|>user\n<__media__><|im_end|>\n<|im_start|>assistant\n'
 	assert audio_prompt_text('Speaker names', 2).contains('<|im_start|>system\nSpeaker names<|im_end|>')
 	assert audio_prompt_text('<__media__> custom', 1) == '<__media__> custom'

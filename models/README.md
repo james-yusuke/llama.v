@@ -14,7 +14,7 @@ flowchart LR
     choose -->|"Try BitNet"| bitnet["BitNet b1.58-large 700M"]
     choose -->|"Answer a prompt"| chat["Gemma 2B / Gemma 2 2B / Gemma 3 270M Instruct<br/>SmolLM2-135M-Instruct<br/>Qwen2.5-0.5B-Instruct<br/>Llama 3.2 1B Instruct<br/>Phi-3 Mini 4K / 128K Instruct"]
     choose -->|"Create text embeddings"| embedding["EmbeddingGemma 300M / EmbeddingGemma 2"]
-    choose -->|"Embed image or audio with text"| media_embedding["EmbeddingGemma 2 + mmproj"]
+    choose -->|"Embed images, audio and text together"| media_embedding["EmbeddingGemma 2 + mmproj"]
     choose -->|"Fill a code gap"| coder["Qwen2.5-Coder-0.5B"]
     choose -->|"Try an image prompt"| vision["TinyGemma3 + mmproj<br/>Qwen3-VL-2B + mmproj"]
     choose -->|"Transcribe speech"| asr["Qwen3-ASR-0.6B + mmproj"]
@@ -262,6 +262,16 @@ For audio, use a local WAV, FLAC, or MPEG audio file.
 ```bash
 ./llama-v -m "models/$file" --embedding --mmproj "models/$projector" \
   --audio speech.wav -c 1024 -p 'recorded speech'
+```
+
+To combine images, audio and text, supply one `<__media__>` marker per file.
+The markers follow the command-line order of `--image` and `--audio`. If the
+prompt has no markers, the files are placed before the text.
+
+```bash
+./llama-v -m "models/$file" --embedding --mmproj "models/$projector" \
+  --image photo.png --audio speech.wav -c 2048 \
+  -p 'A photo <__media__> with a recording <__media__>'
 ```
 
 The CLI returns a single L2-normalized 768-dimensional vector by default. Use a larger `-c` when the input requires more positions. [Model card](https://huggingface.co/google/embeddinggemma-2)

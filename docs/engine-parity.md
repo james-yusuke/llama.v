@@ -32,7 +32,7 @@ to compare the inventory with a clean checkout of the baseline revision.
 | Sampling and constraints | Greedy and seeded CPU distribution, Mirostat v1/v2, adaptive-p, configurable order, logit bias, repeat/frequency/presence and DRY penalties, top-n-sigma, top-k, typical, top-p, min-p, XTC, infill, and static and dynamic temperature. GBNF constrains generated tokens eagerly or after a token or literal trigger. JSON Schema converts to the same GBNF engine. Pinned comparisons check sampler traces, grammar and schema masks, and EOG. | Port backend sampling and regular-expression grammar triggers. Expand schema comparison to regex edge cases, one-sided integer limits, numeric constant spellings, overlapping `allOf` properties and further vocabularies. |
 | Adapters and embeddings | GGUF LoRA with token embedding, dense and routed expert weights, adapter switching with a populated cache, and aLoRA invocation matching. GGUF control vectors support scales, inclusive layer ranges and switching on an existing cache. Causal models and both bidirectional EmbeddingGemma text encoders support per-token output and mean, CLS and last-token pooling. | Check adapters across more model architectures and port the remaining encoders and reranker pooling. |
 | Speculative decoding | Separate GGUF models propose greedy or probabilistic tokens. Token history proposals support `ngram-simple`, `ngram-map-k`, `ngram-map-k4v`, shared-index `ngram-mod`, and `ngram-cache` with pinned-format file persistence. Tests compare proposals, rejection, EOG, grammar and continuation after cache rollback. | Port model-specific draft architectures and compare their acceptance, rollback, and logits. |
-| Image and audio inference | TinyGemma3 uses Gemma 3 SigLIP image projection. Qwen3-VL-2B uses spatial M-RoPE and three DeepStack projections. EmbeddingGemma 2 embeds images or audio clips with text using the Gemma 4 projectors. Qwen3-ASR-0.6B transcribes WAV, native FLAC, and MPEG Audio Layers I–III. Reference tests check projected rows, text IDs, positions, EOG, and either fixed-sequence logits or pooled embeddings. | Verify larger checkpoints, port video, mixed image-and-audio prompts, streaming audio and the remaining media architectures and input formats, and verify draft-model decoding with multimodal inputs. [Multimodal support](https://github.com/ggml-org/llama.cpp/blob/v1.1.1/docs/multimodal.md) |
+| Image and audio inference | TinyGemma3 uses Gemma 3 SigLIP image projection. Qwen3-VL-2B uses spatial M-RoPE and three DeepStack projections. EmbeddingGemma 2 embeds mixed image, audio and text prompts using the Gemma 4 projectors. Qwen3-ASR-0.6B transcribes WAV, native FLAC, and MPEG Audio Layers I–III. Reference tests check projected rows, text IDs, positions, EOG, and either fixed-sequence logits or pooled embeddings. | Verify larger checkpoints, port video, streaming audio and the remaining media architectures and input formats, and verify draft-model decoding with multimodal inputs. [Multimodal support](https://github.com/ggml-org/llama.cpp/blob/v1.1.1/docs/multimodal.md) |
 
 ## Backend verification
 
@@ -474,6 +474,42 @@ python3 tests/reference/generate.py "$reference/upstream" "$reference/build" --m
   --case embeddinggemma2-audio
 LLAMA_V_EMBEDDING_GEMMA2_AUDIO_MODELS=models v -prod test media_cli_test.v
 LLAMA_V_EMBEDDING_GEMMA2_AUDIO_MODELS=models LLAMA_V_EMBEDDING_GEMMA2_AUDIO_BACKEND=metal \
+  v -prod -d metal test media_cli_test.v
+```
+
+### EmbeddingGemma 2 mixed media
+
+Each `<__media__>` marker inserts one projected input with its own image or
+audio delimiters. The bidirectional encoder evaluates the combined sequence
+in one pass before pooling. The CLI checks the marker count before opening
+either projector, then releases each projector after encoding its inputs.
+
+The two reference prompts use a cat image, a speech recording and text.
+One puts the image before the recording with text between them and uses 369
+positions. The other starts with the recording and image in adjacent slots
+and uses 365 positions. The fixture reuses the standalone image and audio
+projection files and records exact text and end-of-generation IDs, position
+counts and raw pooled vectors for both orders. The test limits relative L2
+error to 10% for projected rows and 6% for pooled vectors.
+[Mixed-media fixture](../tests/reference/embeddinggemma2-mixed.json)
+
+| Backend on Apple M4 | Worst projection error | Worst pooled embedding error |
+| --- | ---: | ---: |
+| CPU | 2.81% | 1.34% |
+| Vulkan (MoltenVK) | 3.14% | 1.52% |
+| Metal | 3.05% | 1.72% |
+| OpenCL | 2.95% | 1.49% |
+
+Use the published EmbeddingGemma 2 GGUFs, `91_cat.png` and `jfk.wav`.
+Regenerate with the pinned macOS Apple BLAS build.
+[Model and media downloads](../models/README.md#download-and-run)
+
+```sh
+reference=.build/port-reference
+python3 tests/reference/generate.py "$reference/upstream" "$reference/build" --models models \
+  --case embeddinggemma2-mixed
+LLAMA_V_EMBEDDING_GEMMA2_MIXED_MODELS=models v -prod test media_cli_test.v
+LLAMA_V_EMBEDDING_GEMMA2_MIXED_MODELS=models LLAMA_V_EMBEDDING_GEMMA2_MIXED_BACKEND=metal \
   v -prod -d metal test media_cli_test.v
 ```
 

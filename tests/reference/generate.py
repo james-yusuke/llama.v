@@ -74,6 +74,7 @@ EMBEDDING_GEMMA2_AUDIO_FILES = {
     "mmproj-embeddinggemma-2-Q8_0.gguf": EMBEDDING_GEMMA2_VISION_FILES["mmproj-embeddinggemma-2-Q8_0.gguf"],
     "jfk.wav": AUDIO_FILES["jfk.wav"],
 }
+EMBEDDING_GEMMA2_MIXED_FILES = EMBEDDING_GEMMA2_VISION_FILES | EMBEDDING_GEMMA2_AUDIO_FILES
 ADPCM_AUDIO_FILES = {
     "jfk-adpcm_ima_wav.wav": "d41e88236b103cc55b3915936bfcb82f16f06366cf7bdc8a7074d47eb730170f",
     "jfk-adpcm_ms.wav": "3d4748fae65e9deb118525af2e1d12456212e8d392843474abed8046412f566e",
@@ -375,6 +376,28 @@ def write_embeddinggemma2_audio_reference(probe, models, directory, parser):
                                                         encoding="utf-8")
 
 
+def write_embeddinggemma2_mixed_reference(probe, models, parser):
+    for name, expected in EMBEDDING_GEMMA2_MIXED_FILES.items():
+        if digest(models / name) != expected:
+            parser.error(f"unexpected SHA-256 for {models / name}")
+    model, projector, image, audio = EMBEDDING_GEMMA2_MIXED_FILES
+    projections = ["embeddinggemma2-vision-cat-1.f32", "embeddinggemma2-audio-speech-1.f32"]
+    recorded = {digest(HERE / file): file for file in projections}
+    cases = []
+    for name, prompt, inputs in [
+        ("image-audio", "比較 <__media__> and <__media__> 終わり。", [image, audio]),
+        ("audio-image", "<__media__><__media__>風景と音声", [audio, image]),
+    ]:
+        context = 512
+        result = json.loads(subprocess.check_output([probe, models / model, models / projector,
+                                                     prompt, str(context), "0", *(models / file for file in inputs)]))
+        save_projected_rows(result, f"embeddinggemma2-mixed-{name}", recorded)
+        cases.append(dict(name=name, prompt=prompt, context=context, media=inputs, **result))
+    payload = dict(reference=REFERENCE, sha256=EMBEDDING_GEMMA2_MIXED_FILES, cases=cases)
+    (HERE / "embeddinggemma2-mixed.json").write_text(json.dumps(payload, ensure_ascii=False, indent=2) + "\n",
+                                                        encoding="utf-8")
+
+
 def write_audio_reference(probe, models, directory, parser, variant):
     checksums = dict(AUDIO_FILES)
     converted = {"audio-adpcm": ADPCM_AUDIO_FILES, "audio-mp3": MP3_AUDIO_FILES,
@@ -475,7 +498,7 @@ def main():
                                                                       "ternary-quants", "iq1-model", "iq2-model", "iq3-model",
                                                                       "auxiliary-tensors", "affine-quants",
                                                                       "json-schema", "vision", "qwen3vl-vision", "embeddinggemma2-vision",
-                                                                      "embeddinggemma2-audio", "audio",
+                                                                      "embeddinggemma2-audio", "embeddinggemma2-mixed", "audio",
                                                                       "audio-resampled", "audio-adpcm", "audio-mp3",
                                                                       "audio-mpeg", "wav", "flac", "mp3", "mpeg"]
                         + list(CACHE_CASES),
@@ -497,7 +520,8 @@ def main():
             write_audio_decoder_references(args.checkout, directory, audio_formats)
         audio_cases = [name for name in ("audio", "audio-resampled", "audio-adpcm", "audio-mp3", "audio-mpeg")
                        if not args.case or name in args.case]
-        media_cases = {"vision", "qwen3vl-vision", "embeddinggemma2-vision", "embeddinggemma2-audio"}
+        media_cases = {"vision", "qwen3vl-vision", "embeddinggemma2-vision", "embeddinggemma2-audio",
+                       "embeddinggemma2-mixed"}
         if audio_cases or not args.case or media_cases.intersection(args.case):
             media_probe = Path(directory) / "media_probe"
             build_probe(args.checkout, libraries, "media_probe.c", media_probe,
@@ -510,6 +534,8 @@ def main():
                 write_embeddinggemma2_vision_reference(media_probe, args.models, directory, parser)
             if not args.case or "embeddinggemma2-audio" in args.case:
                 write_embeddinggemma2_audio_reference(media_probe, args.models, directory, parser)
+            if not args.case or "embeddinggemma2-mixed" in args.case:
+                write_embeddinggemma2_mixed_reference(media_probe, args.models, parser)
             for variant in audio_cases:
                 write_audio_reference(media_probe, args.audio_models or args.models, directory, parser, variant)
         quant_cases = [name for name in ["k-quants", "iq1", "iq2", "iq3", "iq4", "compact-quants",
