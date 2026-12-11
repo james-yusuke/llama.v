@@ -4,10 +4,11 @@ Source revision `1579b02545274244eb159d204218d8dfab37baf0` (llama.cpp v1.1.1). C
 
 ## GGUF model architectures
 
-V has inference layouts for 7 of 183 model architectures. Multimodal projector types are listed separately. [Architecture names](https://github.com/ggml-org/llama.cpp/blob/1579b02545274244eb159d204218d8dfab37baf0/src/llama-arch.cpp) · [Model dispatcher](https://github.com/ggml-org/llama.cpp/blob/1579b02545274244eb159d204218d8dfab37baf0/src/llama-model.cpp)
+V has inference layouts for 9 of 183 model architectures. Multimodal projector types are listed separately. [Architecture names](https://github.com/ggml-org/llama.cpp/blob/1579b02545274244eb159d204218d8dfab37baf0/src/llama-arch.cpp) · [Model dispatcher](https://github.com/ggml-org/llama.cpp/blob/1579b02545274244eb159d204218d8dfab37baf0/src/llama-model.cpp)
 
 | Architecture | Evidence |
 | --- | --- |
+| `gemma3` | [Gemma 3 270M Q8_0](../tests/reference/gemma3-270m.json), [TinyGemma3 vision](../tests/reference/vision.json) |
 | `gpt2` | [DistilGPT2 Q4_K_S](../tests/reference/gpt2.json) |
 | `lfm2` | [LFM2-350M Q4_0](../tests/reference/lfm2.json) |
 | `llama` | [stories260K F32](../tests/reference/stories.json), [Llama 3.2 1B Q4_0](../tests/reference/llama32.json) |
@@ -15,9 +16,10 @@ V has inference layouts for 7 of 183 model architectures. Multimodal projector t
 | `qwen3` | [Qwen3-0.6B and DeepSeek distill smoke tests](engine-parity.md) |
 | `qwen35` | [Qwen3.5-0.8B Q4_0](../tests/reference/qwen35.json) |
 | `qwen3moe` | [Loggenix MoE Q8_0](../tests/reference/moe.json) |
+| `qwen3vl` | [Qwen3-VL-2B images](../tests/reference/qwen3vl-vision.json), [Qwen3-ASR-0.6B WAV transcription](../tests/reference/audio.json) |
 
 <details>
-<summary>Remaining architectures (176)</summary>
+<summary>Remaining architectures (174)</summary>
 
 `afmoe`, `apertus`, `arcee`, `arctic`, `arwkv7`, `baichuan`, `bailingmoe`, `bailingmoe2`
 
@@ -31,37 +33,37 @@ V has inference layouts for 7 of 183 model architectures. Multimodal projector t
 
 `eurobert`, `exaone`, `exaone-moe`, `exaone4`, `falcon`, `falcon-h1`, `flint`, `gemma`
 
-`gemma-embedding`, `gemma-embedding2`, `gemma2`, `gemma3`, `gemma3n`, `gemma4`, `gemma4-assistant`, `glm-dsa`
+`gemma-embedding`, `gemma-embedding2`, `gemma2`, `gemma3n`, `gemma4`, `gemma4-assistant`, `glm-dsa`, `glm4`
 
-`glm4`, `glm4moe`, `glm5-next`, `gpt-oss`, `gptneox`, `granite`, `granite_swa`, `granitehybrid`
+`glm4moe`, `glm5-next`, `gpt-oss`, `gptneox`, `granite`, `granite_swa`, `granitehybrid`, `granitemoe`
 
-`granitemoe`, `graniteswitch`, `grok`, `grovemoe`, `hrm_text`, `hunyuan-dense`, `hunyuan-moe`, `hunyuan_vl`
+`graniteswitch`, `grok`, `grovemoe`, `hrm_text`, `hunyuan-dense`, `hunyuan-moe`, `hunyuan_vl`, `hy_v3`
 
-`hy_v3`, `hy_v4`, `hy_v4_flash`, `inkling2`, `inkling2_loop`, `internlm2`, `jais`, `jais2`
+`hy_v4`, `hy_v4_flash`, `inkling2`, `inkling2_loop`, `internlm2`, `jais`, `jais2`, `jamba`
 
-`jamba`, `jina-bert-v2`, `jina-bert-v3`, `k2-horizon`, `kimi-k3`, `kimi-k31`, `kimi-linear`, `kokoro`
+`jina-bert-v2`, `jina-bert-v3`, `k2-horizon`, `kimi-k3`, `kimi-k31`, `kimi-linear`, `kokoro`, `kolibri1`
 
-`kolibri1`, `laguna`, `lfm2moe`, `lfm3`, `limite`, `llada`, `llada-moe`, `llama-embed`
+`laguna`, `lfm2moe`, `lfm3`, `limite`, `llada`, `llada-moe`, `llama-embed`, `llama4`
 
-`llama4`, `maincoder`, `maion-coder`, `mamba`, `mamba2`, `maple`, `mellum`, `metis16`
+`maincoder`, `maion-coder`, `mamba`, `mamba2`, `maple`, `mellum`, `metis16`, `mimo2`
 
-`mimo2`, `minicpm`, `minicpm3`, `minicpm5_moe`, `minimax-01`, `minimax-m2`, `minimax-m3`, `mistral-large4`
+`minicpm`, `minicpm3`, `minicpm5_moe`, `minimax-01`, `minimax-m2`, `minimax-m3`, `mistral-large4`, `mistral3`
 
-`mistral3`, `mistral4`, `modern-bert`, `moshi`, `mpt`, `muse-glimmer`, `muse-spark`, `nanbeige`
+`mistral4`, `modern-bert`, `moshi`, `mpt`, `muse-glimmer`, `muse-spark`, `nanbeige`, `nemotron`
 
-`nemotron`, `nemotron_h`, `nemotron_h_moe`, `neo-bert`, `nomic-bert`, `nomic-bert-moe`, `olmo`, `olmo2`
+`nemotron_h`, `nemotron_h_moe`, `neo-bert`, `nomic-bert`, `nomic-bert-moe`, `olmo`, `olmo2`, `olmoe`
 
-`olmoe`, `openelm`, `orion`, `paddleocr`, `pangu-embedded`, `phi2`, `phi3`, `phimoe`
+`openelm`, `orion`, `paddleocr`, `pangu-embedded`, `phi2`, `phi3`, `phimoe`, `plamo`
 
-`plamo`, `plamo2`, `plamo3`, `plm`, `pockettts`, `qwen`, `qwen2moe`, `qwen2vl`
+`plamo2`, `plamo3`, `plm`, `pockettts`, `qwen`, `qwen2moe`, `qwen2vl`, `qwen35moe`
 
-`qwen35moe`, `qwen3next`, `qwen3tts`, `qwen3vl`, `qwen3vlmoe`, `qwen4exp`, `raon1`, `refact`
+`qwen3next`, `qwen3tts`, `qwen3vlmoe`, `qwen4exp`, `raon1`, `refact`, `ricursive`, `rnd1`
 
-`ricursive`, `rnd1`, `rwkv6`, `rwkv6qwen2`, `rwkv7`, `seed_oss`, `sensenova_u1`, `smallthinker`
+`rwkv6`, `rwkv6qwen2`, `rwkv7`, `seed_oss`, `sensenova_u1`, `smallthinker`, `smollm3`, `spark2_5`
 
-`smollm3`, `spark2_5`, `stablelm`, `starcoder`, `starcoder2`, `step35`, `t5`, `t5encoder`
+`stablelm`, `starcoder`, `starcoder2`, `step35`, `t5`, `t5encoder`, `talkie`, `tiny-voca`
 
-`talkie`, `tiny-voca`, `vllm-decision2`, `wavtokenizer-dec`, `xing4_0`, `xverse`, `zaya1`, `zonos3`
+`vllm-decision2`, `wavtokenizer-dec`, `xing4_0`, `xverse`, `zaya1`, `zonos3`
 
 </details>
 
@@ -128,36 +130,36 @@ V coverage recorded for 5 of 69 entries. [Pinned registry](https://github.com/gg
 
 ## Image and audio projectors
 
-V coverage recorded for 0 of 99 entries. [Pinned registry](https://github.com/ggml-org/llama.cpp/blob/1579b02545274244eb159d204218d8dfab37baf0/tools/mtmd/mtmd-impl.h)
+V coverage recorded for 3 of 99 entries. [Pinned registry](https://github.com/ggml-org/llama.cpp/blob/1579b02545274244eb159d204218d8dfab37baf0/tools/mtmd/mtmd-impl.h)
+
+`gemma3`, `qwen3a`, `qwen3vl_merger`
 
 <details>
-<summary>Remaining entries (99)</summary>
+<summary>Remaining entries (96)</summary>
 
 `adapter`, `chatterbox`, `chatterbox_spkenc`, `cogvlm`, `cohere2v`, `d1omni_a`, `d1omni_v`, `deepseek41v`
 
 `deepseek4v`, `deepseekocr`, `deepseekocr2`, `dots3note_a`, `dots3note_v`, `dots_ocr`, `drama3_gen`, `exaone4_5`
 
-`fish_s2_gen`, `fish_s2_spkenc`, `gemma3`, `gemma3na`, `gemma3nv`, `gemma4a`, `gemma4ua`, `gemma4uv`
+`fish_s2_gen`, `fish_s2_spkenc`, `gemma3na`, `gemma3nv`, `gemma4a`, `gemma4ua`, `gemma4uv`, `gemma4v`
 
-`gemma4v`, `glm4v`, `glm5v`, `glma`, `granite4_vision`, `granite_speech`, `higgs_audio`, `hunyuanvl`
+`glm4v`, `glm5v`, `glma`, `granite4_vision`, `granite_speech`, `higgs_audio`, `hunyuanvl`, `hy_v4_flash`
 
-`hy_v4_flash`, `idefics3`, `inkling2v`, `internvl`, `janus_pro`, `kimik25`, `kimik31`, `kimivl`
+`idefics3`, `inkling2v`, `internvl`, `janus_pro`, `kimik25`, `kimik31`, `kimivl`, `kokoro`
 
-`kokoro`, `ldp`, `ldpv2`, `lfm2`, `lfm2a`, `lfm3a`, `lfm3a_gen`, `lfm3vl`
+`ldp`, `ldpv2`, `lfm2`, `lfm2a`, `lfm3a`, `lfm3a_gen`, `lfm3vl`, `lightonocr`
 
-`lightonocr`, `ling3vl`, `llama4`, `magevl`, `meralion`, `mimo_audio`, `mimovl`, `minicpm_ocr_1_0`
+`ling3vl`, `llama4`, `magevl`, `meralion`, `mimo_audio`, `mimovl`, `minicpm_ocr_1_0`, `minicpmv4_6`
 
-`minicpmv4_6`, `minicpmv4_7`, `minimax_m3`, `minimax_music3_gen`, `mlp`, `moshi`, `moshi_gen`, `muse-glimmer`
+`minicpmv4_7`, `minimax_m3`, `minimax_music3_gen`, `mlp`, `moshi`, `moshi_gen`, `muse-glimmer`, `muse-spark-audio`
 
-`muse-spark-audio`, `musicflamingo`, `nemotron_omni`, `nemotron_transcribe`, `nemotron_v2_vl`, `paddleocr`, `parakeet`, `phi4`
+`musicflamingo`, `nemotron_omni`, `nemotron_transcribe`, `nemotron_v2_vl`, `paddleocr`, `parakeet`, `phi4`, `pixtral`
 
-`pixtral`, `pockettts_gen`, `pockettts_spkenc`, `qwen2.5o`, `qwen2.5vl_merger`, `qwen2a`, `qwen2vl_merger`, `qwen3a`
+`pockettts_gen`, `pockettts_spkenc`, `qwen2.5o`, `qwen2.5vl_merger`, `qwen2a`, `qwen2vl_merger`, `qwen3tts_gen`, `qwen3tts_spkenc`
 
-`qwen3tts_gen`, `qwen3tts_spkenc`, `qwen3vl_merger`, `resampler`, `sensenova_u1`, `soprano`, `step3vl`, `tiny_voca`
+`resampler`, `sensenova_u1`, `soprano`, `step3vl`, `tiny_voca`, `ultravox`, `vibevoice_asr`, `voxcpm2_gen`
 
-`ultravox`, `vibevoice_asr`, `voxcpm2_gen`, `voxcpm2_spkenc`, `voxtral`, `voxtral_rt`, `yasa2`, `youtuvl`
-
-`yue2_gen`, `zonos3_gen`, `zonos3_spkenc`
+`voxcpm2_spkenc`, `voxtral`, `voxtral_rt`, `yasa2`, `youtuvl`, `yue2_gen`, `zonos3_gen`, `zonos3_spkenc`
 
 </details>
 

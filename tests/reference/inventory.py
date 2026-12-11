@@ -10,6 +10,8 @@ from generate import HERE, REFERENCE, verify_checkout
 INVENTORY = HERE.parent.parent / "docs" / "pinned-inference-inventory.md"
 UPSTREAM = f"https://github.com/ggml-org/llama.cpp/blob/{REFERENCE}"
 MODEL_EVIDENCE = {
+    "gemma3": "[Gemma 3 270M Q8_0](../tests/reference/gemma3-270m.json), "
+              "[TinyGemma3 vision](../tests/reference/vision.json)",
     "gpt2": "[DistilGPT2 Q4_K_S](../tests/reference/gpt2.json)",
     "lfm2": "[LFM2-350M Q4_0](../tests/reference/lfm2.json)",
     "llama": "[stories260K F32](../tests/reference/stories.json), "
@@ -18,11 +20,14 @@ MODEL_EVIDENCE = {
     "qwen3": "[Qwen3-0.6B and DeepSeek distill smoke tests](engine-parity.md)",
     "qwen3moe": "[Loggenix MoE Q8_0](../tests/reference/moe.json)",
     "qwen35": "[Qwen3.5-0.8B Q4_0](../tests/reference/qwen35.json)",
+    "qwen3vl": "[Qwen3-VL-2B images](../tests/reference/qwen3vl-vision.json), "
+               "[Qwen3-ASR-0.6B WAV transcription](../tests/reference/audio.json)",
 }
 WEIGHTS = {"F32", "F16", "BF16", "Q4_0", "Q4_1", "Q5_0", "Q5_1", "Q8_0", "Q2_K", "Q3_K", "Q4_K", "Q5_K", "Q6_K",
            "IQ4_NL", "IQ4_XS"}
 VOCAB = {"SPM", "BPE"}
 PRETOKENIZERS = {"GPT2", "LLAMA3", "QWEN2", "QWEN35", "SMOLLM"}
+PROJECTORS = {"gemma3", "qwen3a", "qwen3vl_merger"}
 BACKENDS = {"CPU", "CUDA", "METAL", "Vulkan"}
 
 
@@ -114,7 +119,7 @@ V has inference layouts for {len(MODEL_EVIDENCE)} of {len(architectures)} model 
         "This list includes internal tensor types. Inference coverage depends on the tensor's role.\n",
         section("Tokenizer families", VOCAB, vocab, "include/llama.h"),
         section("Byte-level BPE pre-tokenizer variants", PRETOKENIZERS, pre, "src/llama-vocab.h"),
-        section("Image and audio projectors", set(), projectors, projector_source),
+        section("Image and audio projectors", PROJECTORS, projectors, projector_source),
         section("Backends", BACKENDS, backends, cmake),
     ])
 
