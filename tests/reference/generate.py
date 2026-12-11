@@ -60,6 +60,10 @@ MPEG_AUDIO_FILES = {
 CASES = [
     ("stories", "stories260K.gguf", "270cba1bd5109f42d03350f60406024560464db173c0e387d91f0426d3bd256d",
      "Once upon a time", 32),
+    ("stories-q4-1", "stories260K-Q4_1.gguf", "e8e90a16935a7d056dcd8ff26696566d1a5d2ed9f6b37ae899d8e9a0e7c9ac69",
+     "Once upon a time", 32),
+    ("stories-q5-1", "stories260K-Q5_1.gguf", "da5ac956498eb73d8460660d5a5cf51aaadf88024cd6a261e618e1560da4c81d",
+     "Once upon a time", 32),
     ("qwen35", "Qwen3.5-0.8B-Q4_0.gguf", "444406ddd926550c724ec18d5120a9d40ded44908a063b0e66e9a7e5464c652c",
      "<|im_start|>user\nこんにちは<|im_end|>\n<|im_start|>assistant\n<think>\n", 256),
     ("moe", "loggenix-moe-0.12B-A0.08B-v2.Q8_0.gguf", "3da69512d5b11ac8842a1393ef1db7e9172e2e5b6b8a0cb1eb5e977f9f44c1b4",
@@ -364,6 +368,7 @@ def main():
                                                                       "infill", "infill-bpe", "infill-coder", "k-quants",
                                                                       "iq1", "iq2", "iq3", "iq4", "compact-quants", "compact-model",
                                                                       "ternary-quants", "iq1-model", "iq2-model", "iq3-model",
+                                                                      "auxiliary-tensors", "affine-quants",
                                                                       "json-schema", "vision", "qwen3vl-vision", "audio",
                                                                       "audio-resampled", "audio-adpcm", "audio-mp3",
                                                                       "audio-mpeg", "wav", "flac", "mp3", "mpeg"]
@@ -373,6 +378,14 @@ def main():
     verify_checkout(args.checkout, parser)
     libraries = (args.build / "bin").resolve()
     with tempfile.TemporaryDirectory() as directory:
+        if not args.case or "auxiliary-tensors" in args.case:
+            probe = Path(directory) / "auxiliary_tensors_probe"
+            model = Path(directory) / "auxiliary-tensors.gguf"
+            build_probe(args.checkout, libraries, "auxiliary_tensors_probe.c", probe,
+                        link=("-l", "ggml-cpu", "-l", "ggml-base"))
+            tensors = json.loads(subprocess.check_output([probe, model]))
+            payload = dict(reference=REFERENCE, gguf=model.read_bytes().hex(), tensors=tensors)
+            (HERE / "auxiliary-tensors.json").write_text(json.dumps(payload, indent=2) + "\n", encoding="utf-8")
         audio_formats = [name for name in ("wav", "flac", "mp3", "mpeg") if not args.case or name in args.case]
         if audio_formats:
             write_audio_decoder_references(args.checkout, directory, audio_formats)
@@ -388,7 +401,8 @@ def main():
                 write_qwen3vl_reference(media_probe, args.qwen3vl_models or args.models, directory, parser)
             for variant in audio_cases:
                 write_audio_reference(media_probe, args.audio_models or args.models, directory, parser, variant)
-        quant_cases = [name for name in ["k-quants", "iq1", "iq2", "iq3", "iq4", "compact-quants", "ternary-quants"]
+        quant_cases = [name for name in ["k-quants", "iq1", "iq2", "iq3", "iq4", "compact-quants",
+                                         "ternary-quants", "affine-quants"]
                        if not args.case or name in args.case]
         if quant_cases:
             quant_probe = Path(directory) / "k_quant_probe"
@@ -601,7 +615,8 @@ def main():
                 parser.error(f"unexpected SHA-256 for {model}")
             portable = name.startswith(("bitnet-", "smollm-iq1-", "smollm-iq2-", "smollm-iq3-"))
             frames = 10 if name.startswith("phi3-mini") else 6 if portable else {
-                "stories": 8, "llama32": 6, "gpt2-tq1-0": 6, "gpt2-tq2-0": 6, "gemma3-270m-swa": 2,
+                "stories": 8, "stories-q4-1": 8, "stories-q5-1": 8, "llama32": 6,
+                "gpt2-tq1-0": 6, "gpt2-tq2-0": 6, "gemma3-270m-swa": 2,
             }.get(name, 4)
             command = [probe, model, prompt, str(context), str(frames)]
             if portable:

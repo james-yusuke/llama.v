@@ -1,6 +1,9 @@
 module engine
 
 import encoding.binary
+import encoding.hex
+import json2
+import math
 import os
 import rand
 
@@ -120,5 +123,101 @@ fn test_mapped_tensor_at_offset_above_four_gib() ! {
 		info := g.tensor_info('one', [1])!
 		assert info.offset == offset
 		assert g.vector('one', 1)! == [f32(1)]
+	}
+}
+
+struct AuxiliaryTensorFixture {
+	reference string
+	gguf      string
+	tensors   []AuxiliaryTensorEntry
+}
+
+struct AuxiliaryTensorEntry {
+	name           string
+	kind           u32
+	cols           int
+	rows           int
+	block_elements int
+	block_bytes    int
+	offset         u64
+	data           string
+}
+
+fn test_gguf_auxiliary_tensor_layouts_from_pinned_ggml() ! {
+	path := os.join_path(@VMODROOT, 'tests', 'reference', 'auxiliary-tensors.json')
+	fixture := json2.decode[AuxiliaryTensorFixture](os.read_file(path)!)!
+	assert fixture.reference == '1579b02545274244eb159d204218d8dfab37baf0'
+	assert fixture.tensors.map(it.kind) == [u32(9), 15, 24, 25, 26, 27, 28]
+	bytes := hex.decode(fixture.gguf)!
+	g := read_gguf_region(unsafe { &u8(bytes.data) }, u64(bytes.len))!
+	assert g.tensors.len == fixture.tensors.len
+	budget := g.check_weight_budget(
+		backend:                  .vulkan
+		max_decoded_weight_bytes: 1
+		max_gpu_weight_bytes:     1
+	)!
+	assert budget.max_decoded_weight_bytes == 1 && budget.max_gpu_weight_bytes == 1
+	for expected in fixture.tensors {
+		tensor := g.tensors[expected.name]!
+		assert tensor.shape == [expected.cols, expected.rows]
+		assert u32(tensor.kind) == expected.kind
+		assert tensor.kind.block_elements() == expected.block_elements
+		assert tensor.kind.block_bytes() == expected.block_bytes
+		assert tensor.offset == expected.offset
+		data := tensor.bytes(0, tensor.size)!
+		assert hex.encode(data) == expected.data
+		if tensor.kind in [.q8_1, .q8_k] {
+			check_activation_tensor(tensor, data)!
+		}
+		g.matrix(expected.name, expected.rows, expected.cols) or {
+			assert err.msg().contains('cannot be used as model weights')
+			continue
+		}
+		assert false, 'auxiliary GGML tensor accepted as a model matrix'
+	}
+	// GGUF stores the first Q8_1 tensor name immediately after the 24-byte header.
+	width_offset := 24 + 8 + fixture.tensors[0].name.len + 4
+	mut incomplete_block := bytes.clone()
+	binary.little_endian_put_u64_at(mut incomplete_block, 63, width_offset)
+	read_gguf_region(unsafe { &u8(incomplete_block.data) }, u64(incomplete_block.len)) or {
+		assert err.msg().contains('invalid quantized row width for tensor q8_1')
+		return
+	}
+	assert false, 'accepted an incomplete Q8_1 block'
+}
+
+fn check_activation_tensor(tensor TensorInfo, data []u8) ! {
+	cols := tensor.shape[0]
+	width := tensor.kind.block_elements()
+	blocks := cols / width
+	stride := tensor.kind.block_bytes()
+	for row in 0 .. tensor.shape[1] {
+		input := []f32{len: cols, init: f32((index * 37 + row * 11) % 255 - 127) / 64}
+		affine := tensor.kind == .q8_1
+		activation := if affine {
+			quantize_q8_32_activations(input, true)
+		} else {
+			quantize_k_activations(input)
+		}
+		quantized := activation or { return error('reference activation could not be quantized') }
+		for block in 0 .. blocks {
+			start := (row * blocks + block) * stride
+			if affine {
+				assert float_to_half(quantized.scales[block]) == binary.little_endian_u16_at(data,
+					start)
+				assert float_to_half(quantized.scaled_sums[block]) == binary.little_endian_u16_at(data,
+					start + 2)
+			} else {
+				assert math.f32_bits(quantized.scales[block]) == binary.little_endian_u32_at(data,
+					start)
+				for group in 0 .. width / 16 {
+					sum := i16(binary.little_endian_u16_at(data, start + 4 + width + group * 2))
+					assert quantized.sums[block * (width / 16) + group] == int(sum)
+				}
+			}
+			for lane in 0 .. width {
+				assert quantized.quants[block * width + lane] == i8(data[start + 4 + lane])
+			}
+		}
 	}
 }

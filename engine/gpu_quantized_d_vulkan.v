@@ -11,28 +11,35 @@ const packed_rows_per_group = 8
 const packed_shape_words = 5
 const packed_shape_bytes = packed_shape_words * int(sizeof(u32))
 const packed_shader = $embed_file('../shaders/quantized_matvec.spv')
+const affine_shader = $embed_file('../shaders/affine_matvec.spv')
 
 // VTL handles dense Vulkan tensors. The packed GGUF shader uses VSL's raw
 // storage buffers and compute dispatch so its weights stay quantized on device.
 struct VulkanPackedProjection {
 mut:
-	weights    map[u64][]&vulkan.GpuBuffer
-	pipeline   &vulkan.ComputePipeline = unsafe { nil }
-	shape      &vulkan.GpuBuffer       = unsafe { nil }
-	shape_data []u8
+	weights         map[u64][]&vulkan.GpuBuffer
+	pipeline        &vulkan.ComputePipeline = unsafe { nil }
+	affine_pipeline &vulkan.ComputePipeline = unsafe { nil }
+	shape           &vulkan.GpuBuffer       = unsafe { nil }
+	shape_data      []u8
 }
 
-fn (mut packed VulkanPackedProjection) init(device &vulkan.Device) ! {
-	bytes := unsafe { packed_shader.data().vbytes(packed_shader.len) }
+fn create_packed_pipeline(device &vulkan.Device, bytes []u8) !&vulkan.ComputePipeline {
 	mut words := []u32{len: bytes.len / 4}
 	for i in 0 .. words.len {
 		words[i] = binary.little_endian_u32_at(bytes, i * 4)
 	}
+	return device.create_pipeline(words, 'main')
+}
+
+fn (mut packed VulkanPackedProjection) init(device &vulkan.Device) ! {
 	// Reuse the shape binding so the kernel fits Vulkan 1.0's four-buffer minimum.
 	mut shape_data := []u8{len: packed_shape_bytes + iq_codebooks.len}
 	unsafe { vmemcpy(&shape_data[packed_shape_bytes], iq_codebook_data, iq_codebooks.len) }
 	shape := device.buffer(vulkan.DeviceSize(shape_data.len))!
-	pipeline := device.create_pipeline(words, 'main') or {
+	pipeline := create_packed_pipeline(device, unsafe {
+		packed_shader.data().vbytes(packed_shader.len)
+	}) or {
 		shape.release()
 		return err
 	}
@@ -42,6 +49,9 @@ fn (mut packed VulkanPackedProjection) init(device &vulkan.Device) ! {
 }
 
 fn (packed &VulkanPackedProjection) close() {
+	if !isnil(packed.affine_pipeline) {
+		packed.affine_pipeline.release()
+	}
 	if !isnil(packed.pipeline) {
 		packed.pipeline.release()
 		packed.shape.release()
@@ -82,7 +92,7 @@ fn upload_packed_matrix(device &vulkan.Device, packed []u8, bytes_per_buffer int
 	return buffers
 }
 
-fn (mut backend VulkanProjector) project_packed(weight &WeightMatrix, input &vtl.VulkanTensor[f32]) ![]f32 {
+fn (mut backend VulkanProjector) project_packed(weight &WeightMatrix, input &vtl.VulkanTensor[f32], q8_1 bool) ![]f32 {
 	device := backend.anchor.data.data.device
 	if isnil(backend.packed.pipeline) {
 		backend.packed.init(device)!
@@ -97,7 +107,16 @@ fn (mut backend VulkanProjector) project_packed(weight &WeightMatrix, input &vtl
 		backend.packed.weights[key] = buffers
 		buffers
 	}
-	pipeline := backend.packed.pipeline
+	pipeline := if q8_1 {
+		if isnil(backend.packed.affine_pipeline) {
+			backend.packed.affine_pipeline = create_packed_pipeline(device, unsafe {
+				affine_shader.data().vbytes(affine_shader.len)
+			})!
+		}
+		backend.packed.affine_pipeline
+	} else {
+		backend.packed.pipeline
+	}
 	pipeline.update_buffer(1, input.data.data)!
 	pipeline.update_buffer(3, backend.packed.shape)!
 	mut result := []f32{len: weight.rows}

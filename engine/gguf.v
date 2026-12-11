@@ -275,11 +275,13 @@ fn read_gguf_region(data &u8, size u64) !Gguf {
 			6 { WeightKind.q5_0 }
 			7 { WeightKind.q5_1 }
 			8 { WeightKind.q8_0 }
+			9 { WeightKind.q8_1 }
 			10 { WeightKind.q2_k }
 			11 { WeightKind.q3_k }
 			12 { WeightKind.q4_k }
 			13 { WeightKind.q5_k }
 			14 { WeightKind.q6_k }
+			15 { WeightKind.q8_k }
 			16 { WeightKind.iq2_xxs }
 			17 { WeightKind.iq2_xs }
 			18 { WeightKind.iq3_xxs }
@@ -288,6 +290,11 @@ fn read_gguf_region(data &u8, size u64) !Gguf {
 			21 { WeightKind.iq3_s }
 			22 { WeightKind.iq2_s }
 			23 { WeightKind.iq4_xs }
+			24 { WeightKind.int8 }
+			25 { WeightKind.int16 }
+			26 { WeightKind.int32 }
+			27 { WeightKind.int64 }
+			28 { WeightKind.fp64 }
 			29 { WeightKind.iq1_m }
 			30 { WeightKind.bf16 }
 			34 { WeightKind.tq1_0 }
@@ -343,6 +350,9 @@ fn (g &Gguf) check_weight_budget(options ModelOptions) !ModelOptions {
 	mut decoded_bytes := u64(0)
 	mut gpu_bytes := u64(0)
 	for _, info in g.tensors {
+		if info.kind.is_auxiliary() {
+			continue
+		}
 		mut device_bytes := info.size
 		if info.shape.len == 1 || !info.kind.is_quantized() {
 			if info.count > (options.max_decoded_weight_bytes - decoded_bytes) / sizeof(f32) {
@@ -365,11 +375,14 @@ fn (g &Gguf) check_weight_budget(options ModelOptions) !ModelOptions {
 	}
 }
 
-// GGUF places the innermost dimension first.
+// Resolve a model weight. GGUF places the innermost dimension first.
 fn (g &Gguf) tensor_info(name string, expected []int) !TensorInfo {
 	info := g.tensors[name] or { return error('missing tensor ${name}') }
 	if info.shape != expected {
 		return error('invalid shape for ${name}: expected ${expected}, got ${info.shape}')
+	}
+	if info.kind.is_auxiliary() {
+		return error('GGML type ${info.kind} cannot be used as model weights for ${name}')
 	}
 	return info
 }

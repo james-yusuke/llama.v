@@ -7,9 +7,9 @@ while the shipped engine uses V, VTL/VSL and the platform GPU drivers.
 
 | Area | Current coverage |
 | --- | --- |
-| Model loading | Little-endian GGUF v2/v3 with 64-bit tensor offsets and sharded files. Tests check missing shards, metadata mismatches, duplicate names, range errors and offsets above 4 GiB. Mapped files, decoded weights, GPU weights and caches have configurable byte budgets. |
+| Model loading | Little-endian GGUF v2/v3 with 64-bit tensor offsets, sharded files, and storage layouts for all 36 pinned GGML tensor types. Tests check missing shards, metadata mismatches, duplicate names, range errors and offsets above 4 GiB. Mapped files, decoded weights, GPU weights and caches have configurable byte budgets. |
 | Model architectures | Llama, Qwen2, Qwen3, Qwen3 MoE, Qwen3.5 text, Qwen3-VL with DeepStack, Qwen3-ASR, Gemma 3 text and TinyGemma3 vision, GPT-2, Phi-3 Mini 4K and 128K, BitNet, and dense causal LFM2. |
-| Weights | F32, F16, BF16, F8_E4M3, Q1_0, Q2_0, Q4_0, Q4_1, Q5_0, Q5_1, Q8_0, Q2_K, Q3_K, Q4_K, Q5_K, Q6_K, IQ1_S, IQ1_M, IQ2_XXS, IQ2_XS, IQ2_S, IQ3_XXS, IQ3_S, IQ4_NL, IQ4_XS, TQ1_0, TQ2_0, MXFP4, and NVFP4. F16, BF16, and F8_E4M3 use F32 projection storage. K-quant, IQ1, IQ2, IQ3, IQ4_XS, TQ1_0, and TQ2_0 projections round activations to Q8_K. IQ4_NL, Q1_0, Q2_0, MXFP4, and NVFP4 use Q8_0 rounding. The CPU uses integer inner products for Q2_K, Q3_K, IQ1, IQ2, IQ3, both IQ4 formats, Q1_0, Q2_0, TQ1_0, TQ2_0, MXFP4, and NVFP4. |
+| Weights | F32, F16, BF16, F8_E4M3, Q1_0, Q2_0, Q4_0, Q4_1, Q5_0, Q5_1, Q8_0, Q2_K, Q3_K, Q4_K, Q5_K, Q6_K, IQ1_S, IQ1_M, IQ2_XXS, IQ2_XS, IQ2_S, IQ3_XXS, IQ3_S, IQ4_NL, IQ4_XS, TQ1_0, TQ2_0, MXFP4, and NVFP4. F16, BF16, and F8_E4M3 use F32 projection storage. Q4_1 and Q5_1 round activations to Q8_1. K-quant, IQ1, IQ2, IQ3, IQ4_XS, TQ1_0, and TQ2_0 projections round activations to Q8_K. IQ4_NL, Q1_0, Q2_0, MXFP4, and NVFP4 use Q8_0 rounding. The CPU uses integer inner products for Q4_1, Q5_1, Q2_K, Q3_K, IQ1, IQ2, IQ3, both IQ4 formats, Q1_0, Q2_0, TQ1_0, TQ2_0, MXFP4, and NVFP4. |
 | Tokenization | SentencePiece-style Llama and byte-level BPE, including Llama 3 and GPT-2. End-of-generation IDs match the recorded model fixtures. |
 | Inference state | V contexts keep a dense F32 KV cache and recurrent state for Qwen3.5 and LFM2. Gemma 3 local layers mask cached tokens outside the sliding window. Batch contexts keep separate caches and positions per sequence. |
 
@@ -866,6 +866,52 @@ With `LLAMA_V_IQ4_PARITY=1` on Apple M4, tokenization and EOG matched
 across all three backends. Vulkan and Metal matched three of four greedy
 IDs, with maximum logit errors of 0.6102 and 0.4527.
 [Pinned IQ4 decoders](https://github.com/ggml-org/llama.cpp/blob/1579b02545274244eb159d204218d8dfab37baf0/ggml/src/ggml-quants.c#L2741)
+
+### Auxiliary GGUF tensors and Q8_1 projections
+
+The reader retains the original bytes of I8, I16, I32, I64, F64, Q8_1, and
+Q8_K auxiliary tensors in mapped GGUF files. It validates their sizes,
+offsets, and block-aligned row widths. A model layer that requests an
+auxiliary tensor as a weight gets a load error. The storage fixture comes
+from the pinned GGUF writer and checks the Q8_1 and Q8_K activation codes,
+scales, and sums against the reference. [Pinned GGML type traits](https://github.com/ggml-org/llama.cpp/blob/1579b02545274244eb159d204218d8dfab37baf0/ggml/src/ggml.c#L642) · [Storage fixture](../tests/reference/auxiliary-tensors.json)
+
+Q4_1 and Q5_1 projections quantize 32 activations at a time using the portable
+Q8_1 reference rounding. The plain scale and the scaled activation sum each
+round independently to F16. The CPU computes an integer inner product and
+adds the weight minimum times the stored sum. Vulkan, CUDA, Metal, and
+OpenCL use the same integer inner products and independently rounded sums.
+[Pinned Q8_1 rounding](https://github.com/ggml-org/llama.cpp/blob/1579b02545274244eb159d204218d8dfab37baf0/ggml/src/ggml-quants.c#L299-L332) · [Affine tensor fixture](../tests/reference/affine-quants.json)
+
+The model replay uses Q4_1 and Q5_1 conversions of the bundled stories260K.
+Their feed-forward down projections stay F16 because their row width is 172.
+The pinned quantizer creates the two files locally from the checked-in model.
+All prompt IDs, end-of-generation IDs, and eight greedy token IDs matched.
+[Q4_1 replay](../tests/reference/stories-q4-1.json) · [Q5_1 replay](../tests/reference/stories-q5-1.json)
+
+| Apple M4 backend | Q4_1 maximum sampled logit error | Q5_1 maximum sampled logit error |
+| --- | ---: | ---: |
+| CPU | 0.082582 | 0.000002 |
+| Vulkan (MoltenVK) | 0.000004 | 0.000002 |
+| Metal | 0.082582 | 0.000002 |
+| OpenCL | 0.082582 | 0.000002 |
+
+The differences above are the maximum absolute errors across the reference
+top 16 logits at each frame. The model tests use limits of 0.15 for Q4_1 and
+0.03 for Q5_1. Windows CI checks the CUDA build. NVIDIA device inference is pending.
+
+```sh
+reference=.build/port-reference
+out="$reference/tensor-types"
+mkdir -p "$out"
+for kind in Q4_1 Q5_1; do
+  "$reference/build/bin/llama-quantize" --pure models/stories260K.gguf \
+    "$out/stories260K-$kind.gguf" "$kind" 1
+done
+python3 tests/reference/generate.py "$reference/upstream" "$reference/build" --models "$out" \
+  --case auxiliary-tensors --case affine-quants --case stories-q4-1 --case stories-q5-1
+LLAMA_V_AFFINE_MODELS="$out" v -prod test engine/gguf_files_test.v engine/projection_test.v engine/reference_test.v
+```
 
 ### IQ1 codebook weights
 

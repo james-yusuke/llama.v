@@ -17,11 +17,13 @@ enum WeightKind {
 	q5_0    = 6
 	q5_1    = 7
 	q8_0    = 8
+	q8_1    = 9
 	q2_k    = 10
 	q3_k    = 11
 	q4_k    = 12
 	q5_k    = 13
 	q6_k    = 14
+	q8_k    = 15
 	iq2_xxs = 16
 	iq2_xs  = 17
 	iq3_xxs = 18
@@ -30,6 +32,11 @@ enum WeightKind {
 	iq3_s   = 21
 	iq2_s   = 22
 	iq4_xs  = 23
+	int8    = 24
+	int16   = 25
+	int32   = 26
+	int64   = 27
+	fp64    = 28
 	iq1_m   = 29
 	bf16    = 30
 	tq1_0   = 34
@@ -47,11 +54,12 @@ fn (kind WeightKind) is_quantized() bool {
 
 fn (kind WeightKind) block_elements() int {
 	return match kind {
-		.fp32, .fp16, .bf16, .f8_e4m3 { 1 }
-		.q4_0, .q4_1, .q5_0, .q5_1, .q8_0, .iq4_nl, .mxfp4 { quant_block_size }
+		.fp32, .fp16, .bf16, .f8_e4m3, .int8, .int16, .int32, .int64, .fp64 { 1 }
+		.q4_0, .q4_1, .q5_0, .q5_1, .q8_0, .q8_1, .iq4_nl, .mxfp4 { quant_block_size }
 		.q2_0, .nvfp4 { 64 }
 		.q1_0 { 128 }
-		.q2_k, .q3_k, .q4_k, .q5_k, .q6_k, .iq1_s, .iq1_m, .iq2_xxs, .iq2_xs, .iq2_s, .iq3_xxs,
+		.q2_k, .q3_k, .q4_k, .q5_k, .q6_k, .q8_k, .iq1_s, .iq1_m, .iq2_xxs, .iq2_xs, .iq2_s,
+		.iq3_xxs,
 		.iq3_s, .iq4_xs, .tq1_0, .tq2_0 {
 			256
 		}
@@ -60,11 +68,13 @@ fn (kind WeightKind) block_elements() int {
 
 fn (kind WeightKind) block_bytes() int {
 	return match kind {
-		.fp32 { 4 }
-		.f8_e4m3 { 1 }
-		.fp16, .bf16 { 2 }
+		.fp32, .int32 { 4 }
+		.f8_e4m3, .int8 { 1 }
+		.fp16, .bf16, .int16 { 2 }
+		.fp64, .int64 { 8 }
 		.q4_0 { q4_block_bytes }
 		.q8_0 { q8_block_bytes }
+		.q8_1 { 36 }
 		.q4_1 { 20 }
 		.q5_0 { 22 }
 		.q5_1 { 24 }
@@ -73,6 +83,7 @@ fn (kind WeightKind) block_bytes() int {
 		.q4_k { 144 }
 		.q5_k { 176 }
 		.q6_k { 210 }
+		.q8_k { 292 }
 		.iq1_s { 50 }
 		.iq1_m { 56 }
 		.iq2_xxs { 66 }
@@ -88,6 +99,10 @@ fn (kind WeightKind) block_bytes() int {
 		.nvfp4 { 36 }
 		.q1_0, .q2_0 { 18 }
 	}
+}
+
+fn (kind WeightKind) is_auxiliary() bool {
+	return kind in [.q8_1, .q8_k, .int8, .int16, .int32, .int64, .fp64]
 }
 
 fn (kind WeightKind) needs_weight_scale() bool {
@@ -255,6 +270,9 @@ fn decode_weights(data []u8, kind WeightKind, mut out []f32) {
 			for block in 0 .. out.len / kind.block_elements() {
 				decode_quant_block(data, block * kind.block_bytes(), kind, mut out, block * kind.block_elements())
 			}
+		}
+		.q8_1, .q8_k, .int8, .int16, .int32, .int64, .fp64 {
+			panic('internal error: decoding GGML auxiliary tensor ${kind} as model weights')
 		}
 	}
 }

@@ -155,13 +155,14 @@ static int print_gelu(void) {
 }
 
 int main(int argc, char **argv) {
+    const bool affine = argc == 2 && strcmp(argv[1], "affine-quants") == 0;
     const bool iq4 = argc == 2 && strcmp(argv[1], "iq4") == 0;
     const bool iq1 = argc == 2 && strcmp(argv[1], "iq1") == 0;
     const bool iq2 = argc == 2 && strcmp(argv[1], "iq2") == 0;
     const bool iq3 = argc == 2 && strcmp(argv[1], "iq3") == 0;
     const bool compact = argc == 2 && strcmp(argv[1], "compact-quants") == 0;
     const bool ternary = argc == 2 && strcmp(argv[1], "ternary-quants") == 0;
-    if (argc > 2 || (argc == 2 && !iq1 && !iq2 && !iq3 && !iq4 && !compact && !ternary)) return 2;
+    if (argc > 2 || (argc == 2 && !iq1 && !iq2 && !iq3 && !iq4 && !compact && !ternary && !affine)) return 2;
     ggml_cpu_init();
     const enum ggml_type base_kinds[] = { iq4 ? GGML_TYPE_IQ4_NL : GGML_TYPE_Q2_K,
                                          iq4 ? GGML_TYPE_IQ4_XS : GGML_TYPE_Q3_K };
@@ -171,13 +172,21 @@ int main(int argc, char **argv) {
     const enum ggml_type iq2_kinds[] = { GGML_TYPE_IQ2_XXS, GGML_TYPE_IQ2_XS, GGML_TYPE_IQ2_S };
     const enum ggml_type iq3_kinds[] = { GGML_TYPE_IQ3_XXS, GGML_TYPE_IQ3_S };
     const enum ggml_type iq1_kinds[] = { GGML_TYPE_IQ1_S, GGML_TYPE_IQ1_M };
+    const enum ggml_type affine_kinds[] = { GGML_TYPE_Q4_1, GGML_TYPE_Q5_1 };
     const enum ggml_type *kinds = iq1 ? iq1_kinds : iq2 ? iq2_kinds : iq3 ? iq3_kinds
-                                      : compact ? compact_kinds : ternary ? ternary_kinds : base_kinds;
+                                      : compact ? compact_kinds : ternary ? ternary_kinds
+                                      : affine ? affine_kinds : base_kinds;
     const int count = iq2 ? 3 : compact ? sizeof(compact_kinds) / sizeof(*compact_kinds) : 2;
     // Cover all 2048 IQ1 grid entries and all 1024 IQ2_S entries.
     const int rows = iq1 ? 22 : iq2 ? 12 : 9;
     float input[cols];
     for (int i = 0; i < cols; ++i) input[i] = (float)((i * 37 + 11) % 119 - 59) / 64;
+    if (affine) {
+        input[0] = 127.0f / 128.0f;
+        input[1] = 1.0f / 256.0f;
+        input[2] = -1.0f / 256.0f;
+        input[3] = 3.0f / 256.0f;
+    }
     printf("{\"rows\":%d,\"cols\":%d,\"input\":", rows, cols);
     print_floats(input, cols);
     if (argc == 1 && print_gelu() != 0) return 1;
@@ -200,6 +209,7 @@ int main(int argc, char **argv) {
         const struct ggml_type_traits *traits = ggml_get_type_traits(kind);
         const struct ggml_type_traits_cpu *cpu = ggml_get_type_traits_cpu(kind);
         const enum ggml_type activation_type = kind == GGML_TYPE_F8_E4M3 ? GGML_TYPE_F32
+                                            : affine ? GGML_TYPE_Q8_1
                                             : compact || kind == GGML_TYPE_IQ4_NL ? GGML_TYPE_Q8_0
                                                                                  : GGML_TYPE_Q8_K;
         if (cpu->vec_dot_type != activation_type) return 1;
@@ -209,6 +219,8 @@ int main(int argc, char **argv) {
         if (!packed || !rounded) return 1;
         if (activation_type == GGML_TYPE_F32) {
             memcpy(rounded, input, sizeof(input));
+        } else if (affine) {
+            ggml_get_type_traits(GGML_TYPE_Q8_1)->from_float_ref(input, rounded, cols);
         } else {
             ggml_get_type_traits_cpu(activation_type)->from_float(input, rounded, cols);
         }

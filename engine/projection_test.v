@@ -266,6 +266,13 @@ fn test_low_bit_k_quants_against_pinned_ggml() {
 	})!
 }
 
+fn test_affine_quants_against_pinned_ggml() ! {
+	check_quant_fixture('affine-quants', {
+		'q4_1': WeightKind.q4_1
+		'q5_1': WeightKind.q5_1
+	})!
+}
+
 fn test_iq4_quants_against_pinned_ggml() {
 	check_quant_fixture('iq4', {
 		'iq4_nl': WeightKind.iq4_nl
@@ -379,8 +386,8 @@ fn check_quant_fixture(name string, kinds map[string]WeightKind) ! {
 			}
 		}
 	}
-	mut backend := projection_test_backend()!
-	defer { backend.close() }
+	mut handle := ProjectorHandle{ projector: projection_test_backend()! }
+	defer { handle.close() }
 	mut cpu := ProjectorHandle{ projector: CpuProjector{} }
 	for example in fixture.cases {
 		kind := kinds[example.kind]!
@@ -393,8 +400,12 @@ fn check_quant_fixture(name string, kinds map[string]WeightKind) ! {
 			assert math.abs(row[i] - expected) <= 0.000002, '${kind} lane ${i}'
 		}
 		input := projection_activations(kind, fixture.input)
-		actual := backend.project(weight, fixture.input)!
-		rounded := backend.project(weight, input)!
+		actual := handle.projector.project(weight, fixture.input)!
+		rounded := if name == 'affine-quants' {
+			handle.project_weight(weight, fixture.input)!
+		} else {
+			handle.projector.project(weight, input)!
+		}
 		assert actual.len == fixture.rows
 		assert rounded.len == fixture.rows
 		for i in 0 .. fixture.rows {
@@ -422,7 +433,7 @@ fn check_quant_fixture(name string, kinds map[string]WeightKind) ! {
 			}
 			matrices := g.expert_matrices('experts.weight', rows, fixture.cols, experts)!
 			for expert, matrix in matrices {
-				values := backend.project(matrix, input)!
+				values := handle.projector.project(matrix, input)!
 				for row, value in values {
 					expected := example.rounded_projection[expert * rows + row]
 					assert math.abs(value - expected) <= 0.0001, '${kind} expert ${expert} row ${row}'

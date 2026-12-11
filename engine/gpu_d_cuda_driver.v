@@ -85,7 +85,7 @@ fn (mut backend CudaProjector) upload(weight &WeightMatrix) !u64 {
 	return address
 }
 
-fn (mut backend CudaProjector) project(weight &WeightMatrix, input []f32) ![]f32 {
+fn (mut backend CudaProjector) project(weight &WeightMatrix, input []f32, options ProjectionOptions) ![]f32 {
 	weight.check_input(input)!
 	backend.api.check(backend.api.context_push(backend.context), 'attach context')!
 	defer {
@@ -95,9 +95,10 @@ fn (mut backend CudaProjector) project(weight &WeightMatrix, input []f32) ![]f32
 		}
 	}
 	matrix := backend.upload(weight)!
-	x := backend.api.vector_buffer(mut backend.inputs, input.len)!
+	values := options.upload_vector(input)
+	x := backend.api.vector_buffer(mut backend.inputs, values.len)!
 	y := backend.api.vector_buffer(mut backend.outputs, weight.rows)!
-	backend.api.check(backend.api.copy_to_device(x, input.data, uint(input.len) * sizeof(f32)),
+	backend.api.check(backend.api.copy_to_device(x, values.data, uint(values.len) * sizeof(f32)),
 		'upload input vector')!
 	// Dense matrices are stored as F32. GGUF quantized matrices keep their original block layout.
 	block_bytes := u32(if weight.kind.is_quantized() {
@@ -110,8 +111,10 @@ fn (mut backend CudaProjector) project(weight &WeightMatrix, input []f32) ![]f32
 	rows, cols := u32(weight.rows), u32(weight.cols)
 	rows_per_block := cuda_threads / 32
 	blocks := (rows + rows_per_block - 1) / rows_per_block
+	q8_1 := u32(values.len != input.len)
 	mut args := [voidptr(&matrix), voidptr(&x), voidptr(&y), voidptr(&rows), voidptr(&cols),
-		voidptr(&block_bytes), voidptr(&block_items), voidptr(&kind), voidptr(&backend.codebooks)]!
+		voidptr(&block_bytes), voidptr(&block_items), voidptr(&kind), voidptr(&backend.codebooks),
+		voidptr(&q8_1)]!
 	backend.api.check(backend.api.launch(backend.kernel, blocks, 1, 1, cuda_threads, 1, 1,
 		0, unsafe { nil }, &args[0], unsafe { nil }), 'launch projection kernel')!
 	mut output := []f32{len: weight.rows}

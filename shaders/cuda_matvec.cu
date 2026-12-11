@@ -122,6 +122,29 @@ static __device__ float dot_block_32(const u8 *block, const float *input, u32 la
     return weight * input[lane];
 }
 
+static __device__ float affine_partial(const u8 *row_data, const float *input, u32 cols,
+                                       u32 block_bytes, u32 kind, u32 lane) {
+    const u32 blocks = cols / 32;
+    const bool five_bits = kind == Q5_1;
+    float sum = 0;
+    for (u32 index = lane; index < blocks; index += 32) {
+        const u8 *block = row_data + index * block_bytes;
+        const u8 *low = block + (five_bits ? 8 : 4);
+        int dot = 0;
+        for (u32 j = 0; j < 32; ++j) {
+            u32 quant = (low[j % 16] >> (4 * (j / 16))) & 15;
+            if (five_bits) {
+                quant |= ((block[4 + j / 8] >> (j % 8)) & 1) << 4;
+            }
+            dot += int(quant) * int(input[index * 32 + j]);
+        }
+        const float scale = input[cols + index];
+        const float scaled_sum = input[cols + blocks + index];
+        sum += (fp16_at(block) * scale) * dot + fp16_at(block + 2) * scaled_sum;
+    }
+    return sum;
+}
+
 static __device__ float iq2_weight(const u8 *block, u32 group, u32 lane, u32 kind,
                                    const u32 *codebooks) {
     const u32 slot = lane / 8;
@@ -333,7 +356,7 @@ static __device__ float dot_block_256(const u8 *block, const float *input, u32 l
 
 extern "C" __global__ void llamav_matvec(const u8 *weights, const float *input, float *output,
                                         u32 rows, u32 cols, u32 block_bytes, u32 block_items, u32 kind,
-                                        const u32 *codebooks) {
+                                        const u32 *codebooks, u32 q8_1) {
     // Each 32-lane warp handles one output row. Invalid rows exit by full warp.
     const u32 row = blockIdx.x * (blockDim.x / 32) + threadIdx.x / 32;
     const u32 lane = threadIdx.x % 32;
@@ -348,16 +371,20 @@ extern "C" __global__ void llamav_matvec(const u8 *weights, const float *input, 
     } else {
         const u32 blocks = cols / block_items;
         const u8 *start = weights + u64(row) * blocks * block_bytes;
-        for (u32 i = 0; i < blocks; ++i) {
-            const u8 *block = start + i * block_bytes;
-            const float *x = input + i * block_items;
-            if (kind >= MXFP4 && kind <= Q2_0) {
-                for (u32 j = lane; j < block_items; j += 32) {
-                    sum += compact_weight(block, j, kind) * x[j];
+        if (q8_1) {
+            sum = affine_partial(start, input, cols, block_bytes, kind, lane);
+        } else {
+            for (u32 i = 0; i < blocks; ++i) {
+                const u8 *block = start + i * block_bytes;
+                const float *x = input + i * block_items;
+                if (kind >= MXFP4 && kind <= Q2_0) {
+                    for (u32 j = lane; j < block_items; j += 32) {
+                        sum += compact_weight(block, j, kind) * x[j];
+                    }
+                } else {
+                    sum += block_items == 32 ? dot_block_32(block, x, lane, kind)
+                                             : dot_block_256(block, x, lane, kind, codebooks);
                 }
-            } else {
-                sum += block_items == 32 ? dot_block_32(block, x, lane, kind)
-                                         : dot_block_256(block, x, lane, kind, codebooks);
             }
         }
     }

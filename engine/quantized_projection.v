@@ -43,11 +43,15 @@ fn linear_quant_block(data []u8, start int, kind WeightKind) LinearQuantBlock {
 }
 
 @[direct_array_access; inline]
-fn (block LinearQuantBlock) weight(data []u8, lane int) f32 {
+fn (block LinearQuantBlock) quant(data []u8, lane int) int {
 	packed := data[block.nibbles + lane % 16]
 	low := u32((packed >> (4 * (lane / 16))) & 15)
-	value := low | (((block.high >> lane) & 1) << 4)
-	return block.scale * f32(value) + block.bias
+	return int(low | (((block.high >> lane) & 1) << 4))
+}
+
+@[inline]
+fn (block LinearQuantBlock) weight(data []u8, lane int) f32 {
+	return block.scale * f32(block.quant(data, lane)) + block.bias
 }
 
 // Q2_K and Q3_K apply per-group scales over 16 consecutive values.
@@ -451,9 +455,10 @@ fn project_row_stripes(rows int, requested_workers int, project fn (int, int)) !
 }
 
 struct Q8Activations {
-	quants []i8
-	scales []f32
-	sums   []int
+	quants      []i8
+	scales      []f32
+	sums        []int
+	scaled_sums []f32
 }
 
 fn quantize_k_activations(input []f32) ?Q8Activations {
@@ -519,11 +524,16 @@ fn quantize_projection_input(kind WeightKind, input []f32) ?Q8Activations {
 }
 
 fn quantize_q8_0_activations(input []f32) ?Q8Activations {
+	return quantize_q8_32_activations(input, false)
+}
+
+fn quantize_q8_32_activations(input []f32, affine bool) ?Q8Activations {
 	if input.len % quant_block_size != 0 {
 		return none
 	}
 	mut quants := []i8{len: input.len}
 	mut scales := []f32{len: input.len / quant_block_size}
+	mut scaled_sums := []f32{len: if affine { scales.len } else { 0 }}
 	for start := 0; start < input.len; start += quant_block_size {
 		mut peak := f32(0)
 		for i in start .. start + quant_block_size {
@@ -540,12 +550,70 @@ fn quantize_q8_0_activations(input []f32) ?Q8Activations {
 		if math.is_inf(inverse, 0) {
 			return none
 		}
-		scales[start / quant_block_size] = half_to_float(float_to_half(scale))
+		block := start / quant_block_size
+		scales[block] = half_to_float(float_to_half(scale))
+		mut sum := 0
 		for i in start .. start + quant_block_size {
-			quants[i] = i8(math.round_to_even(f32(input[i] * inverse)))
+			value := input[i] * inverse
+			if affine {
+				// The pinned portable Q8_1 reference rounds ties away from zero.
+				quants[i] = i8(math.round(value))
+				sum += int(quants[i])
+			} else {
+				quants[i] = i8(math.round_to_even(value))
+			}
+		}
+		if affine {
+			scaled_sums[block] = half_to_float(float_to_half(scale * f32(sum)))
 		}
 	}
-	return Q8Activations{ quants: quants, scales: scales }
+	return Q8Activations{ quants: quants, scales: scales, scaled_sums: scaled_sums }
+}
+
+// GPUs use F32 storage for the integer codes, then read the scales and
+// independently rounded sums from two contiguous arrays.
+fn (options ProjectionOptions) upload_vector(input []f32) []f32 {
+	if quantized := options.q8_1 {
+		mut values := []f32{cap: input.len + 2 * quantized.scales.len}
+		for quant in quantized.quants {
+			values << f32(quant)
+		}
+		values << quantized.scales
+		values << quantized.scaled_sums
+		return values
+	}
+	return input
+}
+
+@[direct_array_access]
+fn project_affine_q8_1_range(weight &WeightMatrix, input Q8Activations, out_ptr &f32, start int, end int) {
+	data := weight.packed
+	stride := weight.kind.block_bytes()
+	mut offset := start * input.scales.len * stride
+	for row in start .. end {
+		mut sum := f32(0)
+		for index, input_scale in input.scales {
+			block := linear_quant_block(data, offset, weight.kind)
+			mut dot := 0
+			for lane in 0 .. quant_block_size {
+				dot += block.quant(data, lane) * int(input.quants[index * quant_block_size + lane])
+			}
+			sum += (block.scale * input_scale) * f32(dot) + block.bias * input.scaled_sums[index]
+			offset += stride
+		}
+		unsafe {
+			out_ptr[row] = sum
+		}
+	}
+}
+
+fn project_affine_q8_1(weight &WeightMatrix, input Q8Activations) ![]f32 {
+	mut output := []f32{len: weight.rows}
+	out_ptr := unsafe { &f32(output.data) }
+	project_row_stripes(weight.rows, projection_workers(weight.rows, weight.cols), fn [weight, input, out_ptr] (start int, end int) {
+		project_affine_q8_1_range(weight, input, out_ptr, start, end)
+	})!
+	return output
 }
 
 @[direct_array_access]

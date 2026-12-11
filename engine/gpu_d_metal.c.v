@@ -42,6 +42,7 @@ struct MetalProjection {
 	block_bytes u32
 	block_items u32
 	kind        WeightKind
+	q8_1        u32
 }
 
 struct MetalWeight {
@@ -213,16 +214,17 @@ fn (mut vector MetalVectorBuffer) reserve(backend &MetalProjector, bytes uint) !
 	return vector.buffer
 }
 
-fn (mut backend MetalProjector) project(weight &WeightMatrix, input []f32) ![]f32 {
+fn (mut backend MetalProjector) project(weight &WeightMatrix, input []f32, options ProjectionOptions) ![]f32 {
 	weight.check_input(input)!
 	pool := metal_pool()
 	defer { metal_send(pool, c'drain') }
 	matrix := backend.upload(weight)!
-	input_bytes := uint(input.len) * sizeof(f32)
+	values := options.upload_vector(input)
+	input_bytes := uint(values.len) * sizeof(f32)
 	output_bytes := uint(weight.rows) * sizeof(f32)
 	x := backend.input.reserve(backend, input_bytes)!
 	y := backend.output.reserve(backend, output_bytes)!
-	unsafe { C.memcpy(metal_object(x, c'contents'), input.data, input_bytes) }
+	unsafe { C.memcpy(metal_object(x, c'contents'), values.data, input_bytes) }
 
 	command := metal_object(backend.queue, c'commandBuffer')
 	if isnil(command) {
@@ -245,6 +247,7 @@ fn (mut backend MetalProjector) project(weight &WeightMatrix, input []f32) ![]f3
 		block_bytes: u32(weight.kind.block_bytes())
 		block_items: u32(weight.kind.block_elements())
 		kind:        if weight.kind.is_quantized() { weight.kind } else { .fp32 }
+		q8_1:        u32(values.len != input.len)
 	}
 	set_resource(encoder, C.sel_registerName(c'setBytes:length:atIndex:'), &shape,
 		sizeof(MetalProjection), 3)

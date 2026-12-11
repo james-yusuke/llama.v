@@ -1,0 +1,64 @@
+#version 450
+
+// glslc --target-env=vulkan1.0 -O shaders/affine_matvec.comp -o shaders/affine_matvec.spv
+
+layout(local_size_x = 256) in;
+layout(std430, binding = 0) readonly buffer Weights { uint words[]; } weights;
+layout(std430, binding = 1) readonly buffer Input { float values[]; } input_vector;
+layout(std430, binding = 2) writeonly buffer Output { float values[]; } output_vector;
+layout(std430, binding = 3) readonly buffer Shape {
+    uint rows;
+    uint blocks_per_row;
+    uint block_bytes;
+    uint block_items;
+    uint kind;
+} shape;
+
+shared float partial[256];
+const uint Q5_1 = 7u;
+
+uint byte_at(uint offset) {
+    return (weights.words[offset / 4u] >> (8u * (offset % 4u))) & 255u;
+}
+
+float fp16_at(uint offset) {
+    return unpackHalf2x16(weights.words[offset / 4u] >> (8u * (offset % 4u))).x;
+}
+
+void main() {
+    uint local = gl_LocalInvocationID.x;
+    uint row = gl_WorkGroupID.x * 8u + local / 32u;
+    uint lane = local % 32u;
+    float sum = 0.0;
+    if (row < shape.rows) {
+        bool five_bits = shape.kind == Q5_1;
+        uint cols = shape.blocks_per_row * shape.block_items;
+        uint start = row * shape.blocks_per_row * shape.block_bytes;
+        for (uint block = lane; block < shape.blocks_per_row; block += 32u) {
+            uint offset = start + block * shape.block_bytes;
+            uint low = offset + (five_bits ? 8u : 4u);
+            int dot = 0;
+            for (uint j = 0u; j < 32u; ++j) {
+                uint quant = (byte_at(low + j % 16u) >> (4u * (j / 16u))) & 15u;
+                if (five_bits) {
+                    quant |= ((byte_at(offset + 4u + j / 8u) >> (j % 8u)) & 1u) << 4u;
+                }
+                dot += int(quant) * int(input_vector.values[block * 32u + j]);
+            }
+            float scale = input_vector.values[cols + block];
+            float scaled_sum = input_vector.values[cols + shape.blocks_per_row + block];
+            sum += (fp16_at(offset) * scale) * float(dot) + fp16_at(offset + 2u) * scaled_sum;
+        }
+    }
+    partial[local] = sum;
+    barrier();
+    for (uint step = 16u; step > 0u; step /= 2u) {
+        if (lane < step) {
+            partial[local] += partial[local + step];
+        }
+        barrier();
+    }
+    if (row < shape.rows && lane == 0u) {
+        output_vector.values[row] = partial[local];
+    }
+}

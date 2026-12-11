@@ -110,6 +110,29 @@ static float linear_weight(GGUF_GLOBAL const uchar *block, uint lane, uint kind)
                         : scale * (float)(value) + read_half(block + 2);
 }
 
+static float gguf_affine_partial(GGUF_GLOBAL const uchar *row_data, GGUF_GLOBAL const float *input,
+                                 uint cols, uint block_bytes, uint kind, uint lane, uint lanes) {
+    const uint blocks = cols / 32;
+    const bool five_bits = kind == Q5_1;
+    float sum = 0;
+    for (uint index = lane; index < blocks; index += lanes) {
+        GGUF_GLOBAL const uchar *block = row_data + index * block_bytes;
+        GGUF_GLOBAL const uchar *low = block + (five_bits ? 8 : 4);
+        int dot = 0;
+        for (uint j = 0; j < 32; ++j) {
+            uint quant = (low[j % 16] >> (4 * (j / 16))) & 15;
+            if (five_bits) {
+                quant |= ((block[4 + j / 8] >> (j % 8)) & 1) << 4;
+            }
+            dot += (int)quant * (int)input[index * 32 + j];
+        }
+        const float scale = input[cols + index];
+        const float scaled_sum = input[cols + blocks + index];
+        sum += (read_half(block) * scale) * (float)dot + read_half(block + 2) * scaled_sum;
+    }
+    return sum;
+}
+
 static float iq2_weight(GGUF_GLOBAL const uchar *block, uint group, uint lane, uint kind,
                         GGUF_GLOBAL const uint *codebooks) {
     const uint slot = lane / 8;
@@ -284,6 +307,7 @@ static float gguf_dot_partial(
     uint block_bytes,
     uint block_items,
     uint kind,
+    bool q8_1,
     size_t row,
     uint lane,
     uint lanes
@@ -299,6 +323,9 @@ static float gguf_dot_partial(
         const bool compact = kind >= MXFP4 && kind <= Q2_0;
         const size_t row_bytes = (size_t)(cols / block_items) * block_bytes;
         GGUF_GLOBAL const uchar *row_data = weights + row * row_bytes;
+        if (q8_1) {
+            return gguf_affine_partial(row_data, input, cols, block_bytes, kind, lane, lanes);
+        }
         for (uint col = lane; col < cols; col += lanes) {
             const uint offset = col % block_items;
             GGUF_GLOBAL const uchar *block = row_data + (size_t)(col / block_items) * block_bytes;

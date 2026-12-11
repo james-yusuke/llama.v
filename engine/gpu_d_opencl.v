@@ -153,9 +153,13 @@ fn (backend &OpenClProjector) reserve(mut vector OpenClVectorBuffer, size uint, 
 	return vector.buffer
 }
 
-fn (mut backend OpenClProjector) project(weight &WeightMatrix, input []f32) ![]f32 {
+fn (mut backend OpenClProjector) project(weight &WeightMatrix, input []f32, options ProjectionOptions) ![]f32 {
 	weight.check_input(input)!
-	return backend.dispatch(backend.kernel, weight, input.data, uint(input.len) * sizeof(f32))
+	values := options.upload_vector(input)
+	q8_1 := u32(values.len != input.len)
+	check_opencl(backend.api.set_kernel_arg(backend.kernel, 5, sizeof(u32), &q8_1),
+		'bind Q8_1 activation flag')!
+	return backend.dispatch(backend.kernel, weight, values.data, uint(values.len) * sizeof(f32))
 }
 
 fn (mut backend OpenClProjector) project_q8_0(weight &WeightMatrix, input Q8Activations) ![]f32 {

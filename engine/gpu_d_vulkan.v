@@ -34,18 +34,19 @@ fn new_vulkan_projector() !Projector {
 	return VulkanProjector{ anchor: anchor }
 }
 
-fn (mut backend VulkanProjector) project(weight &WeightMatrix, input []f32) ![]f32 {
+fn (mut backend VulkanProjector) project(weight &WeightMatrix, input []f32, options ProjectionOptions) ![]f32 {
 	weight.check_input(input)!
 	device := backend.anchor.data.data.device
-	x := backend.inputs[input.len] or {
-		buffer := vtl.vulkan_tensor_zeros_f32([input.len, 1], device)!
-		backend.inputs[input.len] = buffer
+	values := options.upload_vector(input)
+	x := backend.inputs[values.len] or {
+		buffer := vtl.vulkan_tensor_zeros_f32([values.len, 1], device)!
+		backend.inputs[values.len] = buffer
 		buffer
 	}
-	bytes := unsafe { input.data.vbytes(input.len * int(sizeof(f32))) }
+	bytes := unsafe { values.data.vbytes(values.len * int(sizeof(f32))) }
 	x.data.data.load(bytes)!
 	if weight.kind.is_quantized() {
-		return backend.project_packed(weight, x)
+		return backend.project_packed(weight, x, values.len != input.len)
 	}
 
 	// Model tensors live for the entire inference session and have stable addresses.

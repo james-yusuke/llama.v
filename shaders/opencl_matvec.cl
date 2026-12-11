@@ -65,7 +65,8 @@ __kernel void llama_v_matvec(
     __global const float *input,
     __global float *output,
     uint4 projection,
-    __global const uint *codebooks
+    __global const uint *codebooks,
+    uint q8_1
 ) {
     const size_t row = get_group_id(0);
     const uint lane = get_local_id(0);
@@ -73,7 +74,7 @@ __kernel void llama_v_matvec(
     // Host dispatch uses a power-of-two work-group with at most 32 lanes.
     __local float partial[32];
     partial[lane] = gguf_dot_partial(weights, input, codebooks, projection.x, projection.y, projection.z,
-                                     projection.w, row, lane, lanes);
+                                     projection.w, q8_1 != 0, row, lane, lanes);
     barrier(CLK_LOCAL_MEM_FENCE);
 
     for (uint stride = lanes / 2; stride > 0; stride /= 2) {

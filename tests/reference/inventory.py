@@ -21,6 +21,8 @@ MODEL_EVIDENCE = {
             "[TQ1_0](../tests/reference/gpt2-tq1-0.json), [TQ2_0](../tests/reference/gpt2-tq2-0.json)",
     "lfm2": "[LFM2-350M Q4_0](../tests/reference/lfm2.json)",
     "llama": "[stories260K F32](../tests/reference/stories.json), "
+             "[stories260K Q4_1](../tests/reference/stories-q4-1.json), "
+             "[stories260K Q5_1](../tests/reference/stories-q5-1.json), "
              "[Llama 3.2 1B Q4_0](../tests/reference/llama32.json), "
              "[SmolLM2 IQ1_S](../tests/reference/smollm-iq1-s.json), "
              "[SmolLM2 IQ1_M](../tests/reference/smollm-iq1-m.json), "
@@ -48,6 +50,7 @@ MODEL_EVIDENCE = {
 WEIGHTS = {"F32", "F16", "BF16", "Q1_0", "Q2_0", "Q4_0", "Q4_1", "Q5_0", "Q5_1", "Q8_0", "Q2_K", "Q3_K", "Q4_K",
            "Q5_K", "Q6_K", "IQ1_S", "IQ1_M", "IQ2_XXS", "IQ2_XS", "IQ2_S", "IQ3_XXS", "IQ3_S", "IQ4_NL", "IQ4_XS",
            "MXFP4", "NVFP4", "F8_E4M3", "TQ1_0", "TQ2_0"}
+AUXILIARY_TENSORS = {"Q8_1", "Q8_K", "I8", "I16", "I32", "I64", "F64"}
 VOCAB = {"SPM", "BPE"}
 PRETOKENIZERS = {"GPT2", "LLAMA3", "QWEN2", "QWEN35", "SMOLLM"}
 PROJECTORS = {"gemma3", "qwen3a", "qwen3vl_merger"}
@@ -93,6 +96,23 @@ V coverage recorded for {count} entries. [Pinned registry]({UPSTREAM}/{source})
 </details>
 """
 
+def tensor_section(checkout):
+    source = "ggml/include/ggml.h"
+    upstream = enum_values(checkout, source, "ggml_type", "GGML_TYPE_") - {"COUNT"}
+    registered = WEIGHTS | AUXILIARY_TENSORS
+    if upstream != registered or WEIGHTS & AUXILIARY_TENSORS:
+        raise ValueError("GGUF tensor storage and weight coverage do not match the pinned registry")
+    return f"""## GGML tensor types
+
+GGUF reads the storage layouts for all {len(registered)} registered types. The engine uses {len(WEIGHTS)} types as model weights. [Pinned registry]({UPSTREAM}/{source})
+
+{columns(WEIGHTS)}
+
+The remaining {len(AUXILIARY_TENSORS)} types retain their original widths and bytes in mapped GGUF files. Q8_1 and Q8_K also serve as activation formats during quantized model inference. [Storage and activation tests](engine-parity.md#auxiliary-gguf-tensors-and-q8_1-projections)
+
+{columns(AUXILIARY_TENSORS)}
+"""
+
 
 def render(checkout):
     arch_source = "src/llama-arch.cpp"
@@ -128,7 +148,6 @@ V has inference layouts for {len(MODEL_EVIDENCE)} of {len(architectures)} model 
 
 </details>
 """
-    weights = enum_values(checkout, "ggml/include/ggml.h", "ggml_type", "GGML_TYPE_") - {"COUNT"}
     vocab = enum_values(checkout, "include/llama.h", "llama_vocab_type", "LLAMA_VOCAB_TYPE_") - {"NONE", "TEST"}
     pre = enum_values(checkout, "src/llama-vocab.h", "llama_vocab_pre_type", "LLAMA_VOCAB_PRE_TYPE_")
     projector_source = "tools/mtmd/mtmd-impl.h"
@@ -138,8 +157,7 @@ V has inference layouts for {len(MODEL_EVIDENCE)} of {len(architectures)} model 
     backends = set(re.findall(r"^ggml_add_backend\((\w+)\)", (checkout / cmake).read_text(), re.MULTILINE))
     return "\n".join([
         intro,
-        section("GGML tensor types", WEIGHTS, weights, "ggml/include/ggml.h"),
-        "This list includes internal tensor types. Inference coverage depends on the tensor's role.\n",
+        tensor_section(checkout),
         section("Tokenizer families", VOCAB, vocab, "include/llama.h"),
         section("Byte-level BPE pre-tokenizer variants", PRETOKENIZERS, pre, "src/llama-vocab.h"),
         section("Image and audio projectors", PROJECTORS, projectors, projector_source),

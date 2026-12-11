@@ -3,9 +3,14 @@ module engine
 import vsl.blas
 import vsl.float.float32
 
+@[params]
+struct ProjectionOptions {
+	q8_1 ?Q8Activations
+}
+
 interface Projector {
 mut:
-	project(weight &WeightMatrix, input []f32) ![]f32
+	project(weight &WeightMatrix, input []f32, options ProjectionOptions) ![]f32
 	close()
 }
 
@@ -42,8 +47,8 @@ fn (model &Model) new_projector_handle(options ContextOptions) !&ProjectorHandle
 	}
 }
 
-fn (mut handle ProjectorHandle) project(weight &WeightMatrix, input []f32) ![]f32 {
-	mut output := handle.project_weight(weight, input)!
+fn (mut handle ProjectorHandle) project(weight &WeightMatrix, input []f32, options ProjectionOptions) ![]f32 {
+	mut output := handle.project_weight(weight, input, options)!
 	for selection in handle.loras {
 		pair := selection.adapter.weights[weight.name] or { continue }
 		delta := if weight.name == 'token_embd.weight' {
@@ -59,13 +64,21 @@ fn (mut handle ProjectorHandle) project(weight &WeightMatrix, input []f32) ![]f3
 	return output
 }
 
-fn (mut handle ProjectorHandle) project_weight(weight &WeightMatrix, input []f32) ![]f32 {
-	mut output := handle.project_unscaled(weight, input)!
+fn (mut handle ProjectorHandle) project_weight(weight &WeightMatrix, input []f32, options ProjectionOptions) ![]f32 {
+	mut output := handle.project_unscaled(weight, input, options)!
 	weight.apply_scales(mut output)
 	return output
 }
 
-fn (mut handle ProjectorHandle) project_unscaled(weight &WeightMatrix, input []f32) ![]f32 {
+fn (mut handle ProjectorHandle) project_unscaled(weight &WeightMatrix, input []f32, options ProjectionOptions) ![]f32 {
+	if options.q8_1 != none {
+		return handle.projector.project(weight, input, options)
+	}
+	if weight.kind in [.q4_1, .q5_1] {
+		if quantized := quantize_q8_32_activations(input, true) {
+			return handle.projector.project(weight, input, q8_1: quantized)
+		}
+	}
 	if handle.q8_activation_mode != .unrounded && weight.kind == .q8_0 {
 		weight.check_input(input)!
 		if quantized := quantize_q8_0_activations(input) {
@@ -185,8 +198,11 @@ fn new_projector(backend Backend) !Projector {
 
 struct CpuProjector {}
 
-fn (mut backend CpuProjector) project(weight &WeightMatrix, input []f32) ![]f32 {
+fn (mut backend CpuProjector) project(weight &WeightMatrix, input []f32, options ProjectionOptions) ![]f32 {
 	weight.check_input(input)!
+	if quantized := options.q8_1 {
+		return project_affine_q8_1(weight, quantized)
+	}
 	if weight.kind.is_quantized() {
 		mut output := []f32{len: weight.rows}
 		project_quantized(weight.packed, weight.kind, input, mut output)!

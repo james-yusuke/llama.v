@@ -7,6 +7,7 @@ struct Projection {
     uint block_bytes;
     uint block_items;
     uint kind;
+    uint q8_1;
 };
 
 static float half_value(uint bits) {
@@ -33,7 +34,7 @@ kernel void llama_v_matvec(
         return;
     }
     const float sum = gguf_dot_partial(weights, input, codebooks, projection.cols, projection.block_bytes,
-                                       projection.block_items, projection.kind, row, lane, simd_width);
+                                       projection.block_items, projection.kind, projection.q8_1 != 0, row, lane, simd_width);
     const float result = simd_sum(sum);
     if (lane == 0) {
         output[row] = result;
