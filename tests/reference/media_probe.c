@@ -21,12 +21,20 @@ static int compare_scores(const void * lhs, const void * rhs) {
     return (a->id > b->id) - (a->id < b->id);
 }
 
+static bool set_embedding_position(struct llama_batch_ext * batch, int index, llama_pos * position) {
+    if (index < 0 || !llama_batch_ext_set_pos(batch, index, position) ||
+            !llama_batch_ext_set_output_embd(batch, index, true)) return false;
+    ++*position;
+    return true;
+}
+
 int main(int argc, char ** argv) {
     if (argc < 7) {
         return 2;
     }
     const int context = atoi(argv[4]);
     const int steps = atoi(argv[5]);
+    const bool embeddings = steps == 0;
     const int media_count = argc - 6;
     llama_backend_init();
     struct llama_model_params mp = llama_model_default_params();
@@ -40,6 +48,10 @@ int main(int argc, char ** argv) {
     cp.type_k = cp.type_v = GGML_TYPE_F32;
     cp.offload_kqv = cp.op_offload = false;
     cp.flash_attn_type = LLAMA_FLASH_ATTN_TYPE_DISABLED;
+    if (embeddings) {
+        cp.embeddings = true;
+        cp.pooling_type = LLAMA_POOLING_TYPE_MEAN;
+    }
     struct llama_context * decoder = llama_init_from_model(model, cp);
 
     struct mtmd_context_params vp = mtmd_context_params_default();
@@ -65,6 +77,10 @@ int main(int argc, char ** argv) {
     if (mtmd_tokenize(media, chunks, &prompt, (const mtmd_bitmap * const *)bitmaps, media_count)) return 1;
     printf("{\"vocabulary_size\":%d,\"chunks\":[", vocab_size);
     const size_t count = mtmd_input_chunks_size(chunks);
+    struct llama_batch_ext * batch = embeddings ? llama_batch_ext_init(decoder) : NULL;
+    float ** projected = embeddings ? calloc(count, sizeof(*projected)) : NULL;
+    if (embeddings && (!batch || !projected)) return 1;
+    int32_t n_past = 0;
     for (size_t i = 0; i < count; ++i) {
         const mtmd_input_chunk * chunk = mtmd_input_chunks_get(chunks, i);
         if (i) putchar(',');
@@ -72,7 +88,10 @@ int main(int argc, char ** argv) {
             size_t n = 0;
             const llama_token * tokens = mtmd_input_chunk_get_tokens_text(chunk, &n);
             fputs("{\"tokens\":[", stdout);
-            for (size_t j = 0; j < n; ++j) printf("%s%d", j ? "," : "", tokens[j]);
+            for (size_t j = 0; j < n; ++j) {
+                printf("%s%d", j ? "," : "", tokens[j]);
+                if (embeddings && !set_embedding_position(batch, llama_batch_ext_add_token(batch, 0, tokens[j]), &n_past)) return 1;
+            }
             fputs("]}", stdout);
         } else {
             if (mtmd_encode_chunk(media, chunk)) return 1;
@@ -80,6 +99,15 @@ int main(int argc, char ** argv) {
             const size_t dim = llama_model_n_embd_inp(model);
             const float * values = mtmd_get_output_embd(media);
             if (!values) return 1;
+            if (embeddings) {
+                projected[i] = malloc(rows * dim * sizeof(float));
+                if (!projected[i]) return 1;
+                memcpy(projected[i], values, rows * dim * sizeof(float));
+                for (size_t j = 0; j < rows; ++j) {
+                    struct llama_embd row = { projected[i] + j * dim, 1, dim };
+                    if (!set_embedding_position(batch, llama_batch_ext_add_embd(batch, 0, row), &n_past)) return 1;
+                }
+            }
             printf("{\"rows\":%zu,\"width\":%zu,\"embedding\":[", rows, dim);
             for (size_t j = 0; j < rows * dim; ++j) {
                 if (!isfinite(values[j])) return 1;
@@ -88,15 +116,28 @@ int main(int argc, char ** argv) {
             fputs("]}", stdout);
         }
     }
-    int32_t n_past = 0;
-    if (mtmd_helper_eval_chunks(media, decoder, chunks, 0, 0, context, true, &n_past)) return 1;
+    if (embeddings) {
+        if (llama_process(decoder, LLAMA_PROCESS_TYPE_ENCODE, batch)) return 1;
+    } else if (mtmd_helper_eval_chunks(media, decoder, chunks, 0, 0, context, true, &n_past)) return 1;
     const struct llama_vocab * vocab = llama_model_get_vocab(model);
     fputs("],\"eog\":[", stdout);
     int eog_count = 0;
     for (int id = 0; id < vocab_size; ++id) {
         if (llama_vocab_is_eog(vocab, id)) printf("%s%d", eog_count++ ? "," : "", id);
     }
-    printf("],\"positions\":%d,\"frames\":[", n_past);
+    if (embeddings) {
+        const float * values = llama_get_embeddings_seq(decoder, 0);
+        const int dim = llama_model_n_embd_out(model);
+        if (!values) return 1;
+        printf("],\"positions\":%d,\"embedding\":[", n_past);
+        for (int j = 0; j < dim; ++j) {
+            if (!isfinite(values[j])) return 1;
+            printf("%s%.9g", j ? "," : "", values[j]);
+        }
+        llama_batch_ext_free(batch);
+        for (size_t i = 0; i < count; ++i) free(projected[i]);
+        free(projected);
+    } else printf("],\"positions\":%d,\"frames\":[", n_past);
     for (int step = 0; step < steps; ++step) {
         const float * logits = llama_get_logits_ith(decoder, -1);
         if (!logits) return 1;

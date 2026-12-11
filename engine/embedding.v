@@ -64,7 +64,7 @@ pub fn (mut model Model) embed(tokens []int, options EmbeddingOptions) ![][]f32 
 		return error('embedding tokens exceed the model context')
 	}
 	if model.config.bidirectional {
-		return model.embed_bidirectional(tokens, pooling, options)
+		return model.embed_bidirectional(tokens, [], pooling, options)
 	}
 	// CLS pooling uses the first causal token, independent of later context.
 	positions := if pooling == .cls { 1 } else { tokens.len }
@@ -96,6 +96,27 @@ pub fn (mut model Model) embed(tokens []int, options EmbeddingOptions) ![][]f32 
 		rows << row
 	}
 	return rows
+}
+
+// embed_image_prompt evaluates all image and text positions together before pooling.
+pub fn (mut model Model) embed_image_prompt(prompt ImagePrompt, options EmbeddingOptions) ![][]f32 {
+	if model.arch != 'gemma-embedding2' {
+		return error('image embeddings require an EmbeddingGemma 2 model')
+	}
+	data := prompt.data
+	if data.vocabulary != &model.tokenizer || data.positions.len == 0
+		|| data.positions.len > model.config.context {
+		return error('image prompt belongs to another model or exceeds its context capacity')
+	}
+	if options.normalization < -1 {
+		return error('embedding normalization must be -1 or greater')
+	}
+	pooling := model.embedding_pooling(options.pooling)!
+	mut projected := [][]f32{}
+	for chunk in data.chunks {
+		projected << chunk.embedding.rows
+	}
+	return model.embed_bidirectional(data.positions, projected, pooling, options)
 }
 
 fn normalize_embedding(mut row []f32, exponent int) {

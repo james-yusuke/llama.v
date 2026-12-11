@@ -23,3 +23,10 @@ fn test_qwen3vl_image_resize_respects_patch_alignment_and_pixel_bounds() {
 	assert qwen3vl_image_size(144, 80, 32, 8192, 4194304) == ImageGrid{ width: 128, height: 64 }
 	assert qwen3vl_image_size(8192, 4096, 32, 8192, 4194304) == ImageGrid{ width: 2880, height: 1440 }
 }
+
+fn test_gemma4_vision_size_aligns_patches_to_the_pooling_grid() {
+	assert gemma4_vision_image_size(32, 32, 48) == ImageGrid{ width: 432, height: 432 }
+	assert gemma4_vision_image_size(53, 31, 48) == ImageGrid{ width: 528, height: 336 }
+	assert gemma4_vision_image_size(503, 431, 48) == ImageGrid{ width: 480, height: 432 }
+	assert gemma4_vision_image_size(8192, 4096, 48) == ImageGrid{ width: 2256, height: 1104 }
+}

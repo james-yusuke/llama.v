@@ -60,6 +60,8 @@ fn (model &Model) prepare_media_prompt(prompt string, inputs []MediaEmbedding, l
 		tokens << model.tokenizer.encode_with_bos(fragment, limit - positions.len - tokens.len, i == 0)!
 		if i < inputs.len {
 			tokens << begin
+		} else if model.tokenizer.add_eos {
+			tokens << model.tokenizer.eos
 		}
 		if tokens.len > limit - positions.len {
 			return error('${kind} prompt exceeds the ${limit}-token context')

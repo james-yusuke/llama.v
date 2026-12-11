@@ -19,7 +19,7 @@ struct VisionConfig {
 	image_std  []f32
 }
 
-type ImageEncoder = Gemma3Vision | Qwen3VLVision
+type ImageEncoder = Gemma3Vision | Gemma4Vision | Qwen3VLVision
 
 // VisionProjector owns the weights and projection backend for an mmproj GGUF.
 @[heap; noinit]
@@ -103,10 +103,13 @@ fn read_vision_config(g &Gguf) !VisionConfig {
 fn read_image_normalization(g &Gguf) !([]f32, []f32) {
 	means := g.value[[]f32]('clip.vision.image_mean')!
 	stdev := g.value[[]f32]('clip.vision.image_std')!
+	if means.len != 3 || stdev.len != 3 {
+		return error('invalid vision image normalization')
+	}
 	for i, mean in means {
 		if math.is_nan(mean) || math.is_inf(mean, 0) || stdev[i] <= 0 || math.is_nan(stdev[i])
 			|| math.is_inf(stdev[i], 0) {
-			return error('invalid Gemma 3 vision image normalization')
+			return error('invalid vision image normalization')
 		}
 	}
 	return means, stdev
@@ -128,13 +131,16 @@ pub fn open_vision_projector(path string, options ModelOptions) !&VisionProjecto
 pub fn (mut model Model) open_image_projector(path string) !&VisionProjector {
 	model.lifecycle.lock()
 	defer { model.lifecycle.unlock() }
-	if model.closed || model.arch !in ['gemma3', 'qwen3vl'] {
-		return error('image prompts require an open Gemma 3 or Qwen3VL decoder')
+	if model.closed || model.arch !in ['gemma3', 'qwen3vl', 'gemma-embedding2'] {
+		return error('image prompts require an open image-capable model')
 	}
 	mut projector := open_vision_projector(path, model.lora_budget)!
 	encoder := projector.encoder
 	matches := match encoder {
 		Gemma3Vision { model.arch == 'gemma3' && encoder.config.output == model.config.dim }
+		Gemma4Vision {
+			model.arch == 'gemma-embedding2' && encoder.config.output == model.config.dim
+		}
 		Qwen3VLVision {
 			model.arch == 'qwen3vl' && encoder.config.output == model.config.dim
 				&& encoder.deepstack.len == model.config.qwen3vl.deepstack_layers
@@ -142,17 +148,34 @@ pub fn (mut model Model) open_image_projector(path string) !&VisionProjector {
 	}
 	if !matches {
 		projector.close()
-		return error('mmproj architecture, output width or DeepStack count does not match the decoder')
+		return error('mmproj architecture, output width or DeepStack count does not match the model')
 	}
 	return projector
 }
 
 fn load_vision_projector(g &Gguf, options ModelOptions) !VisionProjector {
-	g.check_weight_budget(options)!
-	encoder := if g.value[string]('clip.projector_type')! == 'qwen3vl_merger' {
-		ImageEncoder(load_qwen3vl_vision(g)!)
+	projector_type := if 'clip.vision.projector_type' in g.meta {
+		g.value[string]('clip.vision.projector_type')!
 	} else {
-		ImageEncoder(load_gemma3_vision(g)!)
+		g.value[string]('clip.projector_type')!
+	}
+	encoder := if projector_type == 'gemma4v' {
+		mut vision_tensors := map[string]TensorInfo{}
+		for name, tensor in g.tensors {
+			if !name.starts_with('a.') && !name.starts_with('mm.a.') {
+				vision_tensors[name] = tensor
+			}
+		}
+		vision := Gguf{ ...g, tensors: vision_tensors }
+		vision.check_weight_budget(options)!
+		ImageEncoder(load_gemma4_vision(&vision)!)
+	} else {
+		g.check_weight_budget(options)!
+		if projector_type == 'qwen3vl_merger' {
+			ImageEncoder(load_qwen3vl_vision(g)!)
+		} else {
+			ImageEncoder(load_gemma3_vision(g)!)
+		}
 	}
 	return VisionProjector{
 		encoder: encoder
@@ -229,6 +252,7 @@ pub fn (mut projector VisionProjector) encode(image RgbImage) !ImageEmbedding {
 	encoder := projector.encoder
 	return match encoder {
 		Gemma3Vision { encoder.encode(image, mut projector.backend) }
+		Gemma4Vision { encoder.encode(image, mut projector.backend) }
 		Qwen3VLVision { encoder.encode(image, mut projector.backend) }
 	}
 }

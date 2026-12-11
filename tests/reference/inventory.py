@@ -19,8 +19,8 @@ MODEL_EVIDENCE = {
     "gemma-embedding2": "[EmbeddingGemma 2 Q8_0 text](../tests/reference/embeddinggemma2.json), "
                         "[Symmetric local attention replay](../tests/reference/embeddinggemma2-swa4.json), "
                         "[605-token Apple CPU](../tests/reference/embeddinggemma2-long.json), "
-                        "[605-token Apple CPU with shortened window](../tests/reference/embeddinggemma2-swa4-long.json). "
-                        "Media encoders pending.",
+                        "[605-token Apple CPU with shortened window](../tests/reference/embeddinggemma2-swa4-long.json), "
+                        "[Image embeddings](../tests/reference/embeddinggemma2-vision.json). Audio and video pending.",
     "gemma2": "[Gemma 2 2B Instruct Q4_0](../tests/reference/gemma2-2b.json), "
               "[Gemma 2 local attention replay](../tests/reference/gemma2-2b-swa8.json)",
     "gemma3": "[Gemma 3 270M Q8_0](../tests/reference/gemma3-270m.json), "
@@ -64,7 +64,7 @@ WEIGHTS = {"F32", "F16", "BF16", "Q1_0", "Q2_0", "Q4_0", "Q4_1", "Q5_0", "Q5_1",
 AUXILIARY_TENSORS = {"Q8_1", "Q8_K", "I8", "I16", "I32", "I64", "F64"}
 VOCAB = {"SPM", "BPE"}
 PRETOKENIZERS = {"GPT2", "LLAMA3", "QWEN2", "QWEN35", "SMOLLM"}
-PROJECTORS = {"gemma3", "qwen3a", "qwen3vl_merger"}
+PROJECTORS = {"gemma3", "gemma4v", "qwen3a", "qwen3vl_merger"}
 BACKENDS = {"CPU", "CUDA", "METAL", "OpenCL", "Vulkan"}
 
 

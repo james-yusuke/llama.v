@@ -50,7 +50,7 @@ For Qwen3-family models, `--thinking` formats a plain question as a thinking tur
 
 ## Image prompts
 
-TinyGemma3 and Qwen3-VL-2B accept image prompts through `--mmproj` and `--image`. Repeat
+TinyGemma3, Qwen3-VL-2B and EmbeddingGemma 2 accept image prompts through `--mmproj` and `--image`. Repeat
 `--image` to supply multiple images and place one `<__media__>` marker
 per image in the prompt. With no markers, the CLI places the images before
 the text. Context size includes the projected image positions.
@@ -84,7 +84,8 @@ Pass them to `projector.encode` after `model.open_audio_projector`, then use
 
 `--embedding` prints JSON vectors for the input. `--pooling none` returns one vector per token. `mean`, `cls`, and `last` return one vector per input. The CLI uses L2 normalization by default. Use `--embd-normalize -1` for raw vectors. V callers can pass token IDs to `model.embed`.
 
-EmbeddingGemma 300M and EmbeddingGemma 2 support text embeddings through `--embedding` and `Model.embed`. Both use bidirectional attention and return a 768-dimensional vector with default mean pooling. [Downloads and examples](models/README.md#download-and-run)
+EmbeddingGemma 300M and EmbeddingGemma 2 support text embeddings through `--embedding` and `Model.embed`. Both use bidirectional attention and return a 768-dimensional vector with default mean pooling.
+EmbeddingGemma 2 can also embed images and surrounding text together. Use `--embedding --image FILE --mmproj FILE` or pass a prepared image prompt to `Model.embed_image_prompt`. [Downloads and examples](models/README.md#download-and-run)
 
 ## Speculative decoding
 

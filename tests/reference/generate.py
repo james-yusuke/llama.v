@@ -58,6 +58,11 @@ QWEN3VL_FILES = {
     "mmproj-Qwen3VL-2B-Instruct-Q8_0.gguf": "f9a68fabba69c3b81e153367b2c7521030b0fa8bb0de400c9599c8e6725f9c82",
     "91_cat.png": VISION_FILES["91_cat.png"],
 }
+EMBEDDING_GEMMA2_VISION_FILES = {
+    EMBEDDING_GEMMA2[0]: EMBEDDING_GEMMA2[1],
+    "mmproj-embeddinggemma-2-Q8_0.gguf": "0531309472a6bc6f4b146c3736eee7795ec9db1903c25490d3c937490cef6dd8",
+    "91_cat.png": VISION_FILES["91_cat.png"],
+}
 AUDIO_FILES = {
     "Qwen3-ASR-0.6B-Q8_0.gguf": "05c9e10cecb37f6fc0cac0e786195dba82f12c15021f0b8a09473dbf3b6f090d",
     "mmproj-Qwen3-ASR-0.6B-Q8_0.gguf": "3b5e371a03e7d14bc1b5a66f38ff3c5eec3a99b3f96deb72b3814da9adafb16d",
@@ -315,6 +320,29 @@ def write_vision_reference(probe, models, directory, parser):
     (HERE / "vision.json").write_text(json.dumps(payload, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
 
 
+def write_embeddinggemma2_vision_reference(probe, models, directory, parser):
+    for name, expected in EMBEDDING_GEMMA2_VISION_FILES.items():
+        if digest(models / name) != expected:
+            parser.error(f"unexpected SHA-256 for {models / name}")
+    model, projector, cat = EMBEDDING_GEMMA2_VISION_FILES
+    pattern = Path(directory) / "gemma4-pattern.ppm"
+    pattern.write_bytes(vision_test_image(53, 31))
+    cases = []
+    recorded = {}
+    for name, prompt, images in [
+        ("cat", "<__media__>", [models / cat]),
+        ("interleaved", "比較 <__media__> then <__media__> 終わり。", [pattern, models / cat]),
+    ]:
+        context = 256
+        result = json.loads(subprocess.check_output([probe, models / model, models / projector,
+                                                     prompt, str(context), "0", *images]))
+        save_projected_rows(result, f"embeddinggemma2-vision-{name}", recorded)
+        cases.append(dict(name=name, prompt=prompt, context=context, images=[image.name for image in images], **result))
+    payload = dict(reference=REFERENCE, sha256=EMBEDDING_GEMMA2_VISION_FILES, cases=cases)
+    (HERE / "embeddinggemma2-vision.json").write_text(json.dumps(payload, ensure_ascii=False, indent=2) + "\n",
+                                                        encoding="utf-8")
+
+
 def write_audio_reference(probe, models, directory, parser, variant):
     checksums = dict(AUDIO_FILES)
     converted = {"audio-adpcm": ADPCM_AUDIO_FILES, "audio-mp3": MP3_AUDIO_FILES,
@@ -414,7 +442,7 @@ def main():
                                                                       "iq1", "iq2", "iq3", "iq4", "compact-quants", "compact-model",
                                                                       "ternary-quants", "iq1-model", "iq2-model", "iq3-model",
                                                                       "auxiliary-tensors", "affine-quants",
-                                                                      "json-schema", "vision", "qwen3vl-vision", "audio",
+                                                                      "json-schema", "vision", "qwen3vl-vision", "embeddinggemma2-vision", "audio",
                                                                       "audio-resampled", "audio-adpcm", "audio-mp3",
                                                                       "audio-mpeg", "wav", "flac", "mp3", "mpeg"]
                         + list(CACHE_CASES),
@@ -436,7 +464,7 @@ def main():
             write_audio_decoder_references(args.checkout, directory, audio_formats)
         audio_cases = [name for name in ("audio", "audio-resampled", "audio-adpcm", "audio-mp3", "audio-mpeg")
                        if not args.case or name in args.case]
-        if audio_cases or not args.case or {"vision", "qwen3vl-vision"}.intersection(args.case):
+        if audio_cases or not args.case or {"vision", "qwen3vl-vision", "embeddinggemma2-vision"}.intersection(args.case):
             media_probe = Path(directory) / "media_probe"
             build_probe(args.checkout, libraries, "media_probe.c", media_probe,
                         link=("-I", args.checkout / "tools/mtmd", "-l", "mtmd"))
@@ -444,6 +472,8 @@ def main():
                 write_vision_reference(media_probe, args.vision_models or args.models, directory, parser)
             if not args.case or "qwen3vl-vision" in args.case:
                 write_qwen3vl_reference(media_probe, args.qwen3vl_models or args.models, directory, parser)
+            if not args.case or "embeddinggemma2-vision" in args.case:
+                write_embeddinggemma2_vision_reference(media_probe, args.models, directory, parser)
             for variant in audio_cases:
                 write_audio_reference(media_probe, args.audio_models or args.models, directory, parser, variant)
         quant_cases = [name for name in ["k-quants", "iq1", "iq2", "iq3", "iq4", "compact-quants",

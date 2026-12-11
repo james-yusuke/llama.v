@@ -335,8 +335,11 @@ fn parse_options(args []string) !Options {
 	if has_media != (opts.mmproj != '') {
 		return error('pair --mmproj with --image or --audio')
 	}
-	if has_media && (opts.embedding || opts.draft_model != '') {
-		return error('media prompts cannot use --embedding or a separate draft model')
+	if has_media && opts.draft_model != '' {
+		return error('media prompts cannot use a separate draft model')
+	}
+	if opts.audio.len > 0 && opts.embedding {
+		return error('audio prompts do not support --embedding yet')
 	}
 	if 'draft-simple' in opts.spec_types && opts.draft_model == '' {
 		return error('draft-simple requires --model-draft')
@@ -393,8 +396,15 @@ fn run(opts Options) ! {
 		&engine.ControlVector(unsafe { nil })
 	}
 	if opts.embedding {
-		tokens := model.tokenize(opts.prompt, context)!
-		rows := model.embed(tokens, engine.EmbeddingOptions{ ...opts.embed_options, loras: loras, control_vector: control_vector })!
+		embedding_options := engine.EmbeddingOptions{ ...opts.embed_options, loras: loras, control_vector: control_vector }
+		rows := if opts.images.len > 0 {
+			prompt := prepare_cli_image_prompt(mut model, opts.prompt, opts.mmproj, opts.images,
+				context)!
+			model.embed_image_prompt(prompt, embedding_options)!
+		} else {
+			tokens := model.tokenize(opts.prompt, context)!
+			model.embed(tokens, embedding_options)!
+		}
 		println(json2.encode(rows))
 		return
 	}

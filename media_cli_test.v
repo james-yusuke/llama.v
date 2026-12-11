@@ -36,6 +36,7 @@ struct MediaCase {
 	eog             []int
 	vocabulary_size int
 	frames          []MediaFrame
+	embedding       []f32
 }
 
 struct MediaReference {
@@ -53,6 +54,9 @@ fn test_image_flags_require_their_pair() ! {
 	opts := parse_options(['-m', 'gemma3.gguf', '--mmproj', 'mmproj.gguf', '--image', 'cat.png',
 		'--image', 'truck.png'])!
 	assert opts.images == ['cat.png', 'truck.png']
+	image_embedding := parse_options(['-m', 'embeddinggemma-2.gguf', '--embedding', '--mmproj',
+		'mmproj.gguf', '--image', 'cat.png'])!
+	assert image_embedding.embedding && image_embedding.images == ['cat.png']
 }
 
 fn vision_pattern(width int, height int) engine.RgbImage {
@@ -140,6 +144,75 @@ fn test_qwen3vl_images_match_pinned_reference() ! {
 		logit_tol:       2.7
 		last_token_tie:  0.5
 	})!
+}
+
+fn test_embeddinggemma2_images_match_pinned_reference() ! {
+	model_directory := os.getenv('LLAMA_V_EMBEDDING_GEMMA2_VISION_MODELS')
+	if model_directory == '' {
+		return
+	}
+	backend := engine.parse_backend(os.getenv_opt('LLAMA_V_EMBEDDING_GEMMA2_VISION_BACKEND') or { 'cpu' })!
+	references := os.join_path(@VMODROOT, 'tests', 'reference')
+	fixture := json2.decode[MediaReference](os.read_file(os.join_path(references,
+		'embeddinggemma2-vision.json'))!)!
+	assert fixture.reference == '1579b02545274244eb159d204218d8dfab37baf0'
+	for file, digest in fixture.sha256 {
+		assert digest_media_file(os.join_path(model_directory, file))! == digest
+	}
+	mut model := engine.open_model(os.join_path(model_directory, 'embeddinggemma-2-Q8_0.gguf'),
+		backend: backend
+	)!
+	defer { model.close() or { panic(err) } }
+	mut projector := model.open_image_projector(os.join_path(model_directory,
+		'mmproj-embeddinggemma-2-Q8_0.gguf'))!
+	defer { projector.close() }
+	mut images := map[string]engine.ImageEmbedding{}
+	for spec in fixture.cases {
+		mut project_error := f32(0)
+		mut prepared_images := []engine.ImageEmbedding{cap: spec.images.len}
+		for name in spec.images {
+			if name !in images {
+				image := if name == 'gemma4-pattern.ppm' {
+					vision_pattern(53, 31)
+				} else {
+					load_cli_image(os.join_path(model_directory, name))!
+				}
+				images[name] = projector.encode(image)!
+			}
+			prepared_images << images[name]
+		}
+		mut image_index := 0
+		mut reference_tokens := []int{}
+		for chunk in spec.chunks {
+			if chunk.rows == 0 {
+				reference_tokens << chunk.tokens
+			} else {
+				difference := compare_media_rows(references, prepared_images[image_index].rows(), chunk)!
+				project_error = math.max(project_error, difference.rms_ratio)
+				image_index++
+			}
+		}
+		prompt := model.prepare_image_prompt(spec.prompt, prepared_images, spec.context)!
+		assert prompt.tokens() == reference_tokens
+		assert prompt.position_count() == spec.positions && prompt.token_count() == spec.positions
+		assert_media_eog(mut model, spec)
+		if _ := model.prepare_image_prompt(spec.prompt, prepared_images, prompt.token_count() - 1) {
+			assert false, 'accepted an image prompt beyond its position limit'
+		}
+		actual := model.embed_image_prompt(prompt)!
+		assert actual.len == 1 && actual[0].len == 768 && spec.embedding.len == 768
+		mut error_squared := f64(0)
+		mut expected_squared := f64(0)
+		for i, expected in spec.embedding {
+			delta := f64(actual[0][i]) - expected
+			error_squared += delta * delta
+			expected_squared += f64(expected) * expected
+		}
+		pooled_error := math.sqrt(error_squared / expected_squared)
+		eprintln('${spec.name} ${backend}: projection relative L2 ${project_error}, pooled relative L2 ${pooled_error}')
+		assert project_error <= 0.10
+		assert pooled_error <= 0.05
+	}
 }
 
 fn check_image_reference(config ImageReferenceConfig) ! {

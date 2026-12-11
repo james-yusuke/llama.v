@@ -14,6 +14,7 @@ flowchart LR
     choose -->|"BitNet を試す"| bitnet["BitNet b1.58-large 700M"]
     choose -->|"質問への回答を生成"| chat["初代 Gemma 2B / Gemma 2 2B / Gemma 3 270M Instruct<br/>SmolLM2-135M-Instruct<br/>Qwen2.5-0.5B-Instruct<br/>Llama 3.2 1B Instruct<br/>Phi-3 Mini 4K / 128K Instruct"]
     choose -->|"文章の埋め込みを生成"| embedding["EmbeddingGemma 300M / EmbeddingGemma 2"]
+    choose -->|"画像と文章をまとめて埋め込む"| image_embedding["EmbeddingGemma 2 + mmproj"]
     choose -->|"コードの穴を埋める"| coder["Qwen2.5-Coder-0.5B"]
     choose -->|"画像付き推論を試す"| vision["TinyGemma3 + mmproj<br/>Qwen3-VL-2B + mmproj"]
     choose -->|"音声を文字起こし"| asr["Qwen3-ASR-0.6B + mmproj"]
@@ -54,6 +55,7 @@ flowchart LR
 | `gemma-3-270m-it-Q8_0.gguf` | Q8_0 | 291.5 MB |
 | `embeddinggemma-300M-Q8_0.gguf` | Q8_0 | 333.6 MB |
 | `embeddinggemma-2-Q8_0.gguf` | Q8_0 | 309.9 MB |
+| `mmproj-embeddinggemma-2-Q8_0.gguf` | Q8_0 / F32 | 554.8 MB |
 | `tinygemma3-Q8_0.gguf` | Q8_0 | 47.2 MB |
 | `mmproj-tinygemma3.gguf` | Q8_0 / F16 / F32 | 1.04 MB |
 | `Qwen3VL-2B-Instruct-Q4_K_M.gguf` | Q4_K_M | 1.11 GB |
@@ -230,7 +232,7 @@ L2 正規化済みの768次元ベクトルが JSON で1本返ります。検索�
 </details>
 
 <details>
-<summary>EmbeddingGemma 2 で文章の埋め込みを生成</summary>
+<summary>EmbeddingGemma 2 で文章や画像の埋め込みを生成</summary>
 
 ```bash
 revision=6ea3e3a309d12a4779cfda98b8c19800d2d5da71
@@ -242,7 +244,19 @@ printf '%s  %s\n' '2188ac1deca4b77dffefd603c2776a9d76d9d74ec01841392982ebb840b09
 ./llama-v -m "models/$file" --embedding -p '東京の電車'
 ```
 
-テキストエンコーダーは L2 正規化済みの768次元ベクトルを JSON で1本返します。 [モデルカード](https://huggingface.co/google/embeddinggemma-2)
+画像を使う場合は射影モデルも取得し、`--image` に手元の画像を指定します。
+
+```bash
+projector=mmproj-embeddinggemma-2-Q8_0.gguf
+curl -fL "https://huggingface.co/ggml-org/embeddinggemma-2-GGUF/resolve/$revision/$projector" \
+  -o "models/$projector" &&
+printf '%s  %s\n' '0531309472a6bc6f4b146c3736eee7795ec9db1903c25490d3c937490cef6dd8' "models/$projector" |
+  shasum -a 256 -c - &&
+./llama-v -m "models/$file" --embedding --mmproj "models/$projector" \
+  --image photo.png -c 1536 -p 'この写真'
+```
+
+CLI はデフォルトで L2 正規化済みの768次元ベクトルを JSON で1本返します。大きい画像には `-c` で長めのコンテキストを指定します。 [モデルカード](https://huggingface.co/google/embeddinggemma-2)
 
 </details>
 
@@ -558,7 +572,7 @@ curl -fL "https://huggingface.co/bartowski/DeepSeek-R1-Distill-Qwen-1.5B-GGUF/re
 - **Gemma 2 2B Instruct** の原本と GGUF は Gemma Terms of Use 表記です。配布元から GGUF を取得してローカルで実行します。 [原本](https://huggingface.co/google/gemma-2-2b-it) · [固定版 GGUF](https://huggingface.co/second-state/gemma-2-2b-it-GGUF/tree/b7d6a1a55228d89cc129757c687384b96781f97e) · [利用規約](https://gemma.ai/resources/terms/)
 - **Gemma 3 270M Instruct** には Gemma の利用規約が適用されます。GGUF は配布元から取得してローカルで使います。 [原本](https://huggingface.co/google/gemma-3-270m-it) · [GGUF の固定リビジョン](https://huggingface.co/ggml-org/gemma-3-270m-it-GGUF/blob/e7647be17ae1108f2f605ed061ca0608b171afff/gemma-3-270m-it-Q8_0.gguf) · [Gemma の利用規約](https://gemma.ai/resources/terms/)
 - **EmbeddingGemma 300M** には Gemma の利用規約が適用されます。配布元から固定版 GGUF を取得してローカルで実行します。 [原本](https://huggingface.co/google/embeddinggemma-300m) · [固定版 GGUF](https://huggingface.co/ggml-org/embeddinggemma-300M-GGUF/tree/0f741b5a6585bd53aeb15cd1372c56f2a0f65e12) · [利用規約](https://gemma.ai/resources/terms/)
-- **EmbeddingGemma 2** の原本と GGUF は Apache-2.0 表記です。 [原本](https://huggingface.co/google/embeddinggemma-2) · [固定版 GGUF](https://huggingface.co/ggml-org/embeddinggemma-2-GGUF/tree/6ea3e3a309d12a4779cfda98b8c19800d2d5da71)
+- **EmbeddingGemma 2** は、原本と、エンコーダー・射影モデルを含む GGUF の配布元で Apache-2.0 と表記されています。 [原本](https://huggingface.co/google/embeddinggemma-2) · [固定版 GGUF](https://huggingface.co/ggml-org/embeddinggemma-2-GGUF/tree/6ea3e3a309d12a4779cfda98b8c19800d2d5da71)
 - **TinyGemma3** のモデルと画像射影 GGUF は WTFPL 表記です。 [モデルカード](https://huggingface.co/ggml-org-dev/tinygemma3-GGUF)
 - **Qwen3-VL-2B Instruct** と画像射影 GGUF は Apache-2.0 表記です。 [固定 GGUF リリース](https://huggingface.co/Qwen/Qwen3-VL-2B-Instruct-GGUF/tree/52d6c8ffea26cc873ac5ad116f8631268d7eb503)
 - **Qwen3-ASR-0.6B** と音声射影 GGUF は Apache-2.0 表記です。テスト用 WAV はパブリックドメインのジョン・F・ケネディ大統領就任演説の抜粋です。 [固定 GGUF リリース](https://huggingface.co/ggml-org/Qwen3-ASR-0.6B-GGUF/tree/b98bf4381df3b400b929dcaff0dc83b6dafe221b) · [録音と権利表記](https://commons.wikimedia.org/wiki/File:JFK_inaugural_address.ogg)

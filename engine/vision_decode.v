@@ -24,11 +24,13 @@ pub fn (prompt &ImagePrompt) tokens() []int {
 pub fn (mut model Model) prepare_image_prompt(prompt string, images []ImageEmbedding, limit int) !ImagePrompt {
 	model.lifecycle.lock()
 	defer { model.lifecycle.unlock() }
-	if model.closed || model.arch !in ['gemma3', 'qwen3vl'] {
-		return error('image prompts require an open Gemma 3 or Qwen3VL decoder')
+	if model.closed || model.arch !in ['gemma3', 'qwen3vl', 'gemma-embedding2'] {
+		return error('image prompts require an open image-capable model')
 	}
 	begin, end := if model.arch == 'qwen3vl' {
 		'<|vision_start|>', '<|vision_end|>'
+	} else if model.arch == 'gemma-embedding2' {
+		'<|image>', '<image|>'
 	} else {
 		'<start_of_image>', '<end_of_image>'
 	}

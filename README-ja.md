@@ -50,7 +50,7 @@ Qwen3 系で `--thinking` を指定すると、`-p` の質問文から思考用�
 
 ## 画像付き入力
 
-TinyGemma3 と Qwen3-VL-2B では `--mmproj` と `--image` で画像を入力できます。
+TinyGemma3、Qwen3-VL-2B、EmbeddingGemma 2 では `--mmproj` と `--image` で画像を入力できます。
 複数の画像は `--image` を繰り返し、プロンプトに画像ごとの `<__media__>` を置きます。
 マーカーを省略すると画像が文章の前に入ります。画像から得られる位置もコンテキスト長に含まれます。
 [モデルの取得と実行](models/README-ja.md#取得と実行)
@@ -85,7 +85,8 @@ V API では `engine.decode_audio` でモノラル 16 kHz のサンプルを得�
 
 `--embedding` は入力の埋め込みベクトルを JSON で出力します。`--pooling none` はトークンごとに1本、`mean`、`cls`、`last` は入力全体で1本返します。CLI は既定で L2 正規化を適用します。元の値を得るには `--embd-normalize -1` を指定します。V API では `model.embed` にトークン ID を渡せます。
 
-EmbeddingGemma 300M と EmbeddingGemma 2 は、CLI の `--embedding` と V API の `Model.embed` でテキストの埋め込みを生成できます。どちらも双方向アテンションを使い、既定の平均プーリングで768次元のベクトルを返します。 [モデルの取得と実行例](models/README-ja.md#取得と実行)
+EmbeddingGemma 300M と EmbeddingGemma 2 は、CLI の `--embedding` と V API の `Model.embed` でテキストの埋め込みを生成できます。どちらも双方向アテンションを使い、既定の平均プーリングで768次元のベクトルを返します。
+EmbeddingGemma 2 では画像と文章をまとめて埋め込みにできます。CLI では `--embedding --image FILE --mmproj FILE` を指定し、V API では準備済みの画像プロンプトを `Model.embed_image_prompt` に渡します。 [モデルの取得と実行例](models/README-ja.md#取得と実行)
 
 ## 投機デコード
 

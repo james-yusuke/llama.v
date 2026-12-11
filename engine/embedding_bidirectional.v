@@ -43,7 +43,7 @@ fn symmetric_attention_bounds(position int, positions int, window int) (int, int
 	return math.max(0, position - radius), math.min(positions, position + radius + 1)
 }
 
-fn (mut model Model) embed_bidirectional(tokens []int, pooling EmbeddingPooling, options EmbeddingOptions) ![][]f32 {
+fn (mut model Model) embed_bidirectional(tokens []int, media_rows [][]f32, pooling EmbeddingPooling, options EmbeddingOptions) ![][]f32 {
 	c := model.config
 	positions := tokens.len
 	encoder := c.embedding_gemma2
@@ -70,11 +70,19 @@ fn (mut model Model) embed_bidirectional(tokens []int, pooling EmbeddingPooling,
 	mut selections := [][]LoraSelection{len: positions}
 	mut hidden := [][]f32{len: positions}
 	mut layer_inputs := [][]f32{len: if encoder.layer_width > 0 { positions } else { 0 }}
+	mut image_index := 0
 	for position, id in tokens {
 		backend.activate_loras(activations, position)
 		selections[position] = backend.loras
-		mut row := backend.embedding(model.embedding, id)!
-		float32.scal_unitary(c.gemma.embedding_scale, mut row)
+		row := if id >= 0 {
+			mut embedding := backend.embedding(model.embedding, id)!
+			float32.scal_unitary(c.gemma.embedding_scale, mut embedding)
+			embedding
+		} else {
+			embedding := media_rows[image_index].clone()
+			image_index++
+			embedding
+		}
 		hidden[position] = row
 		if encoder.layer_width > 0 {
 			layer_inputs[position] = model.gemma2_encoder.project_inputs(row, c, mut backend)!
