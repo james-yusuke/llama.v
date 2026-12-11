@@ -3,12 +3,16 @@ module engine
 import dl
 
 const cl_device_not_found = i32(-1)
+const cl_invalid_value = i32(-30)
 const cl_platform_not_found = i32(-1001)
 const cl_device_cpu = u64(1 << 1)
 const cl_device_gpu = u64(1 << 2)
 const cl_device_accelerator = u64(1 << 3)
+const cl_device_all = u64(0xffffffff)
+const cl_device_type = u32(0x1000)
 const cl_device_max_alloc_size = u32(0x1010)
 const cl_device_endian_little = u32(0x1026)
+const cl_device_available = u32(0x1027)
 const cl_device_name = u32(0x102b)
 const cl_context_platform = uint(0x1084)
 const cl_program_build_log = u32(0x1183)
@@ -59,6 +63,11 @@ struct OpenClApi {
 	release_program        ClRelease                @[required]
 	release_queue          ClRelease                @[required]
 	release_context        ClRelease                @[required]
+}
+
+struct OpenClDevice {
+	platform voidptr
+	device   voidptr
 }
 
 fn load_opencl_api() !OpenClApi {
@@ -134,21 +143,33 @@ fn (api &OpenClApi) select_device(require_gpu bool) !(voidptr, voidptr, u64) {
 	}
 	mut platforms := []voidptr{len: int(count), init: voidptr(0)}
 	check_opencl(api.get_platforms(count, &platforms[0], unsafe { nil }), 'enumerate platforms')!
-	// Prefer a GPU across all ICDs, even when the first platform is a CPU runtime.
-	types := if require_gpu {
-		[cl_device_gpu]
-	} else {
-		[cl_device_gpu, cl_device_accelerator, cl_device_cpu]
-	}
-	for kind in types {
-		for platform in platforms {
-			mut device := voidptr(0)
-			result := api.get_devices(platform, kind, 1, &device, unsafe { nil })
-			if result == cl_device_not_found {
+	mut candidates := map[u64]OpenClDevice{}
+	for platform in platforms {
+		for device in api.platform_devices(platform)! {
+			mut available := u32(0)
+			check_opencl(api.get_device_info(device, cl_device_available, sizeof(u32), &available,
+				unsafe { nil }), 'read device availability')!
+			if available == 0 {
 				continue
 			}
-			check_opencl(result, 'enumerate devices')!
-			return platform, device, kind
+			mut flags := u64(0)
+			check_opencl(api.get_device_info(device, cl_device_type, sizeof(u64), &flags,
+				unsafe { nil }), 'read device type')!
+			if flags & cl_device_gpu != 0 {
+				return platform, device, cl_device_gpu
+			}
+			for kind in [cl_device_accelerator, cl_device_cpu] {
+				if flags & kind != 0 && kind !in candidates {
+					candidates[kind] = OpenClDevice{platform, device}
+				}
+			}
+		}
+	}
+	if !require_gpu {
+		for kind in [cl_device_accelerator, cl_device_cpu] {
+			if candidate := candidates[kind] {
+				return candidate.platform, candidate.device, kind
+			}
 		}
 	}
 	return error(if require_gpu {
@@ -156,6 +177,39 @@ fn (api &OpenClApi) select_device(require_gpu bool) !(voidptr, voidptr, u64) {
 	} else {
 		'OpenCL device unavailable'
 	})
+}
+
+fn (api &OpenClApi) platform_devices(platform voidptr) ![]voidptr {
+	mut count := u32(0)
+	mut status := api.get_devices(platform, cl_device_all, 0, unsafe { nil }, &count)
+	if no_opencl_devices(status, count) {
+		return []voidptr{}
+	}
+	check_opencl(status, 'query device count')!
+	if count == 0 {
+		return []voidptr{}
+	}
+	if count > u32(max_int) {
+		return error('invalid OpenCL device count')
+	}
+	mut devices := []voidptr{len: int(count), init: voidptr(0)}
+	mut found := u32(0)
+	status = api.get_devices(platform, cl_device_all, count, &devices[0], &found)
+	if no_opencl_devices(status, found) {
+		return []voidptr{}
+	}
+	check_opencl(status, 'enumerate devices')!
+	return if found < count { devices[..int(found)] } else { devices }
+}
+
+fn no_opencl_devices(status i32, count u32) bool {
+	$if macos {
+		// The system runtime may return CL_INVALID_VALUE on a virtual host with no OpenCL device.
+		if status == cl_invalid_value && count == 0 {
+			return true
+		}
+	}
+	return status == cl_device_not_found
 }
 
 fn (api &OpenClApi) device_name(device voidptr) !string {
