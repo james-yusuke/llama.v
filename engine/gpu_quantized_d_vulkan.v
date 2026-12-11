@@ -131,7 +131,8 @@ fn (mut backend VulkanProjector) project_packed(weight &WeightMatrix, input &vtl
 		pipeline.update_buffer(0, buffer)!
 		pipeline.update_buffer(2, output.data.data)!
 		groups := (rows + packed_rows_per_group - 1) / packed_rows_per_group
-		vulkan.dispatch_sync(device, pipeline, u32(groups) * vulkan.workgroup_size_x, 1, 1)!
+		work_items := if q8_1 { u32(rows) } else { u32(groups) * vulkan.workgroup_size_x }
+		vulkan.dispatch_sync(device, pipeline, work_items, 1, 1)!
 		mut bytes := unsafe { voidptr(&result[start]).vbytes(rows * int(sizeof(f32))) }
 		output.data.data.store(mut bytes)!
 	}

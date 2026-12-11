@@ -273,6 +273,24 @@ fn test_affine_quants_against_pinned_ggml() ! {
 	})!
 }
 
+fn test_affine_projection_covers_multiple_workgroups() ! {
+	rows := 257
+	kind := WeightKind.q4_1
+	width := kind.block_elements()
+	stride := kind.block_bytes()
+	mut packed := []u8{len: rows * stride}
+	for row in 0 .. rows {
+		// Zero scale and a minimum of 1 or 2 make each row's result exact.
+		packed[row * stride + 3] = if row % 2 == 0 { u8(0x3c) } else { u8(0x40) }
+	}
+	weight := matrix_from_weights(packed, kind, rows, width)
+	mut handle := ProjectorHandle{ projector: projection_test_backend()! }
+	defer { handle.close() }
+	input := []f32{len: width, init: 1}
+	actual := handle.project_weight(weight, input)!
+	assert actual == []f32{len: rows, init: f32(width * (1 + index % 2))}
+}
+
 fn test_iq4_quants_against_pinned_ggml() {
 	check_quant_fixture('iq4', {
 		'iq4_nl': WeightKind.iq4_nl

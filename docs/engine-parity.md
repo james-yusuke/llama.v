@@ -881,6 +881,8 @@ Q8_1 reference rounding. The plain scale and the scaled activation sum each
 round independently to F16. The CPU computes an integer inner product and
 adds the weight minimum times the stored sum. Vulkan, CUDA, Metal, and
 OpenCL use the same integer inner products and independently rounded sums.
+The dedicated Vulkan kernel computes one row per invocation and accumulates
+blocks in order. The projection tests cover rows across multiple workgroups.
 [Pinned Q8_1 rounding](https://github.com/ggml-org/llama.cpp/blob/1579b02545274244eb159d204218d8dfab37baf0/ggml/src/ggml-quants.c#L299-L332) · [Affine tensor fixture](../tests/reference/affine-quants.json)
 
 The model replay uses Q4_1 and Q5_1 conversions of the bundled stories260K.
@@ -892,7 +894,7 @@ All prompt IDs, end-of-generation IDs, and eight greedy token IDs matched.
 | Apple M4 backend | Q4_1 maximum sampled logit error | Q5_1 maximum sampled logit error |
 | --- | ---: | ---: |
 | CPU | 0.082582 | 0.000002 |
-| Vulkan (MoltenVK) | 0.000004 | 0.000002 |
+| Vulkan (MoltenVK) | 0.000002 | 0.000002 |
 | Metal | 0.082582 | 0.000002 |
 | OpenCL | 0.082582 | 0.000002 |
 
