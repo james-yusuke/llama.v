@@ -31,8 +31,8 @@ const usage = 'Usage: llama-v -m MODEL.gguf [options]
       --grammar-root RULE Start rule (default: root)
       --grammar-trigger-token ID   Apply the grammar from this token
       --grammar-trigger-word TEXT  Apply the grammar from this literal text
-      --backend NAME    Use cpu (default), vulkan, cuda, or metal for matrix-vector products
-      --gpu             Use the first compiled GPU backend in the order Vulkan, CUDA, Metal
+      --backend NAME    Use cpu (default), vulkan, cuda, metal, or opencl for matrix-vector products
+      --gpu             Use the first compiled GPU backend in the order Vulkan, CUDA, Metal, OpenCL
       --model-draft PATH       Draft GGUF for speculative decoding
       --spec-type MODE         draft-simple, ngram-simple, ngram-map-k, ngram-map-k4v, ngram-mod, ngram-cache, or none
       --spec-draft-n-max N     Maximum draft tokens per verification (default: 3)

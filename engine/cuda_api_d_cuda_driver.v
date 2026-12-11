@@ -2,12 +2,6 @@ module engine
 
 import dl
 
-$if windows {
-	#include <windows.h>
-}
-
-fn C.LoadLibraryExW(&u16, voidptr, u32) voidptr
-
 // CUDA Driver API on 64-bit hosts. Device addresses are 64-bit integers,
 // while contexts, modules, functions and streams are opaque host handles.
 type CuInit = fn (u32) int
@@ -51,7 +45,7 @@ fn load_cuda_api() !CudaApi {
 	}
 	mut library := voidptr(0)
 	$if windows {
-		library = C.LoadLibraryExW('nvcuda.dll'.to_wide(), unsafe { nil }, C.LOAD_LIBRARY_SEARCH_SYSTEM32)
+		library = open_gpu_system_library('nvcuda.dll')
 	} $else $if linux {
 		library = dl.open('libcuda.so.1', dl.rtld_now | dl.rtld_local)
 	} $else {

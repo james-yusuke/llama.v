@@ -34,6 +34,9 @@ jobs:
           - runner: ubuntu-24.04
             target: linux-x86_64-vulkan
             backend: vulkan
+          - runner: ubuntu-24.04
+            target: linux-x86_64-opencl
+            backend: opencl
           - runner: macos-15
             target: macos-arm64-cpu
             backend: cpu
@@ -105,11 +108,11 @@ jobs:
 
       - name: Run tests in the Windows CUDA build
         if: matrix.backend == 'cuda'
-        run: v -prod -d cuda_driver test .
+        run: v -prod -d cuda_driver -d opencl test .
 
       - name: Run tests in the macOS Metal build
         if: matrix.backend == 'metal'
-        run: v -prod -d metal test .
+        run: v -prod -d metal -d opencl test .
 
       - name: Install Linux Vulkan SDK and Mesa driver
         if: matrix.target == 'linux-x86_64-vulkan'
@@ -125,6 +128,16 @@ jobs:
           test "${#lavapipe[@]}" -eq 1
           VK_DRIVER_FILES="${lavapipe[0]}" LLAMA_V_TEST_VULKAN=1 LLAMA_V_DRAFT_VULKAN=1 \
             v -prod -d vulkan -d vulkan_software_test test engine/projection_test.v engine/reference_test.v
+
+      - name: Install the OpenCL loader and PoCL CPU runtime
+        if: matrix.backend == 'opencl'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends ocl-icd-libopencl1 pocl-opencl-icd
+
+      - name: Test the OpenCL pipeline on PoCL
+        if: matrix.backend == 'opencl'
+        run: LLAMA_V_TEST_OPENCL=1 v -prod -d opencl test engine/projection_test.v engine/reference_test.v
 
       - name: Prepare macOS Vulkan dependencies
         if: matrix.target == 'macos-arm64-vulkan'
@@ -175,10 +188,12 @@ jobs:
               flags+=(-ldflags "-L$BUILD_TEMP/moltenvk -Wl,-rpath,@executable_path/lib")
             fi
           elif [[ "$BACKEND" == cuda ]]; then
-            flags+=(-d cuda_driver)
+            flags+=(-d cuda_driver -d opencl)
             executable=llama-v.exe
           elif [[ "$BACKEND" == metal ]]; then
-            flags+=(-d metal)
+            flags+=(-d metal -d opencl)
+          elif [[ "$BACKEND" == opencl ]]; then
+            flags+=(-d opencl)
           fi
           v "${flags[@]}" -o "$package/$executable" .
           tar -czf "dist/$name.tar.gz" -C "$BUILD_TEMP" "$name"
@@ -272,12 +287,24 @@ jobs:
           elif [[ "$BACKEND" == metal ]]; then
             if actual=$(./"$executable" --backend metal "${args[@]}" 2> metal.log); then
               test "$actual" = "$expected"
-              cd "$GITHUB_WORKSPACE"
-              LLAMA_V_TEST_METAL=1 v -prod -d metal test engine/projection_test.v engine/reference_test.v
+              (cd "$GITHUB_WORKSPACE" && LLAMA_V_TEST_METAL=1 \
+                v -prod -d metal test engine/projection_test.v engine/reference_test.v)
             else
               cat metal.log
               grep -Fxq 'llama-v: Metal device unavailable' metal.log
               printf '::notice::Metal inference requires an exposed Metal device\n'
+            fi
+          fi
+          if [[ "$BACKEND" == opencl || "$BACKEND" == metal || "$BACKEND" == cuda ]]; then
+            if actual=$(./"$executable" --backend opencl "${args[@]}" 2> opencl.log | tr -d '\r'); then
+              cat opencl.log
+              test "$actual" = "$expected"
+            elif [[ "$BACKEND" != opencl ]] &&
+              grep -Eq '^llama-v: OpenCL (runtime|platform|device) unavailable[[:space:]]*$' opencl.log; then
+              printf '::notice::OpenCL inference requires an exposed OpenCL device\n'
+            else
+              cat opencl.log
+              exit 1
             fi
           fi
 
@@ -310,7 +337,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
         run: |
-          for target in linux-x86_64-cpu linux-x86_64-vulkan macos-arm64-cpu macos-arm64-vulkan macos-arm64-metal windows-x86_64-cuda; do
+          for target in linux-x86_64-cpu linux-x86_64-vulkan linux-x86_64-opencl macos-arm64-cpu macos-arm64-vulkan macos-arm64-metal windows-x86_64-cuda; do
             test -s "llama-v-$target.tar.gz"
           done
           sha256sum -- llama-v-*.tar.gz > SHA256SUMS

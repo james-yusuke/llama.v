@@ -145,7 +145,7 @@ fn load_qwen_audio_projector(g &Gguf, options ModelOptions) !AudioProjector {
 		layers:          layers
 		post_norm:       post_norm
 		output:          output
-		backend:         ProjectorHandle{ round_q8_0_inputs: true, projector: new_projector(options.backend)! }
+		backend:         ProjectorHandle{ q8_activation_mode: .rounded, projector: new_projector(options.backend)! }
 	}
 }
 

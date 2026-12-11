@@ -2,7 +2,7 @@
 
 English · [日本語](README-ja.md)
 
-llama.v is a command-line tool written in V that generates text with small GGUF models, including Llama, Qwen, Gemma 3, GPT-2, and LFM2. It supports CPU, Vulkan, NVIDIA CUDA, and Apple Metal projections.
+llama.v is a command-line tool written in V that generates text with small GGUF models, including Llama, Qwen, Gemma 3, GPT-2, and LFM2. It supports CPU, Vulkan, NVIDIA CUDA, Apple Metal, and OpenCL projections.
 
 ## Run on CPU
 
@@ -123,7 +123,7 @@ V callers can load and combine files with `model.load_control_vectors`. Pass the
 
 ## Run on GPU
 
-Select a GPU explicitly with `--backend vulkan`, `--backend cuda`, or `--backend metal`. The `--gpu` shortcut selects the first compiled GPU backend in the order Vulkan, CUDA, Metal.
+Select a backend with `--backend vulkan`, `--backend cuda`, `--backend metal`, or `--backend opencl`. The `--gpu` shortcut selects the first compiled GPU backend in the order Vulkan, CUDA, Metal, OpenCL.
 
 ```mermaid
 flowchart TB
@@ -135,6 +135,7 @@ flowchart TB
     backend -->|"--backend vulkan"| vulkan["VTL tensors and VSL shader dispatch"]
     backend -->|"--backend cuda"| cuda["NVIDIA driver and embedded PTX"]
     backend -->|"--backend metal"| metal["Metal framework and embedded compute shader"]
+    backend -->|"--backend opencl"| opencl["OpenCL runtime and embedded kernels"]
 ```
 
 ### Metal on macOS
@@ -194,13 +195,25 @@ v -prod -cc msvc -d use_bundled_libgc -d cuda_driver -o llama-v.exe .
 
 On 64-bit Linux, build with `v -prod -d cuda_driver -o llama-v .` and pass `--backend cuda`. To test projections on a CUDA GPU, set `LLAMA_V_TEST_CUDA=1` and run `v -prod -d cuda_driver test .` with the same C compiler flags as the build.
 
+### OpenCL on Linux, macOS, and Windows
+
+OpenCL compiles the embedded projection kernels at runtime on a 64-bit system with an OpenCL C 1.2 device compiler. On Linux, install the OpenCL ICD loader (`ocl-icd-libopencl1` on Ubuntu) and an OpenCL driver for your device. macOS uses the system framework. On Windows, use a Visual Studio 2022 developer shell and a device driver that installs the system OpenCL loader. [OpenCL ICD loader](https://github.com/KhronosGroup/OpenCL-ICD-Loader)
+
+```sh
+v -prod -d opencl -o llama-v .
+./llama-v --backend opencl -m models/stories260K.gguf -p 'Once upon a time' -n 8
+LLAMA_V_TEST_OPENCL=1 v -prod -d opencl test engine/projection_test.v engine/reference_test.v
+```
+
+On Windows, use `v -prod -cc msvc -d use_bundled_libgc -d opencl -o llama-v.exe .`. Explicit `--backend opencl` searches for GPUs first, then accelerators, then CPU devices such as PoCL. `--gpu` requires a GPU when it selects OpenCL.
+
 ### Where VSL is used
 
-VTL provides tensor storage and dense Vulkan projections. The CPU path imports `vsl.blas` for dense matrix-vector projections (`sgemv`) and `vsl.float.float32` for vectorized attention, softmax, activation, and residual operations. The packed Vulkan path directly imports `vsl.vulkan` to allocate buffers and dispatch the GGUF projection shader. VSL is also a dependency of the pinned VTL release. The CUDA and Metal paths call their platform APIs directly and use VTL tensors for dense weights on the host. [CPU backend](engine/backend.v) · [Packed Vulkan implementation](engine/gpu_quantized_d_vulkan.v) · [Dependency lockfile](v.mod.lock)
+VTL provides tensor storage and dense Vulkan projections. The CPU path imports `vsl.blas` for dense matrix-vector projections (`sgemv`) and `vsl.float.float32` for vectorized attention, softmax, activation, and residual operations. The packed Vulkan path directly imports `vsl.vulkan` to allocate buffers and dispatch the GGUF projection shader. VSL is also a dependency of the pinned VTL release. The CUDA, Metal, and OpenCL paths call their platform APIs directly and use VTL tensors for dense weights on the host. [CPU backend](engine/backend.v) · [Packed Vulkan implementation](engine/gpu_quantized_d_vulkan.v) · [Dependency lockfile](v.mod.lock)
 
 ## CI and releases
 
-GitHub Actions runs on pull requests, pushes to `main`, and manual dispatches. It fetches dependencies from `v.mod.lock` and builds CPU and Vulkan packages for Linux x86-64, CPU, Vulkan, and Metal packages for Apple Silicon, and a CUDA package for Windows x86-64. Hosted runners extract each package and check CPU inference with `stories260K.gguf`. The Windows job checks CUDA backend selection and driver detection. The macOS Metal job checks device detection and runs GPU inference checks when a Metal device is available. [Workflow](.github/workflows/ci.yml)
+GitHub Actions runs on pull requests, pushes to `main` or `test/llama-cpp-v-port`, and manual dispatches. It builds CPU, Vulkan, and OpenCL packages for Linux x86-64, CPU, Vulkan, and Metal packages for Apple Silicon, and a CUDA package for Windows x86-64. The macOS Metal and Windows CUDA packages also include OpenCL. Each package is tested with `stories260K.gguf`, and the Linux OpenCL job also runs packed projections on the PoCL CPU device. [Workflow](.github/workflows/ci.yml)
 
 Pushing a version tag such as `v0.1.0` runs the same checks and publishes the archives and `SHA256SUMS` to GitHub Releases. The macOS Vulkan package includes MoltenVK. The Linux Vulkan package requires a Vulkan loader (`libvulkan1` on Ubuntu) and a GPU driver for `--gpu`. [GitHub Releases](https://github.com/james-yusuke/llama.v/releases)
 
@@ -217,7 +230,7 @@ Use `model.new_batch_context` to decode interleaved tokens from multiple sequenc
 `context.save_state` returns versioned bytes for the KV cache, recurrent state and last logits. Use `context.restore_state` with the same GGUF files and a context that can fit the saved prefix. `context.logits` retrieves the restored logits. [State round-trip example](engine_api_test.v)
 
 - Little-endian GGUF v2 and v3 with `llama`, `qwen2`, `qwen3`, `qwen3moe`, text-only `qwen35`, `qwen3vl` for Qwen3-VL and Qwen3-ASR, `gemma3`, `gpt2`, or dense causal `lfm2` layers. For a split model, pass the first `*-00001-of-*.gguf` file to `-m` and keep the remaining shards in the same directory. Qwen3.5 alternates gated full attention with Gated DeltaNet. The CPU updates its recurrent state, and the selected backend runs its projections.
-- F32, F16, BF16, Q4_0, Q4_1, Q5_0, Q5_1, Q8_0, Q2_K, Q3_K, Q4_K, Q5_K, Q6_K, IQ4_NL, and IQ4_XS weights. F16 and BF16 weights are expanded to F32. The CPU reads quantized matrices from the memory-mapped GGUF. Vulkan, CUDA, and Metal upload packed blocks and decode them during the matrix-vector product.
+- F32, F16, BF16, Q4_0, Q4_1, Q5_0, Q5_1, Q8_0, Q2_K, Q3_K, Q4_K, Q5_K, Q6_K, IQ4_NL, and IQ4_XS weights. F16 and BF16 weights are expanded to F32. The CPU reads quantized matrices from the memory-mapped GGUF. Vulkan, CUDA, Metal, and OpenCL upload packed blocks and decode them during the matrix-vector product.
 - The defaults are 12 GiB for the total mapped GGUF size, 768 MiB for decoded host weights, 12 GiB for GPU weights, and 128 MiB for the KV cache and recurrent state per context. Override them in MiB with `--model-budget-mib`, `--host-weight-budget-mib`, `--gpu-budget-mib`, and `--cache-budget-mib`, or set the byte limits in V `engine.ModelOptions`. Start Qwen3.5 with `-c 256` for short prompts.
 - Qwen3.5 0.8B, 2B, 4B, and 9B text models, Qwen3 0.6B, and DeepSeek-R1-Distill-Qwen 1.5B were tested on CPU and on Apple M4 with Vulkan. [Model downloads and examples](models/README.md)
 - CPU and Apple M4 GPU outputs were checked against llama.cpp for `stories260K`, four variants of `stories15M`, and Q8_0 builds of `stories42M`, `SmolLM2-135M`, and `SmolLM2-135M-Instruct`.

@@ -2,7 +2,7 @@
 
 [English](README.md) · 日本語
 
-Llama、Qwen、Gemma 3、GPT-2、LFM2 などの小型 GGUF モデルで文章を生成する V 言語の CLI です。CPU、Vulkan、NVIDIA CUDA、Apple Metal で線形射影を実行できます。
+Llama、Qwen、Gemma 3、GPT-2、LFM2 などの小型 GGUF モデルで文章を生成する V 言語の CLI です。CPU、Vulkan、NVIDIA CUDA、Apple Metal、OpenCL で線形射影を実行できます。
 
 ## CPU で実行
 
@@ -123,7 +123,7 @@ V API では `model.load_control_vectors` で読み込みと合成を行い、�
 
 ## GPU で実行
 
-GPU バックエンドは `--backend vulkan`、`--backend cuda`、`--backend metal` で指定できます。`--gpu` は Vulkan、CUDA、Metal の順で、ビルドに含まれる最初の GPU バックエンドを選びます。
+バックエンドは `--backend vulkan`、`--backend cuda`、`--backend metal`、`--backend opencl` で指定できます。`--gpu` は Vulkan、CUDA、Metal、OpenCL の順で、ビルドに含まれる最初の GPU バックエンドを選びます。
 
 ```mermaid
 flowchart TB
@@ -135,6 +135,7 @@ flowchart TB
     backend -->|"--backend vulkan"| vulkan["VTL テンソルと VSL のシェーダー実行"]
     backend -->|"--backend cuda"| cuda["NVIDIA ドライバーと組み込み PTX"]
     backend -->|"--backend metal"| metal["Metal フレームワークと組み込みシェーダー"]
+    backend -->|"--backend opencl"| opencl["OpenCL ランタイムと組み込みカーネル"]
 ```
 
 ### macOS の Metal
@@ -194,13 +195,25 @@ v -prod -cc msvc -d use_bundled_libgc -d cuda_driver -o llama-v.exe .
 
 64ビット Linux では `v -prod -d cuda_driver -o llama-v .` でビルドし、同じ `--backend cuda` を指定します。実 GPU で射影をテストするには、環境変数 `LLAMA_V_TEST_CUDA=1` を設定して `v -prod -d cuda_driver test .` を実行します。C コンパイラの指定はビルド時と同じものを使います。
 
+### Linux・macOS・Windows の OpenCL
+
+OpenCL C 1.2 対応のデバイスコンパイラがある 64 ビット環境で、組み込みの射影カーネルを実行時にコンパイルします。Linux では OpenCL ICD ローダー（Ubuntu では `ocl-icd-libopencl1`）とデバイス用ドライバーを用意します。macOS は標準フレームワークを使います。Windows では Visual Studio 2022 の開発者シェルを使い、システムの OpenCL ローダーを含むデバイスドライバーを用意します。 [OpenCL ICD ローダー](https://github.com/KhronosGroup/OpenCL-ICD-Loader)
+
+```sh
+v -prod -d opencl -o llama-v .
+./llama-v --backend opencl -m models/stories260K.gguf -p 'Once upon a time' -n 8
+LLAMA_V_TEST_OPENCL=1 v -prod -d opencl test engine/projection_test.v engine/reference_test.v
+```
+
+Windows では `v -prod -cc msvc -d use_bundled_libgc -d opencl -o llama-v.exe .` でビルドします。`--backend opencl` は GPU、アクセラレーター、PoCL などの CPU デバイスの順で探します。`--gpu` で OpenCL が選ばれた場合は GPU が必要です。
+
 ### VSL を使っている箇所
 
-VTL はテンソルの保持と Vulkan の密行列射影を担当します。CPU パスは密行列射影（`sgemv`）に `vsl.blas`、アテンション・softmax・活性化・残差加算のベクトル化演算に `vsl.float.float32` を直接インポートします。`vsl.vulkan` は Vulkan の量子化射影でバッファーの確保と GGUF 用シェーダーの実行に使います。VSL は固定している VTL の依存ライブラリでもあります。CUDA と Metal はホスト側で VTL のテンソルを使い、GPU は各プラットフォームの API から直接操作します。 [CPU バックエンド](engine/backend.v) · [Vulkan の量子化実装](engine/gpu_quantized_d_vulkan.v) · [依存関係のロックファイル](v.mod.lock)
+VTL はテンソルの保持と Vulkan の密行列射影を担当します。CPU パスは密行列射影（`sgemv`）に `vsl.blas`、アテンション・softmax・活性化・残差加算のベクトル化演算に `vsl.float.float32` を直接インポートします。`vsl.vulkan` は Vulkan の量子化射影でバッファーの確保と GGUF 用シェーダーの実行に使います。VSL は固定している VTL の依存ライブラリでもあります。CUDA、Metal、OpenCL はホスト側で VTL のテンソルを使い、各プラットフォームの API を直接呼び出します。 [CPU バックエンド](engine/backend.v) · [Vulkan の量子化実装](engine/gpu_quantized_d_vulkan.v) · [依存関係のロックファイル](v.mod.lock)
 
 ## CI とリリース
 
-GitHub Actions はプルリクエスト、`main` への push、手動実行で動きます。`v.mod.lock` から依存関係を取得し、Linux x86-64 の CPU 版・Vulkan 版、Apple Silicon Mac の CPU 版・Vulkan 版・Metal 版、Windows x86-64 の CUDA 版をビルドします。各パッケージを展開し、同梱の `stories260K.gguf` で CPU 推論を確認します。Windows では CUDA の選択とドライバーの検出も確認します。macOS の Metal ジョブでは、デバイスの検出を確認し、利用可能な場合は GPU 推論も検証します。 [ワークフロー](.github/workflows/ci.yml)
+GitHub Actions はプルリクエスト、`main` または `test/llama-cpp-v-port` への push、手動実行で動きます。Linux x86-64 の CPU 版・Vulkan 版・OpenCL 版、Apple Silicon Mac の CPU 版・Vulkan 版・Metal 版、Windows x86-64 の CUDA 版をビルドします。macOS の Metal 版と Windows の CUDA 版には OpenCL も含まれます。各パッケージは同梱の `stories260K.gguf` で検証し、Linux の OpenCL ジョブは PoCL の CPU デバイスで量子化射影も実行します。 [ワークフロー](.github/workflows/ci.yml)
 
 `v0.1.0` などのバージョンタグを push すると、同じ検証を通過したアーカイブと `SHA256SUMS` が GitHub Releases に公開されます。macOS の Vulkan 版には MoltenVK が付属します。Linux の Vulkan 版には Vulkan ローダー（Ubuntu では `libvulkan1`）が必要で、`--gpu` で実行するには GPU 用ドライバーも必要です。 [GitHub Releases](https://github.com/james-yusuke/llama.v/releases)
 
@@ -217,7 +230,7 @@ CLI は V の `engine` モジュールを経由します。`engine.open_model` �
 `context.save_state` で KV キャッシュ、再帰状態、直近のロジットをバイト列として保存できます。同じ GGUF を開き、保存済みトークン列が入るコンテキストに `context.restore_state` で復元します。直近のロジットは `context.logits` で取得できます。 [状態の保存と復元の使用例](engine_api_test.v)
 
 - リトルエンディアンの GGUF v2 と v3 に対応します。対象は `llama`、`qwen2`、`qwen3`、`qwen3moe`、テキスト推論用の `qwen35`、Qwen3-VL と Qwen3-ASR の `qwen3vl`、`gemma3`、`gpt2`、および因果推論用の密モデル `lfm2` です。分割モデルは同じディレクトリに全ファイルを置き、先頭の `*-00001-of-*.gguf` を `-m` に指定します。Qwen3.5 はゲート付き全区間アテンションと Gated DeltaNet を組み合わせます。再帰状態は CPU で更新し、射影は選択したバックエンドで計算します。
-- 重み形式は F32、F16、BF16、Q4_0、Q4_1、Q5_0、Q5_1、Q8_0、Q2_K、Q3_K、Q4_K、Q5_K、Q6_K、IQ4_NL、IQ4_XS です。F16 と BF16 の重みは F32 に展開します。CPU は量子化行列をメモリマップした GGUF から読み取ります。Vulkan、CUDA、Metal は圧縮したブロックを転送し、行列とベクトルの積を計算しながら展開します。
+- 重み形式は F32、F16、BF16、Q4_0、Q4_1、Q5_0、Q5_1、Q8_0、Q2_K、Q3_K、Q4_K、Q5_K、Q6_K、IQ4_NL、IQ4_XS です。F16 と BF16 の重みは F32 に展開します。CPU は量子化行列をメモリマップした GGUF から読み取ります。Vulkan、CUDA、Metal、OpenCL は圧縮したブロックを転送し、行列とベクトルの積を計算しながら展開します。
 - 既定の上限は、GGUF 全体で 12 GiB、ホストで展開する重みで 768 MiB、GPU 重みで 12 GiB、コンテキストごとの KV キャッシュと再帰状態で 128 MiB です。CLI の `--model-budget-mib`、`--host-weight-budget-mib`、`--gpu-budget-mib`、`--cache-budget-mib` で MiB 単位、V の `engine.ModelOptions` でバイト単位の上限を指定できます。Qwen3.5 を短いプロンプトで試す場合は `-c 256` を指定できます。
 - Qwen3.5 の 0.8B、2B、4B、9B、Qwen3 0.6B、DeepSeek-R1-Distill-Qwen 1.5B は、CPU と Apple M4 の Vulkan で動作確認済みです。 [モデル一覧](models/README-ja.md)
 - `stories260K`、`stories15M` の 4 形式、`stories42M`・`SmolLM2-135M`・`SmolLM2-135M-Instruct` の Q8_0 で、CPU と Apple M4 GPU の生成出力を llama.cpp と照合しました。

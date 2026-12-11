@@ -25,6 +25,7 @@ fn test_select_projection_backend() ! {
 	assert parse_options(['-m', 'model.gguf', '--gpu'])!.engine.backend == .gpu
 	assert parse_options(['-m', 'model.gguf', '--backend', 'vulkan'])!.engine.backend == .vulkan
 	assert parse_options(['-m', 'model.gguf', '--gpu', '--backend', 'cuda'])!.engine.backend == .cuda
+	assert parse_options(['-m', 'model.gguf', '--backend', 'opencl'])!.engine.backend == .opencl
 }
 
 fn test_parse_sampler_stages_and_controls() ! {

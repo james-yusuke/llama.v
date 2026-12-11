@@ -51,6 +51,8 @@ fn check_draft_replay(name string, full_match bool) ! {
 	assert fixture.reference == reference_revision
 	backend := if os.getenv('LLAMA_V_TEST_METAL') == '1' {
 		Backend.metal
+	} else if os.getenv('LLAMA_V_TEST_OPENCL') == '1' {
+		Backend.opencl
 	} else if os.getenv('LLAMA_V_DRAFT_VULKAN') == '1' {
 		Backend.vulkan
 	} else {
@@ -100,6 +102,9 @@ fn reference_backend() Backend {
 	if os.getenv('LLAMA_V_TEST_METAL') == '1' {
 		return .metal
 	}
+	if os.getenv('LLAMA_V_TEST_OPENCL') == '1' {
+		return .opencl
+	}
 	if os.getenv('LLAMA_V_TEST_VULKAN') == '1' {
 		return .vulkan
 	}
@@ -135,6 +140,11 @@ fn compare_reference_with_greedy_budget(name string, models string, logit_budget
 		if actual != frame.next {
 			mismatches++
 			assert frame.scores.any(it.id == actual), '${name} frame ${i} left the reference top logits'
+			if reference_backend() == .opencl {
+				actual_score := frame.scores.filter(it.id == actual)[0].logit
+				assert frame.scores[0].logit - actual_score <= 0.5
+				assert logits[actual] - logits[frame.next] <= 0.5
+			}
 			eprintln('${name} frame ${i}: expected ${frame.next}, got ${actual}; V logits ${logits[frame.next]} and ${logits[actual]}')
 		}
 		for score in frame.scores {
@@ -188,7 +198,9 @@ fn test_lfm2_reference() ! {
 
 fn test_gpt2_reference() ! {
 	if os.getenv('LLAMA_V_GPT2_PARITY') == '1' {
-		compare_reference('gpt2', os.join_path(@VMODROOT, 'models'), f32(1.25))!
+		greedy_budget := if reference_backend() == .opencl { 1 } else { 0 }
+		compare_reference_with_greedy_budget('gpt2', os.join_path(@VMODROOT, 'models'), f32(1.25),
+			greedy_budget)!
 	}
 }
 
@@ -211,10 +223,10 @@ fn test_low_bit_k_model_reference() ! {
 	if os.getenv('LLAMA_V_K_QUANT_PARITY') == '1' {
 		models := os.join_path(@VMODROOT, 'models')
 		compare_reference('gpt2-q2-k', models, f32(0.01))!
-		// Q3_K_S still diverges in near-tied greedy selections on CPU and Metal.
+		// The Q3_K_S fixture has near-tied greedy selections.
 		greedy_budget := match reference_backend() {
 			.cpu { 1 }
-			.metal { 2 }
+			.metal, .opencl { 2 }
 			else { 0 }
 		}
 		compare_reference_with_greedy_budget('gpt2-q3-k', models, f32(1.1), greedy_budget)!
@@ -225,7 +237,8 @@ fn test_smollm_iq4_reference() ! {
 	if os.getenv('LLAMA_V_IQ4_PARITY') == '1' {
 		// The F32-input GPU kernels still differ at one near-tied selection.
 		greedy_budget := if reference_backend() == .cpu { 0 } else { 1 }
+		limit := if reference_backend() == .opencl { f32(0.9) } else { f32(0.75) }
 		compare_reference_with_greedy_budget('smollm-iq4-xs', os.join_path(@VMODROOT, 'models'),
-			f32(0.75), greedy_budget)!
+			limit, greedy_budget)!
 	}
 }

@@ -9,9 +9,15 @@ mut:
 	close()
 }
 
+enum Q8ActivationMode {
+	unrounded
+	rounded
+	opencl_integer
+}
+
 @[heap]
 struct ProjectorHandle {
-	round_q8_0_inputs bool
+	q8_activation_mode Q8ActivationMode
 mut:
 	loras          []LoraSelection
 	control_vector &ControlVector = unsafe { nil }
@@ -22,10 +28,17 @@ fn (model &Model) new_projector_handle(options ContextOptions) !&ProjectorHandle
 	loras := model.resolve_loras(options.loras)!
 	model.validate_control_vector(options.control_vector)!
 	return &ProjectorHandle{
-		round_q8_0_inputs: model.config.gemma3.embedding_scale > 0 || model.arch == 'qwen3vl'
-		projector:         new_projector(model.options.backend)!
-		loras:             loras
-		control_vector:    options.control_vector
+		q8_activation_mode: if model.config.gemma3.embedding_scale > 0 {
+			.opencl_integer
+		} else if model.arch == 'qwen3vl' {
+			// Keep reconstructed GPU activations for the pinned Qwen3-VL image replay.
+			.rounded
+		} else {
+			.unrounded
+		}
+		projector:          new_projector(model.options.backend)!
+		loras:              loras
+		control_vector:     options.control_vector
 	}
 }
 
@@ -47,11 +60,18 @@ fn (mut handle ProjectorHandle) project(weight &WeightMatrix, input []f32) ![]f3
 }
 
 fn (mut handle ProjectorHandle) project_weight(weight &WeightMatrix, input []f32) ![]f32 {
-	if handle.round_q8_0_inputs && weight.kind == .q8_0 {
+	if handle.q8_activation_mode != .unrounded && weight.kind == .q8_0 {
 		weight.check_input(input)!
 		if quantized := quantize_q8_0_activations(input) {
 			if handle.projector is CpuProjector {
 				return project_q8_0_integer(weight, quantized)
+			}
+			$if opencl ? {
+				if handle.q8_activation_mode == .opencl_integer {
+					if mut handle.projector is OpenClProjector {
+						return handle.projector.project_q8_0(weight, quantized)
+					}
+				}
 			}
 			return handle.projector.project(weight, expand_q8_activations(quantized, quant_block_size))
 		}
@@ -103,6 +123,7 @@ pub enum Backend {
 	vulkan
 	cuda
 	metal
+	opencl
 }
 
 pub fn parse_backend(value string) !Backend {
@@ -111,7 +132,8 @@ pub fn parse_backend(value string) !Backend {
 		'vulkan' { .vulkan }
 		'cuda' { .cuda }
 		'metal' { .metal }
-		else { error('--backend must be cpu, vulkan, cuda, or metal') }
+		'opencl' { .opencl }
+		else { error('--backend must be cpu, vulkan, cuda, metal, or opencl') }
 	}
 }
 
@@ -120,6 +142,7 @@ fn new_projector(backend Backend) !Projector {
 		.cpu { return CpuProjector{} }
 		.vulkan { return new_vulkan_projector() }
 		.cuda { return new_cuda_projector() }
+		.opencl { return new_opencl_projector(false) }
 		.metal {
 			$if macos && metal ? {
 				return new_metal_projector()
@@ -134,8 +157,10 @@ fn new_projector(backend Backend) !Projector {
 				return new_cuda_projector()
 			} $else $if macos && metal ? {
 				return new_metal_projector()
+			} $else $if opencl ? {
+				return new_opencl_projector(true)
 			} $else {
-				return error('--gpu requires a build with -d vulkan, -d cuda_driver, or -d metal')
+				return error('--gpu requires a build with -d vulkan, -d cuda_driver, -d metal, or -d opencl')
 			}
 		}
 	}

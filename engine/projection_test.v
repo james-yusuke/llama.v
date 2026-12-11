@@ -16,6 +16,9 @@ fn projection_test_backend() !Projector {
 	if os.getenv('LLAMA_V_TEST_METAL') == '1' {
 		return new_projector(.metal)
 	}
+	if os.getenv('LLAMA_V_TEST_OPENCL') == '1' {
+		return new_projector(.opencl)
+	}
 	$if vulkan ? {
 		return new_projector(.vulkan)
 	}
@@ -35,18 +38,64 @@ fn test_projection_matches_known_product() ! {
 	assert second == [f32(-2), -2]
 }
 
-fn test_bf16_matrix_projects_as_f32() ! {
-	mut data := []u8{}
-	for bits in [u16(0x3fc0), 0xc000, 0x3f00, 0x4080] {
-		data << binary.little_endian_get_u16(bits)
-	}
-	weight := matrix_from_weights(data, .bf16, 2, 2)
-	assert weight.row(0) == [f32(1.5), -2]
-	assert weight.row(1) == [f32(0.5), 4]
+fn test_f16_and_bf16_matrices_project_as_f32() ! {
 	mut backend := projection_test_backend()!
 	defer { backend.close() }
-	actual := backend.project(weight, [f32(2), 3])!
-	assert actual == [f32(-3), 13]
+	for kind in [WeightKind.fp16, .bf16] {
+		words := if kind == .fp16 {
+			[u16(0x3e00), 0xc000, 0x3800, 0x4400]
+		} else {
+			[u16(0x3fc0), 0xc000, 0x3f00, 0x4080]
+		}
+		mut data := []u8{cap: 8}
+		for bits in words {
+			data << binary.little_endian_get_u16(bits)
+		}
+		weight := matrix_from_weights(data, kind, 2, 2)
+		assert weight.row(0) == [f32(1.5), -2]
+		assert weight.row(1) == [f32(0.5), 4]
+		actual := backend.project(weight, [f32(2), 3])!
+		assert actual == [f32(-3), 13]
+	}
+}
+
+fn test_packed_projection_preserves_binary16_subnormal_scales() ! {
+	mut backend := projection_test_backend()!
+	defer { backend.close() }
+	mut bytes := []u8{len: q8_block_bytes}
+	bytes[0] = 1
+	bytes[2] = 1
+	weight := matrix_from_weights(bytes, .q8_0, 1, quant_block_size)
+	mut input := []f32{len: quant_block_size}
+	input[0] = 1
+	actual := backend.project(weight, input)!
+	assert actual == [f32(1.0 / 16777216.0)]
+}
+
+fn test_q8_integer_projection_matches_cpu_block_accumulation() ! {
+	rows := 2
+	blocks := 65
+	cols := blocks * quant_block_size
+	mut bytes := []u8{cap: rows * blocks * q8_block_bytes}
+	for block in 0 .. rows * blocks {
+		bytes << binary.little_endian_get_u16(float_to_half(f32(block % 7 + 1) / 64))
+		for lane in 0 .. quant_block_size {
+			bytes << u8(i8((block * 19 + lane * 11) % 187 - 93))
+		}
+	}
+	weight := matrix_from_weights(bytes, .q8_0, rows, cols)
+	input := []f32{len: cols, init: f32((index * 49) % 137 - 68) / 89}
+	quantized := quantize_q8_0_activations(input) or { panic('invalid Q8_0 test activations') }
+	expected := project_q8_0_integer(weight, quantized)!
+	mut handle := ProjectorHandle{
+		q8_activation_mode: .opencl_integer
+		projector:          projection_test_backend()!
+	}
+	defer { handle.close() }
+	actual := handle.project_weight(weight, input)!
+	for row in 0 .. rows {
+		assert math.abs(actual[row] - expected[row]) <= 0.0001
+	}
 }
 
 fn test_packed_projections_match_f32() ! {

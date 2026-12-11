@@ -156,7 +156,7 @@ fn load_vision_projector(g &Gguf, options ModelOptions) !VisionProjector {
 	}
 	return VisionProjector{
 		encoder: encoder
-		backend: ProjectorHandle{ round_q8_0_inputs: true, projector: new_projector(options.backend)! }
+		backend: ProjectorHandle{ q8_activation_mode: .rounded, projector: new_projector(options.backend)! }
 	}
 }
 

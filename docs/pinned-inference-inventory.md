@@ -165,15 +165,15 @@ V coverage recorded for 3 of 99 entries. [Pinned registry](https://github.com/gg
 
 ## Backends
 
-V coverage recorded for 4 of 19 entries. [Pinned registry](https://github.com/ggml-org/llama.cpp/blob/1579b02545274244eb159d204218d8dfab37baf0/ggml/src/CMakeLists.txt)
+V coverage recorded for 5 of 19 entries. [Pinned registry](https://github.com/ggml-org/llama.cpp/blob/1579b02545274244eb159d204218d8dfab37baf0/ggml/src/CMakeLists.txt)
 
-`CPU`, `CUDA`, `METAL`, `Vulkan`
+`CPU`, `CUDA`, `METAL`, `OpenCL`, `Vulkan`
 
 <details>
-<summary>Remaining entries (15)</summary>
+<summary>Remaining entries (14)</summary>
 
-`BLAS`, `CANN`, `ET`, `Hexagon`, `HIP`, `HRX`, `MUSA`, `OpenCL`
+`BLAS`, `CANN`, `ET`, `Hexagon`, `HIP`, `HRX`, `MUSA`, `OPENVINO`
 
-`OPENVINO`, `RPC`, `SYCL`, `VirtGPU`, `WebGPU`, `zDNN`, `ZenDNN`
+`RPC`, `SYCL`, `VirtGPU`, `WebGPU`, `zDNN`, `ZenDNN`
 
 </details>

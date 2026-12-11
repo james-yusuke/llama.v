@@ -15,6 +15,7 @@ fn C.sel_registerName(&char) voidptr
 fn C.objc_msgSend()
 
 const metal_shader = $embed_file('../shaders/metal_matvec.metal')
+const metal_gguf_matvec = $embed_file('../shaders/gguf_matvec.h')
 
 // Objective-C message sends must use the method's actual ABI signature.
 type MetalGetObject = fn (voidptr, voidptr) voidptr
@@ -122,11 +123,11 @@ fn new_metal_projector() !Projector {
 			metal_send(device, c'release')
 		}
 	}
-	source := metal_string(metal_shader.to_string())
+	source := metal_shader.to_string().replace('#include "gguf_matvec.h"', metal_gguf_matvec.to_string())
 	new_library := unsafe { MetalNewLibrary(voidptr(C.objc_msgSend)) }
 	mut reason := voidptr(0)
 	library := new_library(device, C.sel_registerName(c'newLibraryWithSource:options:error:'),
-		source, voidptr(0), &reason)
+		metal_string(source), voidptr(0), &reason)
 	if isnil(library) {
 		return metal_error('compile projection shader', reason)
 	}

@@ -46,7 +46,8 @@ it with the CPU reference. [Pinned backend list](https://github.com/ggml-org/lla
 | Vulkan | Linux and macOS Vulkan packages | Software projection and bundled-model CI on Mesa Lavapipe. Hardware projection and inference on Apple M4 with MoltenVK. |
 | CUDA | Windows CUDA package and embedded PTX | NVIDIA device verification pending |
 | Metal | Apple Silicon Metal package and embedded projection shader | Apple M4 dense and packed projections, with fixed-sequence inference fixtures for stories260K, Qwen3.5-0.8B, Loggenix MoE, Llama 3.2 1B and LFM2-350M |
-| BLAS, CANN, ET, HIP, HRX, MUSA, OpenCL, OpenVINO, RPC, SYCL, VirtGPU, WebGPU, Hexagon, zDNN, ZenDNN | Pending | Pending |
+| OpenCL | Linux OpenCL package, Apple Silicon Metal package, and Windows CUDA package | CI runs projections and stories260K on PoCL's CPU device. Apple M4 hardware runs dense and packed projections, text decoding, image prompts and audio transcription. Linux and Windows GPU checks are pending. |
+| BLAS, CANN, ET, HIP, HRX, MUSA, OpenVINO, RPC, SYCL, VirtGPU, WebGPU, Hexagon, zDNN, ZenDNN | Pending | Pending |
 
 Metal runs the supported F32 and packed GGUF matrix-vector products. F16 and
 BF16 weights are expanded on the host and uploaded as F32. Attention, recurrent
@@ -66,6 +67,40 @@ stories260K fixture passed its existing per-score tolerance.
 LLAMA_V_TEST_METAL=1 v -prod -d metal test engine/projection_test.v engine/reference_test.v
 LLAMA_V_TEST_METAL=1 LLAMA_V_EXTENDED_PARITY=1 LLAMA_V_LLAMA32_PARITY=1 LLAMA_V_LFM2_PARITY=1 \
   v -prod -d metal test engine/reference_test.v
+```
+
+OpenCL keeps the supported dense and packed GGUF matrices on the selected
+device. Gemma 3 uses Q8_0 integer inner products with the same block accumulation
+order as the V CPU path. Qwen3-VL and Qwen3-ASR use reconstructed Q8_0 activations
+for GPU projections. Attention, normalization, recurrent state and sampling
+run on the host. Remaining GGML OpenCL operations and device-specific kernels
+still need to be ported.
+
+The Apple M4 driver exposes OpenCL C 1.2. The tests compare against the pinned
+CPU reference because the pinned OpenCL backend requires OpenCL C 2.0 or newer
+and additional device capabilities. The prompt and EOG IDs matched in each text
+replay below. The bundled F32 stories260K case met the per-score tolerance and
+matched every greedy ID. [Pinned OpenCL device requirements](https://github.com/ggml-org/llama.cpp/blob/1579b02545274244eb159d204218d8dfab37baf0/ggml/src/ggml-opencl/ggml-opencl.cpp#L9867)
+
+| OpenCL fixture on Apple M4 | Maximum absolute logit difference | Greedy IDs matched |
+| --- | ---: | ---: |
+| Qwen3.5-0.8B Q4_0 | 1.1228 | 4 / 4 |
+| Loggenix MoE Q8_0 | 0.0983 | 4 / 4 |
+| Llama 3.2 1B Q4_0 | 0.2235 | 6 / 6 |
+| LFM2-350M Q4_0 | 0.2579 | 4 / 4 |
+| Gemma 3 270M Q8_0 conversation | 0.8932 | 3 / 3 |
+| Gemma 3 270M Q8_0 sliding window | 0.6070 | 2 / 2 |
+| DistilGPT2 Q4_K_S | 1.1772 | 3 / 4 |
+| DistilGPT2 Q2_K | 0.000012 | 4 / 4 |
+| DistilGPT2 Q3_K_S | 0.9230 | 2 / 4 |
+| SmolLM2-135M-Instruct IQ4_XS | 0.8530 | 3 / 4 |
+
+The OpenCL regressions allow the recorded greedy differences in DistilGPT2
+Q4_K_S, DistilGPT2 Q3_K_S and SmolLM2 IQ4_XS only when the two candidate logits
+are within 0.5 in both engines. IQ4_XS uses an absolute OpenCL limit of 0.9.
+
+```sh
+LLAMA_V_TEST_OPENCL=1 v -prod -d opencl test engine/projection_test.v engine/reference_test.v
 ```
 
 ## Reproduce the reference
@@ -276,9 +311,10 @@ snapshot test checks that inference can resume after an image prompt.
 | CPU | 0.01442 | 0.06413 | 8/8 |
 | VTL Vulkan | 0.01449 | 0.06051 | 8/8 |
 | Metal | 0.01234 | 0.11505 | 8/8 |
+| OpenCL | 0.01442 | 0.06234 | 8/8 |
 
-With a matching GPU build, set `LLAMA_V_VISION_BACKEND` to `vulkan` or
-`metal` to run the same comparison on the device.
+With a matching GPU build, set `LLAMA_V_VISION_BACKEND` to `vulkan`, `metal`,
+or `opencl` to run the same comparison on the device.
 
 ### Qwen3-VL-2B image comparison
 
@@ -308,14 +344,16 @@ decoder restores this offset and resumes with the same logits.
 | VTL Vulkan | 2 | 1.15051 | 6.07% | 1.35437 | 7/8 |
 | Metal | 1 | 0.16131 | 1.77% | 1.31479 | 12/12 |
 | Metal | 2 | 1.82831 | 6.62% | 1.45136 | 7/8 |
+| OpenCL | 1 | 0.17709 | 1.84% | 0.86144 | 12/12 |
+| OpenCL | 2 | 1.20447 | 6.54% | 1.89929 | 8/8 |
 
 On the final step of the two-image case, the pinned CPU reference chose
-token 576 over token 3070 by 0.396 logits. Both GPU runs reversed that pair.
+token 576 over token 3070 by 0.396 logits. Vulkan and Metal reversed that pair.
 The test accepts that final top-two reversal only when both margins are
 under 0.5.
 
 For the device comparison, build with the matching backend and set
-`LLAMA_V_QWEN3VL_BACKEND` to `vulkan` or `metal`. This fixture exercises
+`LLAMA_V_QWEN3VL_BACKEND` to `vulkan`, `metal`, or `opencl`. This fixture exercises
 still images and the causal decoder.
 
 ### Qwen3-ASR text decoder comparison
@@ -330,7 +368,7 @@ python3 tests/reference/generate.py .build/port-reference/upstream .build/port-r
 LLAMA_V_ASR_MODELS=models v -prod test engine/reference_test.v
 ```
 
-On Apple M4, the prompt and EOG IDs matched on all three backends. The test
+On Apple M4, the prompt and EOG IDs matched on all tested backends. The test
 allows a maximum absolute logit error of 0.65. On the same fixture, disabling
 llama.cpp's additional CPU buffers changed sampled logits by up to 0.359,
 with the same greedy IDs.
@@ -340,6 +378,7 @@ with the same greedy IDs.
 | CPU | 0.51122 | 4/4 |
 | VTL Vulkan | 0.44007 | 4/4 |
 | Metal | 0.48172 | 4/4 |
+| OpenCL | 0.36080 | 4/4 |
 
 ### Qwen3-ASR audio comparison
 
@@ -365,8 +404,9 @@ checks saved-context continuation on CPU.
 | CPU | 0.01079 | 0.56764 | 30/30 |
 | VTL Vulkan | 0.02710 | 0.60428 | 30/30 |
 | Metal | 0.00932 | 0.88110 | 30/30 |
+| OpenCL | 0.02525 | 0.62945 | 30/30 |
 
-Set `LLAMA_V_ASR_BACKEND` to `vulkan` or `metal` with a matching build.
+Set `LLAMA_V_ASR_BACKEND` to `vulkan`, `metal`, or `opencl` with a matching build.
 WAV decoding, the spectrogram and convolution run on CPU. The selected
 backend runs the audio encoder and text decoder matrix-vector projections.
 The V CLI currently accepts 16 kHz mono or stereo PCM16 WAV.
@@ -400,8 +440,8 @@ whitespace, post-attention and post-FFN RMS normalization, GEGLU, and
 different RoPE settings for the local and global layers. The 526-token
 fixture crosses the model's 512-token local attention window. Local layers
 retain the dense cache layout used by the V state and batch APIs. Gemma 3
-CPU projections use Q8_0 activation blocks and integer dot products. The GPU
-projection kernels receive the reconstructed activations. Larger Gemma 3
+CPU and OpenCL projections use Q8_0 activation blocks and integer dot products.
+Vulkan, CUDA and Metal use reconstructed activations. Larger Gemma 3
 variants and image input still need dedicated reference tests. [Pinned Gemma 3 graph](https://github.com/ggml-org/llama.cpp/blob/1579b02545274244eb159d204218d8dfab37baf0/src/models/gemma3.cpp) · [Model download](../models/README.md#download-and-run)
 
 The prompt token IDs and EOG IDs matched on each tested backend. This table
@@ -451,9 +491,9 @@ IDs, with maximum logit errors of 0.6102 and 0.4527.
 [Pinned IQ4 decoders](https://github.com/ggml-org/llama.cpp/blob/1579b02545274244eb159d204218d8dfab37baf0/ggml/src/ggml-quants.c#L2741)
 
 The bundled case gates CI. The extended cases require exact prompt and EOG
-IDs. They also require exact greedy IDs outside the recorded Q3_K_S and IQ4_XS differences.
+IDs. They also require exact greedy IDs outside the recorded Q4_K_S, Q3_K_S and IQ4_XS differences.
 The maximum logit error limits are 1.25 for Qwen3.5 Q4_0, 0.15 for Loggenix Q8_0,
 0.30 for Llama 3.2 Q4_0, and 0.35 for LFM2 Q4_0. The limits for DistilGPT2
 Q4_K_S, Q2_K and Q3_K_S are 1.25, 0.01 and 1.1 respectively. The limit for
-SmolLM2-135M-Instruct IQ4_XS is 0.75.
+SmolLM2-135M-Instruct IQ4_XS is 0.75 on the other backends and 0.9 on OpenCL.
 [Upstream license](../licenses/llama.cpp.txt)
