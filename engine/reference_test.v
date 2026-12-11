@@ -199,6 +199,14 @@ fn test_ternary_moe_matches_pinned_reference() ! {
 	}
 }
 
+fn test_bitnet_matches_pinned_reference() ! {
+	models := os.getenv('LLAMA_V_BITNET_MODELS')
+	if models != '' {
+		compare_reference('bitnet-large-q2-k', models, f32(0.16))!
+		compare_reference('bitnet-large-tq2-0', models, f32(0.18))!
+	}
+}
+
 @[params]
 struct ReferenceOptions {
 	cache_bytes u64 = cache_byte_limit

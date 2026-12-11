@@ -237,13 +237,14 @@ Qwen3.5 と LFM2 では、コンテキスト作成時に `recurrent_rollback_slo
 
 `context.save_state` で KV キャッシュ、再帰状態、直近のロジットをバイト列として保存できます。同じ GGUF を開き、保存済みトークン列が入るコンテキストに `context.restore_state` で復元します。直近のロジットは `context.logits` で取得できます。 [状態の保存と復元の使用例](engine_api_test.v)
 
-- リトルエンディアンの GGUF v2 と v3 に対応します。対象は `llama`、`qwen2`、`qwen3`、`qwen3moe`、テキスト推論用の `qwen35`、Qwen3-VL と Qwen3-ASR の `qwen3vl`、`gemma3`、`gpt2`、`phi3`、および因果推論用の密モデル `lfm2` です。分割モデルは同じディレクトリに全ファイルを置き、先頭の `*-00001-of-*.gguf` を `-m` に指定します。Qwen3.5 はゲート付き全区間アテンションと Gated DeltaNet を組み合わせます。再帰状態は CPU で更新し、射影は選択したバックエンドで計算します。
+- リトルエンディアンの GGUF v2 と v3 に対応します。対象は `llama`、`qwen2`、`qwen3`、`qwen3moe`、テキスト推論用の `qwen35`、Qwen3-VL と Qwen3-ASR の `qwen3vl`、`gemma3`、`gpt2`、`phi3`、`bitnet`、および因果推論用の密モデル `lfm2` です。分割モデルは同じディレクトリに全ファイルを置き、先頭の `*-00001-of-*.gguf` を `-m` に指定します。Qwen3.5 はゲート付き全区間アテンションと Gated DeltaNet を組み合わせます。再帰状態は CPU で更新し、射影は選択したバックエンドで計算します。
 - 重み形式は F32、F16、BF16、F8_E4M3、Q1_0、Q2_0、Q4_0、Q4_1、Q5_0、Q5_1、Q8_0、Q2_K、Q3_K、Q4_K、Q5_K、Q6_K、IQ4_NL、IQ4_XS、TQ1_0、TQ2_0、MXFP4、NVFP4 です。F16、BF16、F8_E4M3 の重みは F32 に展開します。CPU は圧縮した行列をメモリマップした GGUF から読み取ります。Vulkan、CUDA、Metal、OpenCL は圧縮したブロックを転送し、行列とベクトルの積を計算しながら展開します。 [重み形式の検証結果](docs/engine-parity.md#k-quants-and-iq4)
 - 既定の上限は、GGUF 全体で 12 GiB、ホストで展開する重みで 768 MiB、GPU 重みで 12 GiB、コンテキストごとの KV キャッシュと再帰状態で 128 MiB です。CLI の `--model-budget-mib`、`--host-weight-budget-mib`、`--gpu-budget-mib`、`--cache-budget-mib` で MiB 単位、V の `engine.ModelOptions` でバイト単位の上限を指定できます。Qwen3.5 を短いプロンプトで試す場合は `-c 256` を指定できます。
 - Qwen3.5 の 0.8B、2B、4B、9B、Qwen3 0.6B、DeepSeek-R1-Distill-Qwen 1.5B は、CPU と Apple M4 の Vulkan で動作確認済みです。 [モデル一覧](models/README-ja.md)
 - `stories260K`、`stories15M` の 4 形式、`stories42M`・`SmolLM2-135M`・`SmolLM2-135M-Instruct` の Q8_0 で、CPU と Apple M4 GPU の生成出力を llama.cpp と照合しました。
 - Llama 3.2 1B Instruct Q4_0 は CPU と Apple M4 の Vulkan で動作確認済みです。 [モデルの取得と実行例](models/README-ja.md#取得と実行)
 - Phi-3 Mini 4K と 128K Instruct は、結合した QKV 射影と SwiGLU の gate・up 射影を使います。128K 版は、パディング後の系列容量に応じて LongRoPE の周波数係数を選びます。掲載の Q4_K_M はどちらも MIT 表記です。 [モデルの取得と実行例](models/README-ja.md#取得と実行)
+- BitNet b1.58-large 700M は公開 Q2_K 版と変換した TQ2_0 版の両方で、Apple M4 の CPU、Vulkan、Metal、OpenCL が基準版と同じトークンを選びました。 [モデルの取得と実行例](models/README-ja.md#bitnet-b158-large-700m)
 - LFM2-350M Q4_0 は短い因果畳み込みとアテンションを組み合わせます。CPU と Apple M4 の Vulkan で動作を確認し、GPU モードでは射影を Vulkan で実行します。 [モデルの取得と実行例](models/README-ja.md#取得と実行)
 - Gemma 3 270M Instruct Q8_0 は局所アテンションと全区間アテンションで別々の RoPE 設定を使います。Apple M4 の CPU・Vulkan・Metal でトークン比較が通りました。会話用の区切りトークンはプロンプトに含めます。 [モデルの取得と実行例](models/README-ja.md#取得と実行)
 - `Qwen2.5-0.5B-Instruct` 公式 Q4_0 と `Tiny-Moe` の Q8_0 は、CPU と Apple M4 の Vulkan で動作確認済みです。 [モデルの取得と実行例](models/README-ja.md)

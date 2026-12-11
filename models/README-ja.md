@@ -11,6 +11,7 @@ flowchart LR
     choose -->|"すぐ試す"| tiny["stories260K（同梱）"]
     choose -->|"物語の続きを生成"| stories["stories15M または stories42M"]
     choose -->|"文章の続きを生成"| base["SmolLM2-135M<br/>DistilGPT2"]
+    choose -->|"BitNet を試す"| bitnet["BitNet b1.58-large 700M"]
     choose -->|"質問への回答を生成"| chat["Gemma 3 270M Instruct<br/>SmolLM2-135M-Instruct<br/>Qwen2.5-0.5B-Instruct<br/>Llama 3.2 1B Instruct<br/>Phi-3 Mini 4K / 128K Instruct"]
     choose -->|"コードの穴を埋める"| coder["Qwen2.5-Coder-0.5B"]
     choose -->|"画像付き推論を試す"| vision["TinyGemma3 + mmproj<br/>Qwen3-VL-2B + mmproj"]
@@ -31,6 +32,7 @@ flowchart LR
 | `distilgpt2.Q4_K_S.gguf` | Q4_K_S | 82.4 MB |
 | `distilgpt2.Q3_K_S.gguf` | Q3_K_S | 71.7 MB |
 | `distilgpt2.Q2_K.gguf` | Q2_K | 65.2 MB |
+| `bitnet_b1_58-large.Q2_K.gguf` | Q2_K | 291.7 MB |
 | `SmolLM2-135M-Instruct-Q8_0.gguf` | Q8_0 | 144.8 MB |
 | `SmolLM2-135M-Instruct-IQ4_XS.gguf` | IQ4_XS | 90.9 MB |
 | `qwen2.5-0.5b-instruct-q4_0.gguf` | Q4_0 | 428.7 MB |
@@ -189,6 +191,20 @@ printf '%s  %s\n' ee814e32dc211e5327e7294980a9f42893b03e06c50ee3e3d7c1f70590b183
 同じファイルを固定版の `llama-quantize` で変換した TQ1_0 と TQ2_0 の GGUF も比較できます。 [三値量子化モデルの再現手順](../docs/engine-parity.md#ternary-weights)
 
 </details>
+
+### BitNet b1.58-large 700M
+
+固定リビジョンの Q2_K を取得して文章の続きを生成します。同じファイルから比較用の TQ2_0 版も作れます。 [量子化と検証の手順](../docs/engine-parity.md#bitnet-b158-large)
+
+```sh
+revision=24e25d406a8cab0a9078c00fe13d459195b23915
+file=bitnet_b1_58-large.Q2_K.gguf
+curl -fL "https://huggingface.co/mradermacher/bitnet_b1_58-large-GGUF/resolve/$revision/$file" \
+  -o "models/$file"
+printf '%s  %s\n' a0bc8a80e894655b03d14684b029a39ebb7327e3c78be24001205abd3efc0fd3 "models/$file" \
+  | shasum -a 256 -c -
+./llama-v -m "models/$file" -c 64 -n 16 -p 'Once upon a time, there was a'
+```
 
 <details>
 <summary>Qwen2.5-Coder-0.5B でコードの穴を埋める</summary>
@@ -431,6 +447,7 @@ curl -fL "https://huggingface.co/bartowski/DeepSeek-R1-Distill-Qwen-1.5B-GGUF/re
 
 ## 出典とライセンス
 
+- **BitNet b1.58-large 700M** は元モデルと mradermacher の GGUF の両方で MIT ライセンスと表記されています。 [元モデル](https://huggingface.co/1bitLLM/bitnet_b1_58-large) · [固定版 GGUF](https://huggingface.co/mradermacher/bitnet_b1_58-large-GGUF/tree/24e25d406a8cab0a9078c00fe13d459195b23915)
 - **DistilGPT2** の元モデルと QuantFactory の GGUF は Apache-2.0 です。 [元モデル](https://huggingface.co/distilbert/distilgpt2) · [固定版 GGUF](https://huggingface.co/QuantFactory/distilgpt2-GGUF/blob/b41ee4e4e4949dba1b3bed4f89a87198b82f851b/distilgpt2.Q4_K_S.gguf)
 
 - **LFM2-350M** は Liquid AI の LFM 1.0 ライセンスで配布されています。検証した SHA-256 は `8e3ebc1c608dc8683adf8c3b3e6a40e2f4eab22aa33b908bff2ac03a1c16d796` です。 [GGUF](https://huggingface.co/LiquidAI/LFM2-350M-GGUF/blob/8fdc9d526b7ed346b19257551b05816c7912ecc2/LFM2-350M-Q4_0.gguf) · [ライセンス](https://huggingface.co/LiquidAI/LFM2-350M/blob/main/LICENSE)

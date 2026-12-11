@@ -25,6 +25,7 @@ struct Config {
 	rope_factor  f32 = 1
 	rope_width   int
 	rope_layout  RopeLayout
+	bitnet       bool
 	phi3         bool
 	phi3_rope    Phi3Rope
 	qwen3vl      Qwen3VLConfig
@@ -55,6 +56,7 @@ struct AttentionWeights {
 	v_bias   []f32
 	q_norm   []f32
 	k_norm   []f32
+	sub_norm []f32
 	wo       &WeightMatrix = unsafe { nil }
 	o_bias   []f32
 }
@@ -122,6 +124,7 @@ fn read_config(g &Gguf, architecture string) !Config {
 	is_qwen3_moe := architecture == 'qwen3moe'
 	is_qwen35 := architecture == 'qwen35'
 	is_gemma3 := architecture == 'gemma3'
+	is_bitnet := architecture == 'bitnet'
 	is_phi3 := architecture == 'phi3'
 	head_size := g.optional[u32]('${architecture}.attention.key_length', dim / heads)!
 	rope_width := g.optional[u32]('${architecture}.rope.dimension_count', head_size)!
@@ -136,12 +139,13 @@ fn read_config(g &Gguf, architecture string) !Config {
 	legacy_factor := g.optional[f32]('${architecture}.rope.scale_linear', 1)!
 	rope_factor := g.optional[f32]('${architecture}.rope.scaling.factor', legacy_factor)!
 	if head_size == 0 || head_size % 2 != 0 || q_size > u64(f32_weight_byte_limit / 4) / dim
-		|| (architecture in ['llama', 'qwen2', 'lfm2', 'gpt2', 'phi3'] && q_size != dim)
+		|| (architecture in ['llama', 'qwen2', 'lfm2', 'gpt2', 'phi3', 'bitnet'] && q_size != dim)
 		|| rope_width == 0 || rope_width > head_size || rope_width % 2 != 0
 		|| (!is_qwen35 && rope_width != head_size)
 		|| g.optional[u32]('${architecture}.attention.value_length', dim / heads)! != head_size
-		|| (!is_gemma3 && !is_phi3 && (rope_scaling != 'none' || rope_factor != 1 || sliding != 0))
+		|| (!is_gemma3 && !is_phi3 && !is_bitnet && (rope_scaling != 'none' || rope_factor != 1 || sliding != 0))
 		|| (is_gemma3 && rope_scaling !in ['none', 'linear'])
+		|| (is_bitnet && (rope_scaling !in ['none', 'linear'] || sliding != 0))
 		|| (is_phi3 && rope_scaling !in ['none', 'linear', 'longrope'])
 		|| rope_factor <= 0 || math.is_inf(rope_factor, 0) || math.is_nan(rope_factor) {
 		return error('unsupported ${architecture} attention dimensions or RoPE scaling')
@@ -196,6 +200,7 @@ fn read_config(g &Gguf, architecture string) !Config {
 		rope_factor:  if rope_scaling == 'none' { f32(1) } else { rope_factor }
 		rope_width:   if is_gpt2 { 0 } else { int(rope_width) }
 		rope_layout:  if architecture == 'llama' { .interleaved } else { .split_half }
+		bitnet:       is_bitnet
 		phi3:         is_phi3
 		phi3_rope:    if is_phi3 { read_phi3_rope(g, rope_width, context)! } else { Phi3Rope{} }
 		qwen3vl:      qwen3vl
@@ -215,7 +220,7 @@ fn read_config(g &Gguf, architecture string) !Config {
 fn load_model(source &Gguf, options ModelOptions) !Model {
 	architecture := source.value[string]('general.architecture')!
 	if architecture !in ['llama', 'qwen2', 'qwen3', 'qwen3moe', 'qwen35', 'qwen3vl', 'lfm2', 'gpt2',
-		'gemma3', 'phi3'] {
+		'gemma3', 'phi3', 'bitnet'] {
 		return error('unsupported model architecture: ${architecture}')
 	}
 	lora_budget := source.check_weight_budget(options)!
@@ -238,7 +243,7 @@ fn load_model(source &Gguf, options ModelOptions) !Model {
 	}
 	norm := g.vector(norm_name, c.dim)!
 	norm_bias := if is_gpt2 { g.vector('output_norm.bias', c.dim)! } else { []f32{} }
-	has_output := 'output.weight' in g.tensors
+	has_output := !c.bitnet && 'output.weight' in g.tensors
 	has_output_bias := is_gpt2 && 'output.bias' in g.tensors
 	classifier_bias := if has_output_bias { g.vector('output.bias', vocab_size)! } else { []f32{} }
 	classifier := if has_output {
@@ -286,7 +291,7 @@ fn load_model(source &Gguf, options ModelOptions) !Model {
 		} else {
 			attention_count + 2 + ffn_tensor_count
 		}
-		expected_count += 2 * int(is_gemma3)
+		expected_count += 2 * int(is_gemma3 || c.bitnet)
 		layers << Layer{
 			attn_norm:      g.vector(prefix + 'attn_norm.weight', c.dim)!
 			attn_norm_bias: if is_gpt2 {
@@ -363,20 +368,25 @@ fn load_model(source &Gguf, options ModelOptions) !Model {
 fn load_attention(g &Gguf, prefix string, c Config, has_bias bool, has_qk_norm bool) !AttentionWeights {
 	query_rows := if c.delta.interval > 0 { 2 * c.q_size } else { c.q_size }
 	return AttentionWeights{
-		wq:     g.matrix(prefix + 'attn_q.weight', query_rows, c.dim)!
-		wk:     g.matrix(prefix + 'attn_k.weight', c.kv_size, c.dim)!
-		wv:     g.matrix(prefix + 'attn_v.weight', c.kv_size, c.dim)!
-		wo:     g.matrix(prefix + 'attn_output.weight', c.dim, c.q_size)!
-		q_bias: if has_bias { g.vector(prefix + 'attn_q.bias', c.q_size)! } else { []f32{} }
-		k_bias: if has_bias { g.vector(prefix + 'attn_k.bias', c.kv_size)! } else { []f32{} }
-		v_bias: if has_bias { g.vector(prefix + 'attn_v.bias', c.kv_size)! } else { []f32{} }
-		q_norm: if has_qk_norm {
+		wq:       g.matrix(prefix + 'attn_q.weight', query_rows, c.dim)!
+		wk:       g.matrix(prefix + 'attn_k.weight', c.kv_size, c.dim)!
+		wv:       g.matrix(prefix + 'attn_v.weight', c.kv_size, c.dim)!
+		wo:       g.matrix(prefix + 'attn_output.weight', c.dim, c.q_size)!
+		q_bias:   if has_bias { g.vector(prefix + 'attn_q.bias', c.q_size)! } else { []f32{} }
+		k_bias:   if has_bias { g.vector(prefix + 'attn_k.bias', c.kv_size)! } else { []f32{} }
+		v_bias:   if has_bias { g.vector(prefix + 'attn_v.bias', c.kv_size)! } else { []f32{} }
+		q_norm:   if has_qk_norm {
 			g.vector(prefix + 'attn_q_norm.weight', c.head_size)!
 		} else {
 			[]f32{}
 		}
-		k_norm: if has_qk_norm {
+		k_norm:   if has_qk_norm {
 			g.vector(prefix + 'attn_k_norm.weight', c.head_size)!
+		} else {
+			[]f32{}
+		}
+		sub_norm: if c.bitnet {
+			g.vector(prefix + 'attn_sub_norm.weight', c.q_size)!
 		} else {
 			[]f32{}
 		}
@@ -661,6 +671,9 @@ fn (layer &AttentionWeights) project_cached(query []f32, gate []f32, c Config, p
 	for i, value in gate {
 		attended[i] *= sigmoid(value)
 	}
+	if layer.sub_norm.len > 0 {
+		attended = rms_norm(attended, layer.sub_norm, c.epsilon, round_variance: true)
+	}
 	mut output := backend.project(layer.wo, attended)!
 	add_bias(mut output, layer.o_bias)
 	return output
@@ -772,7 +785,7 @@ fn (m &Model) decoder_angles(position int, context int, rope ?MropePosition) ([]
 			amplitude:         c.phi3_rope.amplitude
 			frequency_factors: c.phi3_rope.factors(context)
 		)
-	} else if c.gemma3.embedding_scale > 0 {
+	} else if c.gemma3.embedding_scale > 0 || c.bitnet {
 		ggml_rope_angles(c.rope_width, c.rope_base, c.rope_factor, position)
 	} else if c.qwen3vl.rope_axes.len > 0 {
 		c.qwen3vl.angles(c.rope_base, rope or { mrope_text_position(position) })
@@ -783,7 +796,9 @@ fn (m &Model) decoder_angles(position int, context int, rope ?MropePosition) ([]
 
 fn (m &Model) forward_hidden(mut x []f32, position int, context int, need_output bool, mut cache KvCache, mut backend ProjectorHandle, input DecoderInput) ![]f32 {
 	c := m.config
-	norm_options := RmsNormOptions{ round_variance: c.gemma3.embedding_scale > 0 || c.qwen3vl.rope_axes.len > 0 || c.phi3 }
+	norm_options := RmsNormOptions{
+		round_variance: c.gemma3.embedding_scale > 0 || c.qwen3vl.rope_axes.len > 0 || c.phi3 || c.bitnet
+	}
 	logical_position := cache.logical_position(position)
 	cosine, sine := m.decoder_angles(logical_position, context, input.rope)
 	local_cosine, local_sine := if c.gemma3.sliding_window > 0 {

@@ -58,6 +58,41 @@ fn test_qk_norm_uses_each_heads_own_rms() {
 	assert heads == [f32(2), -3, 2, 3]
 }
 
+fn test_bitnet_normalizes_before_attention_output_and_ffn_down() ! {
+	mix := &WeightMatrix{
+		rows:  2
+		cols:  2
+		dense: vtl.from_array([f32(0), 1, 3, 0], [
+			2,
+			2,
+		])!
+	}
+	unit := &WeightMatrix{
+		rows:  2
+		cols:  2
+		dense: vtl.from_array([f32(1), 0, 0, 1], [
+			2,
+			2,
+		])!
+	}
+	scale := [f32(2), 5]
+	attention := AttentionWeights{ wo: mix, sub_norm: scale }
+	ffn := DenseFfn{ gate: unit, up: unit, down: mix, sub_norm: scale }
+	config := Config{ heads: 1, kv_heads: 1, head_size: 2, q_size: 2, kv_size: 2 }
+	cache := KvCache{ keys: [f32(0), 0], values: [f32(1), 0] }
+	mut backend := Projector(CpuProjector{})
+	attended := attention.project_cached([f32(0), 0], [], config, 0, 1, 0, 0, &cache, mut backend)!
+	assert attended[0] == 0
+	assert math.abs(attended[1] - 6 * math.sqrtf(2)) < 0.00001
+
+	result := ffn.project([f32(1), -1], mut backend)!
+	gate_one := 1 / (1 + math.exp(-1))
+	gate_two := 1 / (1 + math.exp(1))
+	rms := math.sqrt((gate_one * gate_one + gate_two * gate_two) / 2)
+	assert math.abs(result[0] - 5 * gate_two / rms) < 0.00001
+	assert math.abs(result[1] - 6 * gate_one / rms) < 0.00001
+}
+
 fn test_partial_rope_leaves_the_tail_untouched() {
 	mut head := [f32(1), 2, 3, 4, 5, 6, 7, 8]
 	rotate(mut head, head.len, .split_half, [f32(0), 1], [f32(1), 0])

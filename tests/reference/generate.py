@@ -26,6 +26,7 @@ PHI3_128K = (
 PHI3_PROMPT = "<|user|>\nWhat is the capital of France? Answer briefly.<|end|>\n<|assistant|>\n"
 GPT2_PROMPT = "In 2024, we're writing 123456 in English.\nThe number is"
 MOE_PROMPT = "<|im_start|>user\nWhat is 2 + 2?<|im_end|>\n<|im_start|>assistant\n<think>\n\n</think>\n\n"
+BITNET_PROMPT = "Once upon a time, there was a"
 VISION_FILES = {
     "tinygemma3-Q8_0.gguf": "7566ae7219c93ea2ecc692a931ee122d30c55261d0e2c3347acb8b939d2e9abd",
     "mmproj-tinygemma3.gguf": "93c2ba8c34574dd8f2dfda64931fc20943de2f941bfe03e6e9eca68951b80604",
@@ -83,6 +84,10 @@ CASES = [
      GPT2_PROMPT, 64),
     ("gpt2-tq2-0", "distilgpt2.TQ2_0.gguf", "66636f9b584ccb0f5bdaaff7c3ffd28c07f22667d5055d46bb0a5fbdfe46b14c",
      GPT2_PROMPT, 64),
+    ("bitnet-large-q2-k", "bitnet_b1_58-large.Q2_K.gguf", "a0bc8a80e894655b03d14684b029a39ebb7327e3c78be24001205abd3efc0fd3",
+     BITNET_PROMPT, 64),
+    ("bitnet-large-tq2-0", "bitnet_b1_58-large.TQ2_0.gguf", "1c13ca2976b54182755f4b0c83f42c779ccef3df3c6f431bfd1ea247a42c4d90",
+     BITNET_PROMPT, 64),
     ("smollm-iq4-xs", "SmolLM2-135M-Instruct-IQ4_XS.gguf", "d766661c2e39c3da78d8eddf15287af263dce1eedc1c9c8093ed8e54eb067dbc",
      "<|im_start|>user\nWhat is 2+2?<|im_end|>\n<|im_start|>assistant\n", 64),
     ("gemma3-270m", *GEMMA3,
@@ -568,8 +573,12 @@ def main():
                 parser.error(f"unexpected SHA-256 for {model}")
             frames = 10 if name.startswith("phi3-mini") else {
                 "stories": 8, "llama32": 6, "gpt2-tq1-0": 6, "gpt2-tq2-0": 6, "gemma3-270m-swa": 2,
+                "bitnet-large-q2-k": 6, "bitnet-large-tq2-0": 6,
             }.get(name, 4)
-            result = json.loads(subprocess.check_output([probe, model, prompt, str(context), str(frames)]))
+            command = [probe, model, prompt, str(context), str(frames)]
+            if name.startswith("bitnet-"):
+                command.append("portable")
+            result = json.loads(subprocess.check_output(command))
             payload = dict(reference=REFERENCE, file=file, sha256=sha256, prompt=prompt, context=context, **result)
             (HERE / f"{name}.json").write_text(json.dumps(payload, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
 

@@ -6,10 +6,12 @@ import vsl.float.float32
 type FeedForward = DenseFfn | GeluFfn | MoeFfn
 
 struct DenseFfn {
-	gate     &WeightMatrix = unsafe { nil }
-	down     &WeightMatrix = unsafe { nil }
-	up       &WeightMatrix = unsafe { nil }
-	use_gelu bool
+	gate         &WeightMatrix = unsafe { nil }
+	down         &WeightMatrix = unsafe { nil }
+	up           &WeightMatrix = unsafe { nil }
+	use_gelu     bool
+	sub_norm     []f32
+	sub_norm_eps f32
 }
 
 struct MoeFfn {
@@ -21,14 +23,20 @@ fn load_feed_forward(g &Gguf, prefix string, c Config) !FeedForward {
 	if c.expert_count == 0 {
 		up_rows := if c.phi3 { 2 * c.hidden } else { c.hidden }
 		return DenseFfn{
-			gate:     if c.phi3 {
+			gate:         if c.phi3 {
 				&WeightMatrix(unsafe { nil })
 			} else {
 				g.matrix(prefix + 'ffn_gate.weight', c.hidden, c.dim)!
 			}
-			down:     g.matrix(prefix + 'ffn_down.weight', c.dim, c.hidden)!
-			up:       g.matrix(prefix + 'ffn_up.weight', up_rows, c.dim)!
-			use_gelu: c.gemma3.embedding_scale > 0
+			down:         g.matrix(prefix + 'ffn_down.weight', c.dim, c.hidden)!
+			up:           g.matrix(prefix + 'ffn_up.weight', up_rows, c.dim)!
+			use_gelu:     c.gemma3.embedding_scale > 0
+			sub_norm:     if c.bitnet {
+				g.vector(prefix + 'ffn_sub_norm.weight', c.hidden)!
+			} else {
+				[]f32{}
+			}
+			sub_norm_eps: c.epsilon
 		}
 	}
 	router := g.matrix(prefix + 'ffn_gate_inp.weight', c.expert_count, c.dim)!
@@ -62,6 +70,9 @@ fn (ffn &DenseFfn) project(input []f32, mut backend Projector) ![]f32 {
 		for i in 0 .. gate.len {
 			gate[i] = gate[i] * activated[i] * up[i]
 		}
+	}
+	if ffn.sub_norm.len > 0 {
+		gate = rms_norm(gate, ffn.sub_norm, ffn.sub_norm_eps, round_variance: true)
 	}
 	return backend.project(ffn.down, gate)
 }

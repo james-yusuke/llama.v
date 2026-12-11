@@ -11,6 +11,7 @@ flowchart LR
     choose -->|"Quick start"| tiny["stories260K (bundled)"]
     choose -->|"Story completion"| stories["stories15M or stories42M"]
     choose -->|"Text completion"| base["SmolLM2-135M<br/>DistilGPT2"]
+    choose -->|"Try BitNet"| bitnet["BitNet b1.58-large 700M"]
     choose -->|"Answer a prompt"| chat["Gemma 3 270M Instruct<br/>SmolLM2-135M-Instruct<br/>Qwen2.5-0.5B-Instruct<br/>Llama 3.2 1B Instruct<br/>Phi-3 Mini 4K / 128K Instruct"]
     choose -->|"Fill a code gap"| coder["Qwen2.5-Coder-0.5B"]
     choose -->|"Try an image prompt"| vision["TinyGemma3 + mmproj<br/>Qwen3-VL-2B + mmproj"]
@@ -31,6 +32,7 @@ flowchart LR
 | `distilgpt2.Q4_K_S.gguf` | Q4_K_S | 82.4 MB |
 | `distilgpt2.Q3_K_S.gguf` | Q3_K_S | 71.7 MB |
 | `distilgpt2.Q2_K.gguf` | Q2_K | 65.2 MB |
+| `bitnet_b1_58-large.Q2_K.gguf` | Q2_K | 291.7 MB |
 | `SmolLM2-135M-Instruct-Q8_0.gguf` | Q8_0 | 144.8 MB |
 | `SmolLM2-135M-Instruct-IQ4_XS.gguf` | IQ4_XS | 90.9 MB |
 | `qwen2.5-0.5b-instruct-q4_0.gguf` | Q4_0 | 428.7 MB |
@@ -190,6 +192,21 @@ The reference suite can use the Q4_K_S file above to generate a mixed-format GGU
 The suite also verifies TQ1_0 and TQ2_0 GGUFs generated from the same file with the pinned `llama-quantize` tool. [Ternary quantization commands](../docs/engine-parity.md#ternary-weights)
 
 </details>
+
+### BitNet b1.58-large 700M
+
+Download the pinned Q2_K model for text completion. Use the same file to
+generate the TQ2_0 comparison model. [Quantization and verification](../docs/engine-parity.md#bitnet-b158-large)
+
+```sh
+revision=24e25d406a8cab0a9078c00fe13d459195b23915
+file=bitnet_b1_58-large.Q2_K.gguf
+curl -fL "https://huggingface.co/mradermacher/bitnet_b1_58-large-GGUF/resolve/$revision/$file" \
+  -o "models/$file"
+printf '%s  %s\n' a0bc8a80e894655b03d14684b029a39ebb7327e3c78be24001205abd3efc0fd3 "models/$file" \
+  | shasum -a 256 -c -
+./llama-v -m "models/$file" -c 64 -n 16 -p 'Once upon a time, there was a'
+```
 
 <details>
 <summary>Qwen2.5-Coder-0.5B code infill</summary>
@@ -432,6 +449,7 @@ curl -fL "https://huggingface.co/bartowski/DeepSeek-R1-Distill-Qwen-1.5B-GGUF/re
 
 ## Sources and licenses
 
+- **BitNet b1.58-large 700M** uses the MIT License in the original model and mradermacher's GGUF listing. [Original model](https://huggingface.co/1bitLLM/bitnet_b1_58-large) · [GGUF](https://huggingface.co/mradermacher/bitnet_b1_58-large-GGUF/tree/24e25d406a8cab0a9078c00fe13d459195b23915)
 - **DistilGPT2** and QuantFactory's GGUF conversion list Apache-2.0. [Original model](https://huggingface.co/distilbert/distilgpt2) · [Pinned GGUF](https://huggingface.co/QuantFactory/distilgpt2-GGUF/blob/b41ee4e4e4949dba1b3bed4f89a87198b82f851b/distilgpt2.Q4_K_S.gguf)
 
 - **LFM2-350M** is distributed under Liquid AI's LFM 1.0 license. The verified SHA-256 is `8e3ebc1c608dc8683adf8c3b3e6a40e2f4eab22aa33b908bff2ac03a1c16d796`. [GGUF](https://huggingface.co/LiquidAI/LFM2-350M-GGUF/blob/8fdc9d526b7ed346b19257551b05816c7912ecc2/LFM2-350M-Q4_0.gguf) · [License](https://huggingface.co/LiquidAI/LFM2-350M/blob/main/LICENSE)

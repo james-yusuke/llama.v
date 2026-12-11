@@ -10,6 +10,8 @@ from generate import HERE, REFERENCE, verify_checkout
 INVENTORY = HERE.parent.parent / "docs" / "pinned-inference-inventory.md"
 UPSTREAM = f"https://github.com/ggml-org/llama.cpp/blob/{REFERENCE}"
 MODEL_EVIDENCE = {
+    "bitnet": "[BitNet b1.58-large Q2_K](../tests/reference/bitnet-large-q2-k.json), "
+              "[TQ2_0 layers](../tests/reference/bitnet-large-tq2-0.json)",
     "gemma3": "[Gemma 3 270M Q8_0](../tests/reference/gemma3-270m.json), "
               "[TinyGemma3 vision](../tests/reference/vision.json)",
     "gpt2": "[DistilGPT2 Q4_K_S](../tests/reference/gpt2.json), "

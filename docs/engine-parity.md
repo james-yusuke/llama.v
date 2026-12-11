@@ -8,7 +8,7 @@ while the shipped engine uses V, VTL/VSL and the platform GPU drivers.
 | Area | Current coverage |
 | --- | --- |
 | Model loading | Little-endian GGUF v2/v3 with 64-bit tensor offsets and sharded files. Tests check missing shards, metadata mismatches, duplicate names, range errors and offsets above 4 GiB. Mapped files, decoded weights, GPU weights and caches have configurable byte budgets. |
-| Model architectures | Llama, Qwen2, Qwen3, Qwen3 MoE, Qwen3.5 text, Qwen3-VL with DeepStack, Qwen3-ASR, Gemma 3 text and TinyGemma3 vision, GPT-2, Phi-3 Mini 4K and 128K, and dense causal LFM2. |
+| Model architectures | Llama, Qwen2, Qwen3, Qwen3 MoE, Qwen3.5 text, Qwen3-VL with DeepStack, Qwen3-ASR, Gemma 3 text and TinyGemma3 vision, GPT-2, Phi-3 Mini 4K and 128K, BitNet, and dense causal LFM2. |
 | Weights | F32, F16, BF16, F8_E4M3, Q1_0, Q2_0, Q4_0, Q4_1, Q5_0, Q5_1, Q8_0, Q2_K, Q3_K, Q4_K, Q5_K, Q6_K, IQ4_NL, IQ4_XS, TQ1_0, TQ2_0, MXFP4, and NVFP4. F16, BF16, and F8_E4M3 use F32 projection storage. K-quant, IQ4_XS, TQ1_0, and TQ2_0 projections round activations to Q8_K. IQ4_NL, Q1_0, Q2_0, MXFP4, and NVFP4 use Q8_0 rounding. The CPU uses integer inner products for Q2_K, Q3_K, both IQ4 formats, Q1_0, Q2_0, TQ1_0, TQ2_0, MXFP4, and NVFP4. |
 | Tokenization | SentencePiece-style Llama and byte-level BPE, including Llama 3 and GPT-2. End-of-generation IDs match the recorded model fixtures. |
 | Inference state | V contexts keep a dense F32 KV cache and recurrent state for Qwen3.5 and LFM2. Gemma 3 local layers mask cached tokens outside the sliding window. Batch contexts keep separate caches and positions per sequence. |
@@ -741,6 +741,42 @@ fixture. It exercises learned position embeddings, LayerNorm, fused QKV and
 GELU. The pinned CPU GELU rounds inputs and outputs to binary16 inside
 the range from -10 to 10. The V implementation applies the same rounding.
 [Pinned GPT-2 graph](https://github.com/ggml-org/llama.cpp/blob/1579b02545274244eb159d204218d8dfab37baf0/src/models/gpt2.cpp) · [Pinned GELU kernel](https://github.com/ggml-org/llama.cpp/blob/1579b02545274244eb159d204218d8dfab37baf0/ggml/src/ggml-cpu/vec.h#L1029)
+
+### BitNet b1.58-large
+
+The pinned `bitnet` graph applies RMS normalization to the attended values
+before the attention output projection and to the SwiGLU result before the
+feed-forward down projection. It shares token embeddings with the output
+classifier and uses split-half RoPE. CI checks the normalization order with
+matrices that mix channels. [Pinned BitNet graph](https://github.com/ggml-org/llama.cpp/blob/1579b02545274244eb159d204218d8dfab37baf0/src/models/bitnet.cpp)
+
+The public 700M Q2_K GGUF and a re-quantized version with TQ2_0 layer weights
+and the same Q6_K embedding both matched prompt and end-of-generation IDs.
+The six-step replay matched every greedy ID on each tested backend. The
+absolute sampled logit limits are 0.16 and 0.18, respectively.
+[Q2_K fixture](../tests/reference/bitnet-large-q2-k.json) · [TQ2_0 fixture](../tests/reference/bitnet-large-tq2-0.json)
+
+| Apple M4 backend | Q2_K maximum error | TQ2_0 maximum error |
+| --- | ---: | ---: |
+| CPU | 0.10443 | 0.09298 |
+| Vulkan (MoltenVK) | 0.11332 | 0.11015 |
+| Metal | 0.11239 | 0.09025 |
+| OpenCL | 0.12699 | 0.14701 |
+
+Download the Q2_K GGUF to `models/`. Generate the second GGUF and the replay
+fixtures with a CPU build of the pinned revision. For GPU comparisons use
+`-d vulkan`, `-d metal`, or `-d opencl` and set the matching `LLAMA_V_TEST_*`
+variable to `1`. NVIDIA device verification remains pending.
+[Model download](../models/README.md#bitnet-b158-large-700m)
+
+```sh
+reference=.build/port-reference
+"$reference/build/bin/llama-quantize" --pure --allow-requantize --token-embedding-type q6_K \
+  models/bitnet_b1_58-large.Q2_K.gguf models/bitnet_b1_58-large.TQ2_0.gguf TQ2_0 1
+python3 tests/reference/generate.py "$reference/upstream" "$reference/build" \
+  --case bitnet-large-q2-k --case bitnet-large-tq2-0
+LLAMA_V_BITNET_MODELS=models v -prod test engine/reference_test.v
+```
 
 ### Phi-3 Mini 4K Instruct
 
