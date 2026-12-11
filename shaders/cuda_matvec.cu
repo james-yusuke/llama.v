@@ -25,6 +25,8 @@ enum WeightKind : u32 {
     Q6_K = 14,
     IQ4_NL = 20,
     IQ4_XS = 23,
+    TQ1_0 = 34,
+    TQ2_0 = 35,
     MXFP4 = 39,
     NVFP4 = 40,
     Q1_0 = 41,
@@ -37,6 +39,7 @@ static __device__ __constant__ const signed char iq4_values[16] = {
 static __device__ __constant__ const signed char fp4_values[16] = {
     0, 1, 2, 3, 4, 6, 8, 12, 0, -1, -2, -3, -4, -6, -8, -12,
 };
+static __device__ __constant__ const u32 ternary_powers[5] = { 1, 3, 9, 27, 81 };
 
 static __device__ float fp16_at(const u8 *bytes) {
     const unsigned short bits = bytes[0] | (bytes[1] << 8);
@@ -107,6 +110,32 @@ static __device__ float dot_block_32(const u8 *block, const float *input, u32 la
 
 static __device__ float dot_block_256(const u8 *block, const float *input, u32 lane, u32 kind) {
     float sum = 0;
+    if (kind == TQ1_0 || kind == TQ2_0) {
+        const float scale = fp16_at(block + (kind == TQ1_0 ? 52 : 64));
+        for (u32 group = 0; group < 8; ++group) {
+            const u32 offset = group * 32 + lane;
+            int code;
+            if (kind == TQ2_0) {
+                code = (block[group / 4 * 32 + lane] >> (2 * (group % 4))) & 3;
+            } else {
+                u32 byte_index, trit;
+                if (offset < 160) {
+                    byte_index = lane;
+                    trit = group;
+                } else if (offset < 240) {
+                    byte_index = 32 + (offset - 160) % 16;
+                    trit = (offset - 160) / 16;
+                } else {
+                    byte_index = 48 + (offset - 240) % 4;
+                    trit = (offset - 240) / 4;
+                }
+                const u32 shifted = (block[byte_index] * ternary_powers[trit]) & 255u;
+                code = (shifted * 3) >> 8;
+            }
+            sum += (scale * (code - 1)) * input[offset];
+        }
+        return sum;
+    }
     if (kind == IQ4_XS) {
         const float d = fp16_at(block);
         const u32 high = u32(block[2]) | (u32(block[3]) << 8);

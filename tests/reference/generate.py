@@ -24,6 +24,8 @@ PHI3_128K = (
     "Phi-3-mini-128k-instruct.Q4_K_M.gguf", "3b27c1a245243b3eadf6db453ddefd419a31e388820824beeba1c60eee17d05e",
 )
 PHI3_PROMPT = "<|user|>\nWhat is the capital of France? Answer briefly.<|end|>\n<|assistant|>\n"
+GPT2_PROMPT = "In 2024, we're writing 123456 in English.\nThe number is"
+MOE_PROMPT = "<|im_start|>user\nWhat is 2 + 2?<|im_end|>\n<|im_start|>assistant\n<think>\n\n</think>\n\n"
 VISION_FILES = {
     "tinygemma3-Q8_0.gguf": "7566ae7219c93ea2ecc692a931ee122d30c55261d0e2c3347acb8b939d2e9abd",
     "mmproj-tinygemma3.gguf": "93c2ba8c34574dd8f2dfda64931fc20943de2f941bfe03e6e9eca68951b80604",
@@ -58,21 +60,29 @@ CASES = [
     ("qwen35", "Qwen3.5-0.8B-Q4_0.gguf", "444406ddd926550c724ec18d5120a9d40ded44908a063b0e66e9a7e5464c652c",
      "<|im_start|>user\nこんにちは<|im_end|>\n<|im_start|>assistant\n<think>\n", 256),
     ("moe", "loggenix-moe-0.12B-A0.08B-v2.Q8_0.gguf", "3da69512d5b11ac8842a1393ef1db7e9172e2e5b6b8a0cb1eb5e977f9f44c1b4",
-     "<|im_start|>user\nWhat is 2 + 2?<|im_end|>\n<|im_start|>assistant\n<think>\n\n</think>\n\n", 256),
+     MOE_PROMPT, 256),
+    ("moe-tq1-0", "loggenix-moe-tq1_0.gguf", "2082ee6f0181a3ef469da7bcf173649a5e47d1860db8e01d89cb43b4b2b1e000",
+     MOE_PROMPT, 256),
+    ("moe-tq2-0", "loggenix-moe-tq2_0.gguf", "ba4759205b65a8c805c836e3bd73eae29411fe60025986777b68066b9343ce0d",
+     MOE_PROMPT, 256),
     ("llama32", "Llama-3.2-1B-Instruct-Q4_0.gguf", "fa0390e7c043f89ae1847bd6682d748041a99d4ef3de0e0b27d33b6af97a8be8",
      "Write 123456 in English. 日本語は？\n", 64),
     ("lfm2", "LFM2-350M-Q4_0.gguf", "8e3ebc1c608dc8683adf8c3b3e6a40e2f4eab22aa33b908bff2ac03a1c16d796",
      "<|im_start|>user\nWhat is 2+2?<|im_end|>\n<|im_start|>assistant\n", 128),
     ("gpt2", "distilgpt2.Q4_K_S.gguf", "ee814e32dc211e5327e7294980a9f42893b03e06c50ee3e3d7c1f70590b183cb",
-     "In 2024, we're writing 123456 in English.\nThe number is", 64),
+     GPT2_PROMPT, 64),
     ("phi3-mini", "Phi-3-mini-4k-instruct-q4.gguf", "8a83c7fb9049a9b2e92266fa7ad04933bb53aa1e85136b7b30f1b8000ff2edef",
      PHI3_PROMPT, 64),
     ("phi3-mini-128k-short", *PHI3_128K, PHI3_PROMPT, 64),
     ("phi3-mini-128k-long", *PHI3_128K, PHI3_PROMPT, 4097),
     ("gpt2-q2-k", "distilgpt2.Q2_K.gguf", "2814697719664bb69a7e6081d2d23fe0caab81afe8b7982b4220a17532579cbb",
-     "In 2024, we're writing 123456 in English.\nThe number is", 64),
+     GPT2_PROMPT, 64),
     ("gpt2-q3-k", "distilgpt2.Q3_K_S.gguf", "14b1f437231bac38adaf689f34b9a790befb3bfcef31945d7de4acaab9ce7350",
-     "In 2024, we're writing 123456 in English.\nThe number is", 64),
+     GPT2_PROMPT, 64),
+    ("gpt2-tq1-0", "distilgpt2.TQ1_0.gguf", "6d240b17a84350032b0d59fb3ab1d4e2c9fc1591805d75ca40923ee4bf0662b2",
+     GPT2_PROMPT, 64),
+    ("gpt2-tq2-0", "distilgpt2.TQ2_0.gguf", "66636f9b584ccb0f5bdaaff7c3ffd28c07f22667d5055d46bb0a5fbdfe46b14c",
+     GPT2_PROMPT, 64),
     ("smollm-iq4-xs", "SmolLM2-135M-Instruct-IQ4_XS.gguf", "d766661c2e39c3da78d8eddf15287af263dce1eedc1c9c8093ed8e54eb067dbc",
      "<|im_start|>user\nWhat is 2+2?<|im_end|>\n<|im_start|>assistant\n", 64),
     ("gemma3-270m", *GEMMA3,
@@ -325,7 +335,8 @@ def main():
                                                                       "ngram-simple", "ngram-map", "ngram-mod",
                                                                       "ngram-cache", "dry", "dry-bpe", "adaptive",
                                                                       "infill", "infill-bpe", "infill-coder", "k-quants",
-                                                                      "iq4", "compact-quants", "compact-model", "json-schema", "vision", "qwen3vl-vision", "audio",
+                                                                      "iq4", "compact-quants", "compact-model", "ternary-quants",
+                                                                      "json-schema", "vision", "qwen3vl-vision", "audio",
                                                                       "audio-resampled", "audio-adpcm", "audio-mp3",
                                                                       "audio-mpeg", "wav", "flac", "mp3", "mpeg"]
                         + list(CACHE_CASES),
@@ -349,7 +360,8 @@ def main():
                 write_qwen3vl_reference(media_probe, args.qwen3vl_models or args.models, directory, parser)
             for variant in audio_cases:
                 write_audio_reference(media_probe, args.audio_models or args.models, directory, parser, variant)
-        quant_cases = [name for name in ["k-quants", "iq4", "compact-quants"] if not args.case or name in args.case]
+        quant_cases = [name for name in ["k-quants", "iq4", "compact-quants", "ternary-quants"]
+                       if not args.case or name in args.case]
         if quant_cases:
             quant_probe = Path(directory) / "k_quant_probe"
             build_probe(args.checkout, libraries, "k_quant_probe.c", quant_probe,
@@ -554,7 +566,9 @@ def main():
             model = args.models / file
             if digest(model) != sha256:
                 parser.error(f"unexpected SHA-256 for {model}")
-            frames = 10 if name.startswith("phi3-mini") else {"stories": 8, "llama32": 6, "gemma3-270m-swa": 2}.get(name, 4)
+            frames = 10 if name.startswith("phi3-mini") else {
+                "stories": 8, "llama32": 6, "gpt2-tq1-0": 6, "gpt2-tq2-0": 6, "gemma3-270m-swa": 2,
+            }.get(name, 4)
             result = json.loads(subprocess.check_output([probe, model, prompt, str(context), str(frames)]))
             payload = dict(reference=REFERENCE, file=file, sha256=sha256, prompt=prompt, context=context, **result)
             (HERE / f"{name}.json").write_text(json.dumps(payload, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")

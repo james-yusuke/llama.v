@@ -183,6 +183,22 @@ fn test_compact_gguf_matches_pinned_reference() ! {
 	}
 }
 
+fn test_ternary_gguf_matches_pinned_reference() ! {
+	models := os.getenv('LLAMA_V_TERNARY_MODELS')
+	if models != '' {
+		compare_reference('gpt2-tq1-0', models, f32(0.0001))!
+		compare_reference('gpt2-tq2-0', models, f32(0.0001))!
+	}
+}
+
+fn test_ternary_moe_matches_pinned_reference() ! {
+	models := os.getenv('LLAMA_V_TERNARY_MOE_MODELS')
+	if models != '' {
+		compare_reference('moe-tq1-0', models, f32(0.15))!
+		compare_reference('moe-tq2-0', models, f32(0.15))!
+	}
+}
+
 @[params]
 struct ReferenceOptions {
 	cache_bytes u64 = cache_byte_limit

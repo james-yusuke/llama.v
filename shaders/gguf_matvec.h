@@ -23,6 +23,8 @@ enum WeightType {
     Q6_K = 14,
     IQ4_NL = 20,
     IQ4_XS = 23,
+    TQ1_0 = 34,
+    TQ2_0 = 35,
     MXFP4 = 39,
     NVFP4 = 40,
     Q1_0 = 41,
@@ -32,6 +34,7 @@ enum WeightType {
 GGUF_CONSTANT int iq4_values[16] = { -127, -104, -83, -65, -49, -35, -22, -10,
                                1, 13, 25, 38, 53, 69, 89, 113 };
 GGUF_CONSTANT int fp4_values[16] = { 0, 1, 2, 3, 4, 6, 8, 12, 0, -1, -2, -3, -4, -6, -8, -12 };
+GGUF_CONSTANT uint ternary_powers[5] = { 1, 3, 9, 27, 81 };
 
 static float gguf_float_bits(uint bits) {
 #ifdef __OPENCL_C_VERSION__
@@ -101,6 +104,27 @@ static float linear_weight(GGUF_GLOBAL const uchar *block, uint lane, uint kind)
 }
 
 static float k_weight(GGUF_GLOBAL const uchar *block, uint group, uint lane, uint kind) {
+    if (kind == TQ1_0) {
+        const uint offset = group * 32 + lane;
+        uint byte_index, trit;
+        if (offset < 160) {
+            byte_index = lane;
+            trit = group;
+        } else if (offset < 240) {
+            byte_index = 32 + (offset - 160) % 16;
+            trit = (offset - 160) / 16;
+        } else {
+            byte_index = 48 + (offset - 240) % 4;
+            trit = (offset - 240) / 4;
+        }
+        const uint shifted = ((uint)block[byte_index] * ternary_powers[trit]) & 255u;
+        return read_half(block + 52) * (float)((int)((shifted * 3) >> 8) - 1);
+    }
+    if (kind == TQ2_0) {
+        const uint packed = block[group / 4 * 32 + lane];
+        const int value = (int)((packed >> (2 * (group % 4))) & 3);
+        return read_half(block + 64) * (float)(value - 1);
+    }
     if (kind == IQ4_XS) {
         const uint high = (uint)(block[2]) | ((uint)(block[3]) << 8);
         const uint low = (block[4 + group / 2] >> (4 * (group % 2))) & 15;

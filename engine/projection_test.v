@@ -288,6 +288,13 @@ fn test_compact_quants_against_pinned_ggml() {
 	assert nvfp4_scale(127) == 0
 }
 
+fn test_ternary_quants_against_pinned_ggml() ! {
+	check_quant_fixture('ternary-quants', {
+		'tq1_0': WeightKind.tq1_0
+		'tq2_0': WeightKind.tq2_0
+	})!
+}
+
 fn test_matmul_scales_select_expert_and_output_channel() ! {
 	weights := [u8(0x38), 0x38, 0x38, 0x38, 0x38, 0x38, 0x38, 0x38]
 	scales := [f32(0.5), 1, 2, 4]
@@ -375,6 +382,30 @@ fn check_quant_fixture(name string, kinds map[string]WeightKind) ! {
 		cpu_projection := cpu.project_weight(weight, fixture.input)!
 		for i in 0 .. fixture.rows {
 			assert math.abs(cpu_projection[i] - example.rounded_projection[i]) <= 0.0001, '${kind} CPU projection row ${i}'
+		}
+		if kind.is_ternary() {
+			experts := 3
+			rows := fixture.rows / experts
+			assert rows * experts == fixture.rows
+			g := Gguf{
+				tensors: {
+					'experts.weight': TensorInfo{
+						shape: [fixture.cols, rows, experts]
+						kind:  kind
+						size:  u64(packed.len)
+						count: u64(fixture.rows) * u64(fixture.cols)
+						data:  unsafe { &u8(packed.data) }
+					}
+				}
+			}
+			matrices := g.expert_matrices('experts.weight', rows, fixture.cols, experts)!
+			for expert, matrix in matrices {
+				values := backend.project(matrix, input)!
+				for row, value in values {
+					expected := example.rounded_projection[expert * rows + row]
+					assert math.abs(value - expected) <= 0.0001, '${kind} expert ${expert} row ${row}'
+				}
+			}
 		}
 	}
 }

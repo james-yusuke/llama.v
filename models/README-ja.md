@@ -186,6 +186,8 @@ printf '%s  %s\n' ee814e32dc211e5327e7294980a9f42893b03e06c50ee3e3d7c1f70590b183
 
 上記の Q4_K_S ファイルから、Q1_0、Q2_0、MXFP4、NVFP4、F8_E4M3 を比較するための混合形式の GGUF を生成できます。 [再現手順](../docs/engine-parity.md#fp4-fp8-and-low-bit-weights)
 
+同じファイルを固定版の `llama-quantize` で変換した TQ1_0 と TQ2_0 の GGUF も比較できます。 [三値量子化モデルの再現手順](../docs/engine-parity.md#ternary-weights)
+
 </details>
 
 <details>
@@ -363,6 +365,8 @@ curl -fL "https://huggingface.co/mradermacher/loggenix-moe-0.12B-A0.08B-e5-lr5e4
 ./llama-v --gpu -m "models/$file" -n 22 \
   -p $'<|im_start|>user\nWhat is 2 + 2?<|im_end|>\n<|im_start|>assistant\n<think>\n\n</think>\n\n'
 ```
+
+上記のファイルから、ルーティング付きエキスパートの重みを TQ1_0 と TQ2_0 に変換して比較できます。 [再現手順](../docs/engine-parity.md#ternary-weights)
 
 </details>
 

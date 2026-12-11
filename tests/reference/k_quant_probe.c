@@ -37,19 +37,21 @@ static int print_gelu(void) {
 int main(int argc, char **argv) {
     const bool iq4 = argc == 2 && strcmp(argv[1], "iq4") == 0;
     const bool compact = argc == 2 && strcmp(argv[1], "compact-quants") == 0;
-    if (argc > 2 || (argc == 2 && !iq4 && !compact)) return 2;
+    const bool ternary = argc == 2 && strcmp(argv[1], "ternary-quants") == 0;
+    if (argc > 2 || (argc == 2 && !iq4 && !compact && !ternary)) return 2;
     ggml_cpu_init();
     const enum ggml_type base_kinds[] = { iq4 ? GGML_TYPE_IQ4_NL : GGML_TYPE_Q2_K,
                                          iq4 ? GGML_TYPE_IQ4_XS : GGML_TYPE_Q3_K };
     const enum ggml_type compact_kinds[] = { GGML_TYPE_MXFP4, GGML_TYPE_NVFP4, GGML_TYPE_Q1_0,
                                              GGML_TYPE_Q2_0, GGML_TYPE_F8_E4M3 };
-    const enum ggml_type *kinds = compact ? compact_kinds : base_kinds;
+    const enum ggml_type ternary_kinds[] = { GGML_TYPE_TQ1_0, GGML_TYPE_TQ2_0 };
+    const enum ggml_type *kinds = compact ? compact_kinds : ternary ? ternary_kinds : base_kinds;
     const int count = compact ? sizeof(compact_kinds) / sizeof(*compact_kinds) : 2;
     float input[cols];
     for (int i = 0; i < cols; ++i) input[i] = (float)((i * 37 + 11) % 119 - 59) / 64;
     printf("{\"rows\":%d,\"cols\":%d,\"input\":", rows, cols);
     print_floats(input, cols);
-    if (!iq4 && !compact && print_gelu() != 0) return 1;
+    if (argc == 1 && print_gelu() != 0) return 1;
     if (compact) {
         unsigned char codes[256];
         float decoded[256];

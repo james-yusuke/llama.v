@@ -9,14 +9,14 @@ V has inference layouts for 10 of 183 model architectures. Multimodal projector 
 | Architecture | Evidence |
 | --- | --- |
 | `gemma3` | [Gemma 3 270M Q8_0](../tests/reference/gemma3-270m.json), [TinyGemma3 vision](../tests/reference/vision.json) |
-| `gpt2` | [DistilGPT2 Q4_K_S](../tests/reference/gpt2.json), [DistilGPT2 mixed quantization](../tests/reference/compact-model.json) |
+| `gpt2` | [DistilGPT2 Q4_K_S](../tests/reference/gpt2.json), [DistilGPT2 mixed quantization](../tests/reference/compact-model.json), [TQ1_0](../tests/reference/gpt2-tq1-0.json), [TQ2_0](../tests/reference/gpt2-tq2-0.json) |
 | `lfm2` | [LFM2-350M Q4_0](../tests/reference/lfm2.json) |
 | `llama` | [stories260K F32](../tests/reference/stories.json), [Llama 3.2 1B Q4_0](../tests/reference/llama32.json) |
 | `phi3` | [Phi-3 Mini 4K Instruct Q4_K_M](../tests/reference/phi3-mini.json), [128K short factors](../tests/reference/phi3-mini-128k-short.json), [128K long factors](../tests/reference/phi3-mini-128k-long.json) |
 | `qwen2` | [Qwen2.5-Coder Q4_0 completion](../tests/reference/infill-coder.json) |
 | `qwen3` | [Qwen3-0.6B and DeepSeek distill smoke tests](engine-parity.md) |
 | `qwen35` | [Qwen3.5-0.8B Q4_0](../tests/reference/qwen35.json) |
-| `qwen3moe` | [Loggenix MoE Q8_0](../tests/reference/moe.json) |
+| `qwen3moe` | [Loggenix MoE Q8_0](../tests/reference/moe.json), [TQ1_0](../tests/reference/moe-tq1-0.json), [TQ2_0](../tests/reference/moe-tq2-0.json) |
 | `qwen3vl` | [Qwen3-VL-2B images](../tests/reference/qwen3vl-vision.json), [Qwen3-ASR-0.6B WAV transcription](../tests/reference/audio.json), [48 kHz WAV transcription](../tests/reference/audio-resampled.json), [FLAC decoding and transcription](engine-parity.md#native-flac), [WAV ADPCM transcription](../tests/reference/audio-adpcm.json), [MP3 transcription](../tests/reference/audio-mp3.json), [MPEG Audio Layer I and II transcription](../tests/reference/audio-mpeg.json) |
 
 <details>
@@ -70,20 +70,20 @@ V has inference layouts for 10 of 183 model architectures. Multimodal projector 
 
 ## GGML tensor types
 
-V coverage recorded for 20 of 36 entries. [Pinned registry](https://github.com/ggml-org/llama.cpp/blob/1579b02545274244eb159d204218d8dfab37baf0/ggml/include/ggml.h)
+V coverage recorded for 22 of 36 entries. [Pinned registry](https://github.com/ggml-org/llama.cpp/blob/1579b02545274244eb159d204218d8dfab37baf0/ggml/include/ggml.h)
 
 `BF16`, `F16`, `F32`, `F8_E4M3`, `IQ4_NL`, `IQ4_XS`, `MXFP4`, `NVFP4`
 
 `Q1_0`, `Q2_0`, `Q2_K`, `Q3_K`, `Q4_0`, `Q4_1`, `Q4_K`, `Q5_0`
 
-`Q5_1`, `Q5_K`, `Q6_K`, `Q8_0`
+`Q5_1`, `Q5_K`, `Q6_K`, `Q8_0`, `TQ1_0`, `TQ2_0`
 
 <details>
-<summary>Remaining entries (16)</summary>
+<summary>Remaining entries (14)</summary>
 
 `F64`, `I16`, `I32`, `I64`, `I8`, `IQ1_M`, `IQ1_S`, `IQ2_S`
 
-`IQ2_XS`, `IQ2_XXS`, `IQ3_S`, `IQ3_XXS`, `Q8_1`, `Q8_K`, `TQ1_0`, `TQ2_0`
+`IQ2_XS`, `IQ2_XXS`, `IQ3_S`, `IQ3_XXS`, `Q8_1`, `Q8_K`
 
 </details>
 

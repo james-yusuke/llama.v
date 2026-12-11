@@ -13,7 +13,8 @@ MODEL_EVIDENCE = {
     "gemma3": "[Gemma 3 270M Q8_0](../tests/reference/gemma3-270m.json), "
               "[TinyGemma3 vision](../tests/reference/vision.json)",
     "gpt2": "[DistilGPT2 Q4_K_S](../tests/reference/gpt2.json), "
-            "[DistilGPT2 mixed quantization](../tests/reference/compact-model.json)",
+            "[DistilGPT2 mixed quantization](../tests/reference/compact-model.json), "
+            "[TQ1_0](../tests/reference/gpt2-tq1-0.json), [TQ2_0](../tests/reference/gpt2-tq2-0.json)",
     "lfm2": "[LFM2-350M Q4_0](../tests/reference/lfm2.json)",
     "llama": "[stories260K F32](../tests/reference/stories.json), "
              "[Llama 3.2 1B Q4_0](../tests/reference/llama32.json)",
@@ -22,7 +23,8 @@ MODEL_EVIDENCE = {
             "[128K long factors](../tests/reference/phi3-mini-128k-long.json)",
     "qwen2": "[Qwen2.5-Coder Q4_0 completion](../tests/reference/infill-coder.json)",
     "qwen3": "[Qwen3-0.6B and DeepSeek distill smoke tests](engine-parity.md)",
-    "qwen3moe": "[Loggenix MoE Q8_0](../tests/reference/moe.json)",
+    "qwen3moe": "[Loggenix MoE Q8_0](../tests/reference/moe.json), "
+                "[TQ1_0](../tests/reference/moe-tq1-0.json), [TQ2_0](../tests/reference/moe-tq2-0.json)",
     "qwen35": "[Qwen3.5-0.8B Q4_0](../tests/reference/qwen35.json)",
     "qwen3vl": "[Qwen3-VL-2B images](../tests/reference/qwen3vl-vision.json), "
                "[Qwen3-ASR-0.6B WAV transcription](../tests/reference/audio.json), "
@@ -33,7 +35,7 @@ MODEL_EVIDENCE = {
                "[MPEG Audio Layer I and II transcription](../tests/reference/audio-mpeg.json)",
 }
 WEIGHTS = {"F32", "F16", "BF16", "Q1_0", "Q2_0", "Q4_0", "Q4_1", "Q5_0", "Q5_1", "Q8_0", "Q2_K", "Q3_K", "Q4_K",
-           "Q5_K", "Q6_K", "IQ4_NL", "IQ4_XS", "MXFP4", "NVFP4", "F8_E4M3"}
+           "Q5_K", "Q6_K", "IQ4_NL", "IQ4_XS", "MXFP4", "NVFP4", "F8_E4M3", "TQ1_0", "TQ2_0"}
 VOCAB = {"SPM", "BPE"}
 PRETOKENIZERS = {"GPT2", "LLAMA3", "QWEN2", "QWEN35", "SMOLLM"}
 PROJECTORS = {"gemma3", "qwen3a", "qwen3vl_merger"}

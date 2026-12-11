@@ -9,7 +9,7 @@ while the shipped engine uses V, VTL/VSL and the platform GPU drivers.
 | --- | --- |
 | Model loading | Little-endian GGUF v2/v3 with 64-bit tensor offsets and sharded files. Tests check missing shards, metadata mismatches, duplicate names, range errors and offsets above 4 GiB. Mapped files, decoded weights, GPU weights and caches have configurable byte budgets. |
 | Model architectures | Llama, Qwen2, Qwen3, Qwen3 MoE, Qwen3.5 text, Qwen3-VL with DeepStack, Qwen3-ASR, Gemma 3 text and TinyGemma3 vision, GPT-2, Phi-3 Mini 4K and 128K, and dense causal LFM2. |
-| Weights | F32, F16, BF16, F8_E4M3, Q1_0, Q2_0, Q4_0, Q4_1, Q5_0, Q5_1, Q8_0, Q2_K, Q3_K, Q4_K, Q5_K, Q6_K, IQ4_NL, IQ4_XS, MXFP4, and NVFP4. F16, BF16, and F8_E4M3 use F32 projection storage. K-quant and IQ4_XS projections round activations to Q8_K. IQ4_NL, Q1_0, Q2_0, MXFP4, and NVFP4 use Q8_0 rounding. The CPU uses integer inner products for Q2_K, Q3_K, both IQ4 formats, Q1_0, Q2_0, MXFP4, and NVFP4. |
+| Weights | F32, F16, BF16, F8_E4M3, Q1_0, Q2_0, Q4_0, Q4_1, Q5_0, Q5_1, Q8_0, Q2_K, Q3_K, Q4_K, Q5_K, Q6_K, IQ4_NL, IQ4_XS, TQ1_0, TQ2_0, MXFP4, and NVFP4. F16, BF16, and F8_E4M3 use F32 projection storage. K-quant, IQ4_XS, TQ1_0, and TQ2_0 projections round activations to Q8_K. IQ4_NL, Q1_0, Q2_0, MXFP4, and NVFP4 use Q8_0 rounding. The CPU uses integer inner products for Q2_K, Q3_K, both IQ4 formats, Q1_0, Q2_0, TQ1_0, TQ2_0, MXFP4, and NVFP4. |
 | Tokenization | SentencePiece-style Llama and byte-level BPE, including Llama 3 and GPT-2. End-of-generation IDs match the recorded model fixtures. |
 | Inference state | V contexts keep a dense F32 KV cache and recurrent state for Qwen3.5 and LFM2. Gemma 3 local layers mask cached tokens outside the sliding window. Batch contexts keep separate caches and positions per sequence. |
 
@@ -869,6 +869,70 @@ python3 tests/reference/generate.py .build/port-reference/upstream .build/port-r
   --case compact-quants --case compact-model
 LLAMA_V_COMPACT_MODELS=.build/port-reference/compact-quants v -prod test engine/reference_test.v
 ```
+
+### Ternary weights
+
+TQ1_0 and TQ2_0 pack 256 weights in 54 and 66 bytes, respectively. The
+tensor fixture checks block expansion and Q8_K inner products on three
+blocks per row and checks the matrix slices loaded for three experts. The CPU
+computes the dot product in integers before applying the two block scales.
+The GPU kernels consume the same rounded activations
+expanded to F32. [Pinned block layouts](https://github.com/ggml-org/llama.cpp/blob/1579b02545274244eb159d204218d8dfab37baf0/ggml/src/ggml-common.h#L270-L288) · [Tensor fixture](../tests/reference/ternary-quants.json)
+
+The two DistilGPT2 fixtures use the pinned quantizer in pure mode for every
+eligible matrix. The prompt and end-of-generation IDs match on the tested
+backends. Both replays require exact greedy IDs and a maximum sampled logit
+error of `0.0001`. [TQ1_0 fixture](../tests/reference/gpt2-tq1-0.json) · [TQ2_0 fixture](../tests/reference/gpt2-tq2-0.json)
+
+| Apple M4 backend | TQ1_0 error and IDs | TQ2_0 error and IDs |
+| --- | --- | --- |
+| CPU | 1.91 × 10⁻⁶ · 6/6 | 1.91 × 10⁻⁶ · 6/6 |
+| Vulkan (MoltenVK) | 1.91 × 10⁻⁶ · 6/6 | 1.91 × 10⁻⁶ · 6/6 |
+| Metal | 2.38 × 10⁻⁶ · 6/6 | 2.38 × 10⁻⁶ · 6/6 |
+| OpenCL | 1.91 × 10⁻⁶ · 6/6 | 1.91 × 10⁻⁶ · 6/6 |
+
+The CUDA kernel is part of the Windows CUDA build. NVIDIA device inference
+remains pending.
+
+With the verified DistilGPT2 Q4_K_S model and a pinned CPU build of llama.cpp,
+re-quantize the model and record the reference outputs. Set the same backend
+flags and environment variables as in the preceding GPU replay to run the
+ternary tests on a device. [Source model download](../models/README.md#download-and-run)
+
+```sh
+reference=.build/port-reference
+ternary_models="$reference/ternary-models"
+mkdir -p "$ternary_models"
+for kind in TQ1_0 TQ2_0; do
+  "$reference/build/bin/llama-quantize" --pure --allow-requantize \
+    models/distilgpt2.Q4_K_S.gguf "$ternary_models/distilgpt2.$kind.gguf" "$kind" 1
+done
+python3 tests/reference/generate.py "$reference/upstream" "$reference/build" \
+  --models "$ternary_models" --case ternary-quants --case gpt2-tq1-0 --case gpt2-tq2-0
+LLAMA_V_TERNARY_MODELS="$ternary_models" v -prod test engine/reference_test.v
+```
+
+The Loggenix MoE fixtures verify packed tensors with two of eight experts
+selected per token. Both formats matched prompt and EOG IDs and reached the
+same EOG after three greedy selections on every tested backend. The maximum
+sampled logit errors for both formats were 0.05759 on CPU, 0.10813 on Vulkan,
+0.08652 on Metal, and 0.05801 on OpenCL. The replays allow up to 0.15 and
+require every greedy ID to match. [TQ1_0 fixture](../tests/reference/moe-tq1-0.json) · [TQ2_0 fixture](../tests/reference/moe-tq2-0.json)
+
+```sh
+reference=.build/port-reference
+ternary_moe="$reference/ternary-moe"
+mkdir -p "$ternary_moe"
+for kind in tq1_0 tq2_0; do
+  "$reference/build/bin/llama-quantize" --pure --allow-requantize \
+    models/loggenix-moe-0.12B-A0.08B-v2.Q8_0.gguf "$ternary_moe/loggenix-moe-$kind.gguf" "$kind" 1
+done
+python3 tests/reference/generate.py "$reference/upstream" "$reference/build" \
+  --models "$ternary_moe" --case moe-tq1-0 --case moe-tq2-0
+LLAMA_V_TERNARY_MOE_MODELS="$ternary_moe" v -prod test engine/reference_test.v
+```
+
+### Reference test limits
 
 The bundled case gates CI. The extended cases require exact prompt and EOG
 IDs. They also require exact greedy IDs outside the recorded Q4_K_S, Q3_K_S and IQ4_XS differences.

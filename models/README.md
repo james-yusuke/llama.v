@@ -187,6 +187,8 @@ Use their filenames in the download command and verify the corresponding SHA-256
 
 The reference suite can use the Q4_K_S file above to generate a mixed-format GGUF for testing Q1_0, Q2_0, MXFP4, NVFP4, and F8_E4M3. [Reproduction commands](../docs/engine-parity.md#fp4-fp8-and-low-bit-weights)
 
+The suite also verifies TQ1_0 and TQ2_0 GGUFs generated from the same file with the pinned `llama-quantize` tool. [Ternary quantization commands](../docs/engine-parity.md#ternary-weights)
+
 </details>
 
 <details>
@@ -364,6 +366,8 @@ curl -fL "https://huggingface.co/mradermacher/loggenix-moe-0.12B-A0.08B-e5-lr5e4
 ./llama-v --gpu -m "models/$file" -n 22 \
   -p $'<|im_start|>user\nWhat is 2 + 2?<|im_end|>\n<|im_start|>assistant\n<think>\n\n</think>\n\n'
 ```
+
+The reference suite uses this file to generate TQ1_0 and TQ2_0 versions with routed expert weights. [Reproduction commands](../docs/engine-parity.md#ternary-weights)
 
 </details>
 
