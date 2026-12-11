@@ -8,7 +8,7 @@ while the shipped engine uses V, VTL/VSL and the platform GPU drivers.
 | Area | Current coverage |
 | --- | --- |
 | Model loading | Little-endian GGUF v2/v3 with 64-bit tensor offsets and sharded files. Tests check missing shards, metadata mismatches, duplicate names, range errors and offsets above 4 GiB. Mapped files, decoded weights, GPU weights and caches have configurable byte budgets. |
-| Model architectures | Llama, Qwen2, Qwen3, Qwen3 MoE, Qwen3.5 text, Qwen3-VL with DeepStack, Qwen3-ASR, Gemma 3 text and TinyGemma3 vision, GPT-2, Phi-3 Mini 4K, and dense causal LFM2. |
+| Model architectures | Llama, Qwen2, Qwen3, Qwen3 MoE, Qwen3.5 text, Qwen3-VL with DeepStack, Qwen3-ASR, Gemma 3 text and TinyGemma3 vision, GPT-2, Phi-3 Mini 4K and 128K, and dense causal LFM2. |
 | Weights | F32, F16, BF16, Q4_0, Q4_1, Q5_0, Q5_1, Q8_0, Q2_K, Q3_K, Q4_K, Q5_K, Q6_K, IQ4_NL and IQ4_XS. F16 and BF16 weights use F32 projection storage. K-quant and IQ4_XS projections round activations to Q8_K. IQ4_NL uses Q8_0 rounding. The CPU uses integer inner products for Q2_K, Q3_K and both IQ4 formats. |
 | Tokenization | SentencePiece-style Llama and byte-level BPE, including Llama 3 and GPT-2. End-of-generation IDs match the recorded model fixtures. |
 | Inference state | V contexts keep a dense F32 KV cache and recurrent state for Qwen3.5 and LFM2. Gemma 3 local layers mask cached tokens outside the sliding window. Batch contexts keep separate caches and positions per sequence. |
@@ -468,8 +468,7 @@ the range from -10 to 10. The V implementation applies the same rounding.
 Microsoft's official Q4_K_M GGUF uses fused QKV, split-half RoPE, query scaling
 before attention and a fused SwiGLU projection. SentencePiece trims ASCII
 whitespace after the model's chat delimiters. The reference replays the full
-answer and checks EOG token 32007. LongRoPE variants and layouts with
-attention biases remain pending. [Pinned Phi-3 graph](https://github.com/ggml-org/llama.cpp/blob/1579b02545274244eb159d204218d8dfab37baf0/src/models/phi3.cpp) · [Model and license](../models/README.md#sources-and-licenses)
+answer and checks EOG token 32007. Layouts with attention biases remain pending. [Pinned Phi-3 graph](https://github.com/ggml-org/llama.cpp/blob/1579b02545274244eb159d204218d8dfab37baf0/src/models/phi3.cpp) · [Model and license](../models/README.md#sources-and-licenses)
 
 ```sh
 python3 tests/reference/generate.py .build/port-reference/upstream .build/port-reference/build \
@@ -490,6 +489,39 @@ among the reference logits and the regression limits.
 
 With the pinned engine's additional CPU buffers disabled, its shared top-16
 logits changed by up to 1.0280 over the first four steps with the same greedy IDs.
+
+### Phi-3 Mini 128K LongRoPE
+
+The Q4_K_M GGUF places the short and long frequency factor tensors at model
+level. Phi-3 divides each RoPE phase by its selected factor and applies the
+GGUF attention scale to both the sine and cosine. The pinned engine uses the
+sequence capacity rounded up to a multiple of 256 to select the factors.
+Contexts that use different factors reject restores and copies of populated
+KV caches between them. [Pinned factor selection](https://github.com/ggml-org/llama.cpp/blob/1579b02545274244eb159d204218d8dfab37baf0/src/llama-model.cpp#L3006) · [Model and license](../models/README.md#sources-and-licenses)
+
+The fixtures use the same short prompt at capacities of 64 and 4,097 positions.
+The pinned engine pads those capacities to 256 and 4,352, selecting opposite
+sides of the 4,096-position boundary. In the first frame, the pinned logit for
+token 3444 rises by 1.5665 when switching to long factors. The V test checks
+for the shift alongside tokenization, EOG and fixed-sequence logits. Each
+backend matched both greedy selections, including EOG, with both factor sets.
+
+| Apple M4 backend | Maximum absolute logit difference with short factors | Maximum absolute logit difference with long factors |
+| --- | ---: | ---: |
+| CPU | 0.85563 | 0.65963 |
+| VTL Vulkan | 0.93543 | 0.66917 |
+| Metal | 1.00786 | 0.57084 |
+| OpenCL | 0.69160 | 0.67543 |
+
+The regression limits are 1.2 for short factors and 0.85 for long factors.
+Verification with a full 128K-token prompt and the YaRN extrapolation port
+remain pending.
+
+```sh
+python3 tests/reference/generate.py .build/port-reference/upstream .build/port-reference/build \
+  --case phi3-mini-128k-short --case phi3-mini-128k-long --models models
+LLAMA_V_PHI3_LONG_MODELS=models v -prod test engine/reference_test.v
+```
 
 ### K-quants and IQ4
 

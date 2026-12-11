@@ -128,6 +128,11 @@ pub fn (mut batch BatchContext) copy_sequence(source_id int, destination_id int)
 	if source.position > destination.capacity {
 		return error('source prefix exceeds the destination sequence capacity')
 	}
+	rope := batch.model.config.phi3_rope
+	if source.position > 0 && rope.context_dependent()
+		&& rope.uses_long_factors(source.capacity) != rope.uses_long_factors(destination.capacity) {
+		return error('cannot copy a prefix across different Phi-3 RoPE modes')
+	}
 	source_arrays := source.snapshot_cache(source.position)
 	mut destination_arrays := destination.snapshot_cache(source.position)
 	for i, mut values in destination_arrays {

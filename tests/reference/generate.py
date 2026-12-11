@@ -16,6 +16,10 @@ HERE = Path(__file__).resolve().parent
 GEMMA3 = (
     "gemma-3-270m-it-Q8_0.gguf", "0ef57d2c838458a1952664260dcba38e5bdda37494f3af732f06e4add24068e3",
 )
+PHI3_128K = (
+    "Phi-3-mini-128k-instruct.Q4_K_M.gguf", "3b27c1a245243b3eadf6db453ddefd419a31e388820824beeba1c60eee17d05e",
+)
+PHI3_PROMPT = "<|user|>\nWhat is the capital of France? Answer briefly.<|end|>\n<|assistant|>\n"
 VISION_FILES = {
     "tinygemma3-Q8_0.gguf": "7566ae7219c93ea2ecc692a931ee122d30c55261d0e2c3347acb8b939d2e9abd",
     "mmproj-tinygemma3.gguf": "93c2ba8c34574dd8f2dfda64931fc20943de2f941bfe03e6e9eca68951b80604",
@@ -46,7 +50,9 @@ CASES = [
     ("gpt2", "distilgpt2.Q4_K_S.gguf", "ee814e32dc211e5327e7294980a9f42893b03e06c50ee3e3d7c1f70590b183cb",
      "In 2024, we're writing 123456 in English.\nThe number is", 64),
     ("phi3-mini", "Phi-3-mini-4k-instruct-q4.gguf", "8a83c7fb9049a9b2e92266fa7ad04933bb53aa1e85136b7b30f1b8000ff2edef",
-     "<|user|>\nWhat is the capital of France? Answer briefly.<|end|>\n<|assistant|>\n", 64),
+     PHI3_PROMPT, 64),
+    ("phi3-mini-128k-short", *PHI3_128K, PHI3_PROMPT, 64),
+    ("phi3-mini-128k-long", *PHI3_128K, PHI3_PROMPT, 4097),
     ("gpt2-q2-k", "distilgpt2.Q2_K.gguf", "2814697719664bb69a7e6081d2d23fe0caab81afe8b7982b4220a17532579cbb",
      "In 2024, we're writing 123456 in English.\nThe number is", 64),
     ("gpt2-q3-k", "distilgpt2.Q3_K_S.gguf", "14b1f437231bac38adaf689f34b9a790befb3bfcef31945d7de4acaab9ce7350",
@@ -414,7 +420,7 @@ def main():
             model = args.models / file
             if digest(model) != sha256:
                 parser.error(f"unexpected SHA-256 for {model}")
-            frames = {"stories": 8, "llama32": 6, "gemma3-270m-swa": 2, "phi3-mini": 10}.get(name, 4)
+            frames = 10 if name.startswith("phi3-mini") else {"stories": 8, "llama32": 6, "gemma3-270m-swa": 2}.get(name, 4)
             result = json.loads(subprocess.check_output([probe, model, prompt, str(context), str(frames)]))
             payload = dict(reference=REFERENCE, file=file, sha256=sha256, prompt=prompt, context=context, **result)
             (HERE / f"{name}.json").write_text(json.dumps(payload, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")

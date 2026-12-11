@@ -28,6 +28,11 @@ struct ReferenceCase {
 	frames    []ReferenceFrame
 }
 
+@[params]
+struct ReferenceOptions {
+	cache_bytes u64 = cache_byte_limit
+}
+
 fn reference_digest(path string) !string {
 	mut file := os.open(path)!
 	defer { file.close() }
@@ -111,14 +116,17 @@ fn reference_backend() Backend {
 	return .cpu
 }
 
-fn compare_reference_with_greedy_budget(name string, models string, logit_budget ?f32, greedy_budget int) ! {
+fn compare_reference_with_greedy_budget(name string, models string, logit_budget ?f32, greedy_budget int, options ReferenceOptions) ![]f32 {
 	fixture := os.join_path(@VMODROOT, 'tests', 'reference', name + '.json')
 	spec := json2.decode[ReferenceCase](os.read_file(fixture)!)!
 	assert spec.reference == reference_revision
 	assert spec.tokens.len > 0 && spec.frames.len > 0
 	path := os.join_path(models, spec.file)
 	assert reference_digest(path)! == spec.sha256
-	mut model := open_model(path, backend: reference_backend())!
+	mut model := open_model(path,
+		backend:         reference_backend()
+		max_cache_bytes: options.cache_bytes
+	)!
 	defer { model.close() or { panic(err) } }
 	prompt := model.tokenize(spec.prompt, spec.context)!
 	assert prompt == spec.tokens
@@ -132,6 +140,7 @@ fn compare_reference_with_greedy_budget(name string, models string, logit_budget
 	mut context := model.new_context(spec.context)!
 	defer { context.close() }
 	mut logits := context.decode(prompt)!
+	first_logits := logits
 	mut max_error := f32(0)
 	mut mismatches := 0
 	for i, frame in spec.frames {
@@ -163,6 +172,7 @@ fn compare_reference_with_greedy_budget(name string, models string, logit_budget
 		assert max_error <= limit, '${name}: max logit error ${max_error} exceeds ${limit}'
 	}
 	assert mismatches <= greedy_budget
+	return first_logits
 }
 
 fn test_stories_matches_pinned_llama_cpp() ! {
@@ -214,6 +224,18 @@ fn test_phi3_mini_reference() ! {
 			else { f32(1.5) }
 		}
 		compare_reference('phi3-mini', models, limit)!
+	}
+}
+
+fn test_phi3_mini_longrope_reference() ! {
+	models := os.getenv('LLAMA_V_PHI3_LONG_MODELS')
+	if models != '' {
+		short := compare_reference_with_greedy_budget('phi3-mini-128k-short', models, f32(1.2), 0)!
+		long := compare_reference_with_greedy_budget('phi3-mini-128k-long', models, f32(0.85), 0,
+			cache_bytes: u64(3200) * 1024 * 1024
+		)!
+		// France is on both reference score lists and has a measurable mode delta.
+		assert long[3444] - short[3444] > 0.5
 	}
 }
 

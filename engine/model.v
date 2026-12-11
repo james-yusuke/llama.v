@@ -26,6 +26,7 @@ struct Config {
 	rope_width   int
 	rope_layout  RopeLayout
 	phi3         bool
+	phi3_rope    Phi3Rope
 	qwen3vl      Qwen3VLConfig
 	expert_count int
 	experts_used int
@@ -139,8 +140,9 @@ fn read_config(g &Gguf, architecture string) !Config {
 		|| rope_width == 0 || rope_width > head_size || rope_width % 2 != 0
 		|| (!is_qwen35 && rope_width != head_size)
 		|| g.optional[u32]('${architecture}.attention.value_length', dim / heads)! != head_size
-		|| (!is_gemma3 && (rope_scaling != 'none' || rope_factor != 1 || (!is_phi3 && sliding != 0)))
+		|| (!is_gemma3 && !is_phi3 && (rope_scaling != 'none' || rope_factor != 1 || sliding != 0))
 		|| (is_gemma3 && rope_scaling !in ['none', 'linear'])
+		|| (is_phi3 && rope_scaling !in ['none', 'linear', 'longrope'])
 		|| rope_factor <= 0 || math.is_inf(rope_factor, 0) || math.is_nan(rope_factor) {
 		return error('unsupported ${architecture} attention dimensions or RoPE scaling')
 	}
@@ -195,6 +197,7 @@ fn read_config(g &Gguf, architecture string) !Config {
 		rope_width:   if is_gpt2 { 0 } else { int(rope_width) }
 		rope_layout:  if architecture == 'llama' { .interleaved } else { .split_half }
 		phi3:         is_phi3
+		phi3_rope:    if is_phi3 { read_phi3_rope(g, rope_width, context)! } else { Phi3Rope{} }
 		qwen3vl:      qwen3vl
 		expert_count: int(expert_count)
 		experts_used: int(experts_used)
@@ -249,6 +252,7 @@ fn load_model(g &Gguf, options ModelOptions) !Model {
 	dense_attention_count := 4 + 3 * int(has_attention_bias) + 2 * int(has_qk_norm)
 	ffn_tensor_count := if c.phi3 { 2 } else { 3 + int(c.expert_count > 0) }
 	mut expected_count := 2 + int(has_output) + 2 * int(is_gpt2) + int(has_output_bias)
+	expected_count += int(c.phi3_rope.short_factors.len > 0) + int(c.phi3_rope.long_factors.len > 0)
 	mut rope_freq := c.rope_frequencies()
 	if architecture == 'llama' && 'rope_freqs.weight' in g.tensors {
 		factors := g.vector('rope_freqs.weight', rope_freq.len)!
@@ -639,16 +643,27 @@ fn rope_angles(frequencies []f64, position int) ([]f32, []f32) {
 	return cosine, sine
 }
 
-fn ggml_rope_angles(width int, base f32, factor f32, position int) ([]f32, []f32) {
+@[params]
+struct RopeAngleOptions {
+	amplitude         f32 = 1
+	frequency_factors []f32
+}
+
+fn ggml_rope_angles(width int, base f32, factor f32, position int, options RopeAngleOptions) ([]f32, []f32) {
 	mut cosine := []f32{len: width / 2}
 	mut sine := []f32{len: width / 2}
 	step := math.powf(base, -2.0 / f32(width))
 	scale := f32(1) / factor
 	mut theta := f32(position)
 	for i in 0 .. cosine.len {
-		angle := theta * scale
-		cosine[i] = math.cosf(angle)
-		sine[i] = math.sinf(angle)
+		divisor := if options.frequency_factors.len == 0 {
+			f32(1)
+		} else {
+			options.frequency_factors[i]
+		}
+		angle := (theta / divisor) * scale
+		cosine[i] = math.cosf(angle) * options.amplitude
+		sine[i] = math.sinf(angle) * options.amplitude
 		theta *= step
 	}
 	return cosine, sine
@@ -670,7 +685,12 @@ fn (m &Model) forward_embedding(id int, position int, context int, need_output b
 fn (m &Model) forward_hidden(mut x []f32, position int, context int, need_output bool, mut cache KvCache, mut backend ProjectorHandle, input DecoderInput) ![]f32 {
 	c := m.config
 	norm_options := RmsNormOptions{ round_variance: c.gemma3.embedding_scale > 0 || c.qwen3vl.rope_axes.len > 0 || c.phi3 }
-	cosine, sine := if c.gemma3.embedding_scale > 0 || c.phi3 {
+	cosine, sine := if c.phi3 {
+		ggml_rope_angles(c.rope_width, c.rope_base, c.rope_factor, position,
+			amplitude:         c.phi3_rope.amplitude
+			frequency_factors: c.phi3_rope.factors(context)
+		)
+	} else if c.gemma3.embedding_scale > 0 {
 		ggml_rope_angles(c.rope_width, c.rope_base, c.rope_factor, position)
 	} else if c.qwen3vl.rope_axes.len > 0 {
 		rope := input.rope or { mrope_text_position(position) }

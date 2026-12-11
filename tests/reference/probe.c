@@ -23,7 +23,8 @@ int main(int argc, char **argv) {
     struct llama_model *model = llama_model_load_from_file(argv[1], mp);
     if (!model) return 1;
     struct llama_context_params cp = llama_context_default_params();
-    cp.n_ctx = cp.n_batch = cp.n_ubatch = context;
+    cp.n_ctx = context;
+    cp.n_batch = cp.n_ubatch = context < 1024 ? context : 1024;
     cp.n_threads = cp.n_threads_batch = 1;
     cp.type_k = cp.type_v = GGML_TYPE_F32;
     cp.offload_kqv = cp.op_offload = false;

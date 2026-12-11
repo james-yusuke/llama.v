@@ -43,8 +43,17 @@ fn lora_snapshot_digest(base []u8, loras []LoraSelection) ![]u8 {
 	return digest.sum([]u8{})
 }
 
-fn (mut context Context) snapshot_digest() ![]u8 {
+fn (mut context Context) snapshot_digest(position int) ![]u8 {
 	mut base := context.model.snapshot_digest()!
+	rope := context.model.config.phi3_rope
+	if position > 0 && rope.context_dependent() {
+		mut digest := sha256.new()
+		digest.write('LVST Phi-3 RoPE'.bytes())!
+		digest.write(base)!
+		mode := if rope.uses_long_factors(context.capacity) { u8(1) } else { u8(0) }
+		digest.write([mode])!
+		base = digest.sum([]u8{})
+	}
 	if context.backend.loras.len > 0 {
 		base = lora_snapshot_digest(base, context.backend.loras)!
 	}
@@ -99,7 +108,7 @@ pub fn (mut context Context) save_state() ![]u8 {
 		mrope_state_version, mrope_state_header_size
 	}
 	size := context.snapshot_size(context.position, header_size)!
-	model_digest := context.snapshot_digest()!
+	model_digest := context.snapshot_digest(context.position)!
 	mut data := []u8{len: size}
 	for i, value in state_magic.bytes() {
 		data[i] = value
@@ -161,8 +170,11 @@ pub fn (mut context Context) restore_state(data []u8) ! {
 		&& (rope_offset == 0 || rope_offset >= position || context.model.config.qwen3vl.rope_axes.len == 0) {
 		return error('invalid M-RoPE offset in context snapshot')
 	}
-	model_digest := context.snapshot_digest()!
+	model_digest := context.snapshot_digest(int(position))!
 	if data[12..state_header_size] != model_digest {
+		if context.model.config.phi3_rope.context_dependent() {
+			return error('context snapshot belongs to a different GGUF model, Phi-3 RoPE mode, LoRA selection, or control vector')
+		}
 		return error('context snapshot belongs to a different GGUF model or LoRA selection or control vector')
 	}
 	mut arrays := context.snapshot_cache(int(position))

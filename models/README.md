@@ -11,7 +11,7 @@ flowchart LR
     choose -->|"Quick start"| tiny["stories260K (bundled)"]
     choose -->|"Story completion"| stories["stories15M or stories42M"]
     choose -->|"Text completion"| base["SmolLM2-135M<br/>DistilGPT2"]
-    choose -->|"Answer a prompt"| chat["Gemma 3 270M Instruct<br/>SmolLM2-135M-Instruct<br/>Qwen2.5-0.5B-Instruct<br/>Llama 3.2 1B Instruct<br/>Phi-3 Mini 4K Instruct"]
+    choose -->|"Answer a prompt"| chat["Gemma 3 270M Instruct<br/>SmolLM2-135M-Instruct<br/>Qwen2.5-0.5B-Instruct<br/>Llama 3.2 1B Instruct<br/>Phi-3 Mini 4K / 128K Instruct"]
     choose -->|"Fill a code gap"| coder["Qwen2.5-Coder-0.5B"]
     choose -->|"Try an image prompt"| vision["TinyGemma3 + mmproj<br/>Qwen3-VL-2B + mmproj"]
     choose -->|"Transcribe speech"| asr["Qwen3-ASR-0.6B + mmproj"]
@@ -37,6 +37,7 @@ flowchart LR
 | `Qwen2.5-Coder-0.5B-Q4_0.gguf` | Q4_0 | 353.0 MB |
 | `Llama-3.2-1B-Instruct-Q4_0.gguf` | Q4_0 | 773 MB |
 | `Phi-3-mini-4k-instruct-q4.gguf` | Q4_K_M | 2.39 GB |
+| `Phi-3-mini-128k-instruct.Q4_K_M.gguf` | Q4_K_M | 2.39 GB |
 | `LFM2-350M-Q4_0.gguf` | Q4_0 | 219.3 MB |
 | `gemma-3-270m-it-Q8_0.gguf` | Q8_0 | 291.5 MB |
 | `tinygemma3-Q8_0.gguf` | Q8_0 | 47.2 MB |
@@ -230,6 +231,23 @@ curl -fL "https://huggingface.co/microsoft/Phi-3-mini-4k-instruct-gguf/resolve/$
 </details>
 
 <details>
+<summary>Phi-3 Mini 128K Instruct</summary>
+
+The first command uses short LongRoPE factors. The second requests a context above the model's original 4,096 positions and allocates a larger KV cache for long factors.
+
+```bash
+file=Phi-3-mini-128k-instruct.Q4_K_M.gguf
+revision=0cc851bb3014ecd709dbe418684c8d66baa35263
+curl -fL "https://huggingface.co/QuantFactory/Phi-3-mini-128k-instruct-GGUF/resolve/$revision/$file" \
+  -o "models/$file"
+prompt=$'<|user|>\nWhat is the capital of France? Answer briefly.<|end|>\n<|assistant|>\n'
+./llama-v -m "models/$file" -c 64 -n 16 -p "$prompt"
+./llama-v -m "models/$file" -c 4097 --cache-budget-mib 3200 -n 16 -p "$prompt"
+```
+
+</details>
+
+<details>
 <summary>stories15M</summary>
 
 For Q4_0 or F32, set `file` to the corresponding filename in the table.
@@ -403,6 +421,7 @@ curl -fL "https://huggingface.co/bartowski/DeepSeek-R1-Distill-Qwen-1.5B-GGUF/re
 
 - **Llama 3.2 1B Instruct** uses the Llama 3.2 Community License. The Q4_0 GGUF is available from its converter. The verified SHA-256 is `fa0390e7c043f89ae1847bd6682d748041a99d4ef3de0e0b27d33b6af97a8be8`. [GGUF](https://huggingface.co/bartowski/Llama-3.2-1B-Instruct-GGUF/blob/067b946/Llama-3.2-1B-Instruct-Q4_0.gguf) · [License](https://huggingface.co/meta-llama/Llama-3.2-1B-Instruct/blob/main/LICENSE.txt)
 - **Phi-3 Mini 4K Instruct** is available from Microsoft as a Q4_K_M GGUF under the MIT License. SHA-256 `8a83c7fb9049a9b2e92266fa7ad04933bb53aa1e85136b7b30f1b8000ff2edef`. [Pinned GGUF](https://huggingface.co/microsoft/Phi-3-mini-4k-instruct-gguf/blob/c80d904a71b99a3eaeb8d3dbf164166384c09dc3/Phi-3-mini-4k-instruct-q4.gguf) · [License](https://huggingface.co/microsoft/Phi-3-mini-4k-instruct-gguf/blob/c80d904a71b99a3eaeb8d3dbf164166384c09dc3/LICENSE)
+- **Phi-3 Mini 128K Instruct** and QuantFactory's Q4_K_M conversion list the MIT License. SHA-256 `3b27c1a245243b3eadf6db453ddefd419a31e388820824beeba1c60eee17d05e`. [Original model](https://huggingface.co/microsoft/Phi-3-mini-128k-instruct) · [Pinned GGUF](https://huggingface.co/QuantFactory/Phi-3-mini-128k-instruct-GGUF/blob/0cc851bb3014ecd709dbe418684c8d66baa35263/Phi-3-mini-128k-instruct.Q4_K_M.gguf)
 
 - **stories260K** — The original model and its custom 512-token SentencePiece vocabulary are listed as MIT. The bundled little-endian conversion from ggml-org-dev matches the original `tok512.bin` vocabulary and scores. SHA-256 `270cba1bd5109f42d03350f60406024560464db173c0e387d91f0426d3bd256d`. [Original model](https://huggingface.co/karpathy/tinyllamas/tree/0bd21da7698eaf29a0d7de3992de8a46ef624add/stories260K) · [Training and vocabulary](https://huggingface.co/karpathy/tinyllamas/blob/0bd21da7698eaf29a0d7de3992de8a46ef624add/stories260K/readme.md) · [GGUF revision](https://huggingface.co/ggml-org-dev/stories260K/tree/4fb9893521c60d5a5aea336c7d60e1c09dd39d4c) · [MIT License](licenses/karpathy-MIT.txt)
 - **stories15M and stories42M** — The original checkpoints are listed as MIT. The GGUF cards identify their sources and leave the file-wide license unspecified. The converted files include Meta's 32,000-token Llama 2 vocabulary. Section 1 of the Llama 2 Community License requires a license copy and attribution when redistributing it. Download the GGUF files from their distributors. [stories15M original](https://huggingface.co/karpathy/tinyllamas/blob/0bd21da7698eaf29a0d7de3992de8a46ef624add/stories15M.bin) · [stories15M GGUF](https://huggingface.co/ggml-org-dev/stories15M) · [stories42M original](https://huggingface.co/karpathy/tinyllamas/blob/main/stories42M.bin) · [stories42M GGUF](https://huggingface.co/mradermacher/llama2.c-stories42M-GGUF) · [Tokenizer provenance](https://github.com/karpathy/llama2.c#custom-tokenizers) · [Meta download terms](https://github.com/meta-llama/llama#download) · [License](licenses/llama2-community.txt) · [Attribution notice](licenses/NOTICE.stories15M)

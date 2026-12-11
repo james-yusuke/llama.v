@@ -12,7 +12,7 @@ V has inference layouts for 10 of 183 model architectures. Multimodal projector 
 | `gpt2` | [DistilGPT2 Q4_K_S](../tests/reference/gpt2.json) |
 | `lfm2` | [LFM2-350M Q4_0](../tests/reference/lfm2.json) |
 | `llama` | [stories260K F32](../tests/reference/stories.json), [Llama 3.2 1B Q4_0](../tests/reference/llama32.json) |
-| `phi3` | [Phi-3 Mini 4K Instruct Q4_K_M](../tests/reference/phi3-mini.json) |
+| `phi3` | [Phi-3 Mini 4K Instruct Q4_K_M](../tests/reference/phi3-mini.json), [128K short factors](../tests/reference/phi3-mini-128k-short.json), [128K long factors](../tests/reference/phi3-mini-128k-long.json) |
 | `qwen2` | [Qwen2.5-Coder Q4_0 completion](../tests/reference/infill-coder.json) |
 | `qwen3` | [Qwen3-0.6B and DeepSeek distill smoke tests](engine-parity.md) |
 | `qwen35` | [Qwen3.5-0.8B Q4_0](../tests/reference/qwen35.json) |
