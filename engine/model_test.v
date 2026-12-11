@@ -166,6 +166,27 @@ fn test_gemma3_sliding_layer_pattern_defaults_and_overrides() ! {
 	assert configured == [false, true, false]
 }
 
+fn test_gemma_attention_uses_the_full_context() ! {
+	g := Gguf{
+		meta: {
+			'gemma.embedding_length':                 Metadata(u32(2048))
+			'gemma.feed_forward_length':              Metadata(u32(16384))
+			'gemma.block_count':                      Metadata(u32(18))
+			'gemma.context_length':                   Metadata(u32(8192))
+			'gemma.attention.head_count':             Metadata(u32(8))
+			'gemma.attention.head_count_kv':          Metadata(u32(1))
+			'gemma.attention.layer_norm_rms_epsilon': Metadata(f32(0.000001))
+			'gemma.attention.sliding_window':         Metadata(u32(8))
+			'gemma.final_logit_softcapping':          Metadata(f32(4))
+		}
+	}
+	c := read_config(&g, 'gemma')!
+	assert c.gemma.embedding_scale == f32(math.sqrt(2048))
+	assert c.gemma.query_scale == 0.0625
+	assert c.gemma.window_at(0) == 0 && c.gemma.window_at(17) == 0
+	assert c.gemma.attention_cap == 0 && c.gemma.logit_softcap == 0
+}
+
 fn test_gemma2_attention_defaults_and_softcap() ! {
 	config := Config{
 		dim:         2304

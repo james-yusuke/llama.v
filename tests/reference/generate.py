@@ -24,7 +24,7 @@ GEMMA3 = (
 GEMMA2 = (
     "gemma-2-2b-it-Q4_0.gguf", "2c1a93b3dfaaff7345ef184956f3adc78e37e6a3a4fd7bddb25bff01607ef12c",
 )
-GEMMA2_PROMPT = "<start_of_turn>user\nWhat is the capital of France? Answer in one word.<end_of_turn>\n<start_of_turn>model\n"
+GEMMA_CHAT_PROMPT = "<start_of_turn>user\nWhat is the capital of France? Answer in one word.<end_of_turn>\n<start_of_turn>model\n"
 PHI3_128K = (
     "Phi-3-mini-128k-instruct.Q4_K_M.gguf", "3b27c1a245243b3eadf6db453ddefd419a31e388820824beeba1c60eee17d05e",
 )
@@ -115,9 +115,11 @@ CASES = [
      SMOLLM_SEQUENCE_PROMPT, 64),
     ("smollm-iq3-s", "SmolLM2-135M-Instruct.i1-IQ3_S.gguf", "938f46476f25b0652341a50e833b779d1f6ea5b50f238f76842384d1e9442142",
      SMOLLM_SEQUENCE_PROMPT, 64),
-    ("gemma2-2b", *GEMMA2, GEMMA2_PROMPT, 64),
+    ("gemma-2b-it", "gemma-2b-it-Q4_0.gguf", "4bd85c44737a479629143258eb4db6b69e9f514170fa005aae84ca23f258a94b",
+     GEMMA_CHAT_PROMPT, 64),
+    ("gemma2-2b", *GEMMA2, GEMMA_CHAT_PROMPT, 64),
     ("gemma2-2b-swa8", "gemma-2-2b-it-swa8-Q4_0.gguf", "ba0bf7971b5fcd8a943734f09c97cea601b4af2c8cb6509d3ea8c2b614a57a0a",
-     GEMMA2_PROMPT, 64),
+     GEMMA_CHAT_PROMPT, 64),
     ("gemma3-270m", *GEMMA3,
      "<start_of_turn>user\nWhat is 2 + 2?  答えだけ。\n\n<end_of_turn>\n<start_of_turn>model\n", 64),
     ("gemma3-270m-swa", *GEMMA3, "<start_of_turn>user\nRemember the word apricot."
@@ -645,10 +647,11 @@ def main():
             portable = name.startswith(("bitnet-", "smollm-iq1-", "smollm-iq2-", "smollm-iq3-"))
             frames = 10 if name.startswith("phi3-mini") else 6 if portable else {
                 "stories": 8, "stories-q4-1": 8, "stories-q5-1": 8, "llama32": 6,
-                "gpt2-tq1-0": 6, "gpt2-tq2-0": 6, "gemma2-2b": 8, "gemma2-2b-swa8": 8, "gemma3-270m-swa": 2,
+                "gpt2-tq1-0": 6, "gpt2-tq2-0": 6, "gemma-2b-it": 8,
+                "gemma2-2b": 8, "gemma2-2b-swa8": 8, "gemma3-270m-swa": 2,
             }.get(name, 4)
             command = [probe, model, prompt, str(context), str(frames)]
-            if portable or name.startswith("gemma2-"):
+            if portable or name.startswith(("gemma-", "gemma2-")):
                 command.append("portable")
             result = json.loads(subprocess.check_output(command))
             payload = dict(reference=REFERENCE, file=file, sha256=sha256, prompt=prompt, context=context, **result)

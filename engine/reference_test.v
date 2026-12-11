@@ -459,6 +459,13 @@ fn test_phi3_mini_longrope_reference() ! {
 	}
 }
 
+fn test_gemma_2b_reference() ! {
+	models := os.getenv('LLAMA_V_GEMMA_MODELS')
+	if models != '' {
+		compare_reference('gemma-2b-it', models, f32(1.0))!
+	}
+}
+
 fn test_gemma2_2b_reference() ! {
 	models := os.getenv('LLAMA_V_GEMMA2_MODELS')
 	if models != '' {

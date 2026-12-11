@@ -12,7 +12,7 @@ flowchart LR
     choose -->|"Story completion"| stories["stories15M or stories42M"]
     choose -->|"Text completion"| base["SmolLM2-135M<br/>DistilGPT2"]
     choose -->|"Try BitNet"| bitnet["BitNet b1.58-large 700M"]
-    choose -->|"Answer a prompt"| chat["Gemma 2 2B / Gemma 3 270M Instruct<br/>SmolLM2-135M-Instruct<br/>Qwen2.5-0.5B-Instruct<br/>Llama 3.2 1B Instruct<br/>Phi-3 Mini 4K / 128K Instruct"]
+    choose -->|"Answer a prompt"| chat["Gemma 2B / Gemma 2 2B / Gemma 3 270M Instruct<br/>SmolLM2-135M-Instruct<br/>Qwen2.5-0.5B-Instruct<br/>Llama 3.2 1B Instruct<br/>Phi-3 Mini 4K / 128K Instruct"]
     choose -->|"Fill a code gap"| coder["Qwen2.5-Coder-0.5B"]
     choose -->|"Try an image prompt"| vision["TinyGemma3 + mmproj<br/>Qwen3-VL-2B + mmproj"]
     choose -->|"Transcribe speech"| asr["Qwen3-ASR-0.6B + mmproj"]
@@ -48,6 +48,7 @@ flowchart LR
 | `Phi-3-mini-4k-instruct-q4.gguf` | Q4_K_M | 2.39 GB |
 | `Phi-3-mini-128k-instruct.Q4_K_M.gguf` | Q4_K_M | 2.39 GB |
 | `LFM2-350M-Q4_0.gguf` | Q4_0 | 219.3 MB |
+| `gemma-2b-it-Q4_0.gguf` | Q4_0 | 1.42 GB |
 | `gemma-2-2b-it-Q4_0.gguf` | Q4_0 | 1.63 GB |
 | `gemma-3-270m-it-Q8_0.gguf` | Q8_0 | 291.5 MB |
 | `tinygemma3-Q8_0.gguf` | Q8_0 | 47.2 MB |
@@ -155,6 +156,22 @@ shows how to encode either variant from `models/jfk.wav`. [ADPCM fixtures](../do
 
 Pass `.mp1`, `.mp2`, or `.mp3` files directly to `--audio`.
 [Layer I and II fixtures](../docs/engine-parity.md#mpeg-audio-layers-i-and-ii) · [MP3 fixtures](../docs/engine-parity.md#mp3)
+
+</details>
+
+<details>
+<summary>Original Gemma 2B Instruct</summary>
+
+```bash
+revision=5edbf96ca7d2a2cd7b4b83fa8cb1d35ed02a94b8
+file=gemma-2b-it-Q4_0.gguf
+curl -fL "https://huggingface.co/second-state/Gemma-2b-it-GGUF/resolve/$revision/$file" \
+  -o "models/$file" &&
+printf '%s  %s\n' '4bd85c44737a479629143258eb4db6b69e9f514170fa005aae84ca23f258a94b' "models/$file" |
+  shasum -a 256 -c - &&
+./llama-v -m "models/$file" -c 64 -n 8 --temp 0 \
+  -p $'<start_of_turn>user\nWhat is the capital of France? Answer in one word.<end_of_turn>\n<start_of_turn>model\n'
+```
 
 </details>
 
@@ -502,6 +519,7 @@ curl -fL "https://huggingface.co/bartowski/DeepSeek-R1-Distill-Qwen-1.5B-GGUF/re
 - **DistilGPT2** and QuantFactory's GGUF conversion list Apache-2.0. [Original model](https://huggingface.co/distilbert/distilgpt2) · [Pinned GGUF](https://huggingface.co/QuantFactory/distilgpt2-GGUF/blob/b41ee4e4e4949dba1b3bed4f89a87198b82f851b/distilgpt2.Q4_K_S.gguf)
 
 - **LFM2-350M** is distributed under Liquid AI's LFM 1.0 license. The verified SHA-256 is `8e3ebc1c608dc8683adf8c3b3e6a40e2f4eab22aa33b908bff2ac03a1c16d796`. [GGUF](https://huggingface.co/LiquidAI/LFM2-350M-GGUF/blob/8fdc9d526b7ed346b19257551b05816c7912ecc2/LFM2-350M-Q4_0.gguf) · [License](https://huggingface.co/LiquidAI/LFM2-350M/blob/main/LICENSE)
+- **Original Gemma 2B Instruct** uses the Gemma Terms of Use. Download the pinned GGUF from its distributor for local use. [Original model](https://huggingface.co/google/gemma-2b-it) · [Pinned GGUF](https://huggingface.co/second-state/Gemma-2b-it-GGUF/tree/5edbf96ca7d2a2cd7b4b83fa8cb1d35ed02a94b8) · [Gemma Terms of Use](https://gemma.ai/resources/terms/)
 - **Gemma 2 2B Instruct** lists the Gemma Terms of Use for the original model and GGUF conversion. Download the GGUF from its distributor for local use. [Original model](https://huggingface.co/google/gemma-2-2b-it) · [Pinned GGUF](https://huggingface.co/second-state/gemma-2-2b-it-GGUF/tree/b7d6a1a55228d89cc129757c687384b96781f97e) · [Gemma Terms of Use](https://gemma.ai/resources/terms/)
 - **Gemma 3 270M Instruct** uses the Gemma Terms of Use. Download the GGUF from the publisher for local use. [Original model](https://huggingface.co/google/gemma-3-270m-it) · [Pinned GGUF](https://huggingface.co/ggml-org/gemma-3-270m-it-GGUF/blob/e7647be17ae1108f2f605ed061ca0608b171afff/gemma-3-270m-it-Q8_0.gguf) · [Gemma Terms of Use](https://gemma.ai/resources/terms/)
 - **TinyGemma3** lists WTFPL for the model and its vision projector. [Model card](https://huggingface.co/ggml-org-dev/tinygemma3-GGUF)

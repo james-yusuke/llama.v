@@ -125,7 +125,7 @@ fn read_config(g &Gguf, architecture string) !Config {
 	is_qwen35 := architecture == 'qwen35'
 	is_gemma3 := architecture == 'gemma3'
 	is_gemma2 := architecture == 'gemma2'
-	is_gemma := is_gemma2 || is_gemma3
+	is_gemma := architecture == 'gemma' || is_gemma2 || is_gemma3
 	is_bitnet := architecture == 'bitnet'
 	is_phi3 := architecture == 'phi3'
 	head_size := g.optional[u32]('${architecture}.attention.key_length', dim / heads)!
@@ -226,7 +226,7 @@ fn read_config(g &Gguf, architecture string) !Config {
 fn load_model(source &Gguf, options ModelOptions) !Model {
 	architecture := source.value[string]('general.architecture')!
 	if architecture !in ['llama', 'qwen2', 'qwen3', 'qwen3moe', 'qwen35', 'qwen3vl', 'lfm2', 'gpt2',
-		'gemma2', 'gemma3', 'phi3', 'bitnet'] {
+		'gemma', 'gemma2', 'gemma3', 'phi3', 'bitnet'] {
 		return error('unsupported model architecture: ${architecture}')
 	}
 	lora_budget := source.check_weight_budget(options)!
@@ -249,8 +249,8 @@ fn load_model(source &Gguf, options ModelOptions) !Model {
 	}
 	norm := g.vector(norm_name, c.dim)!
 	norm_bias := if is_gpt2 { g.vector('output_norm.bias', c.dim)! } else { []f32{} }
-	is_gemma2 := architecture == 'gemma2'
-	has_output := !c.bitnet && !is_gemma2 && 'output.weight' in g.tensors
+	tied_gemma := architecture in ['gemma', 'gemma2']
+	has_output := !c.bitnet && !tied_gemma && 'output.weight' in g.tensors
 	has_output_bias := is_gpt2 && 'output.bias' in g.tensors
 	classifier_bias := if has_output_bias { g.vector('output.bias', vocab_size)! } else { []f32{} }
 	classifier := if has_output {
@@ -283,7 +283,7 @@ fn load_model(source &Gguf, options ModelOptions) !Model {
 		prefix := 'blk.${i}.'
 		recurrent := c.delta.recurrent(i)
 		convolution := c.short_conv.recurrent(i)
-		fused_attention := is_gpt2 || ((c.phi3 || is_gemma2) && prefix + 'attn_qkv.weight' in g.tensors)
+		fused_attention := is_gpt2 || ((c.phi3 || tied_gemma) && prefix + 'attn_qkv.weight' in g.tensors)
 		attention_count := if recurrent {
 			9
 		} else if convolution {
@@ -306,8 +306,8 @@ fn load_model(source &Gguf, options ModelOptions) !Model {
 		} else {
 			load_attention(g, prefix, c, has_attention_bias, has_qk_norm)!
 		}
-		if is_gemma2 {
-			biases := gemma2_attention_biases(g, prefix, c, fused_attention)!
+		if tied_gemma {
+			biases := gemma_attention_biases(g, prefix, c, fused_attention)!
 			expected_count += int(biases.qkv.len > 0) + int(biases.q.len > 0) +
 				int(biases.k.len > 0) + int(biases.v.len > 0)
 			attention_weights = AttentionWeights{

@@ -14,6 +14,12 @@ struct GemmaConfig {
 }
 
 fn read_gemma_config(g &Gguf, arch string, c Config, window u32) !GemmaConfig {
+	if arch == 'gemma' {
+		return GemmaConfig{
+			embedding_scale: f32(math.sqrt(c.dim))
+			query_scale:     1.0 / f32(math.sqrt(c.head_size))
+		}
+	}
 	is_gemma2 := arch == 'gemma2'
 	softcap := g.optional[f32]('${arch}.final_logit_softcapping', if is_gemma2 { 30 } else { 0 })!
 	attention_cap := if is_gemma2 {
@@ -75,25 +81,25 @@ fn (config GemmaConfig) window_at(layer int) int {
 	}
 }
 
-struct Gemma2AttentionBiases {
+struct GemmaAttentionBiases {
 	qkv []f32
 	q   []f32
 	k   []f32
 	v   []f32
 }
 
-fn gemma2_attention_biases(g &Gguf, prefix string, c Config, fused bool) !Gemma2AttentionBiases {
+fn gemma_attention_biases(g &Gguf, prefix string, c Config, fused bool) !GemmaAttentionBiases {
 	fused_name := prefix + 'attn_qkv.bias'
 	if fused && fused_name in g.tensors {
-		return Gemma2AttentionBiases{ qkv: g.vector(fused_name, c.q_size + 2 * c.kv_size)! }
+		return GemmaAttentionBiases{ qkv: g.vector(fused_name, c.q_size + 2 * c.kv_size)! }
 	}
-	return Gemma2AttentionBiases{
-		q: optional_gemma2_bias(g, prefix + 'attn_q.bias', c.q_size)!
-		k: optional_gemma2_bias(g, prefix + 'attn_k.bias', c.kv_size)!
-		v: optional_gemma2_bias(g, prefix + 'attn_v.bias', c.kv_size)!
+	return GemmaAttentionBiases{
+		q: optional_gemma_bias(g, prefix + 'attn_q.bias', c.q_size)!
+		k: optional_gemma_bias(g, prefix + 'attn_k.bias', c.kv_size)!
+		v: optional_gemma_bias(g, prefix + 'attn_v.bias', c.kv_size)!
 	}
 }
 
-fn optional_gemma2_bias(g &Gguf, name string, width int) ![]f32 {
+fn optional_gemma_bias(g &Gguf, name string, width int) ![]f32 {
 	return if name in g.tensors { g.vector(name, width)! } else { []f32{} }
 }

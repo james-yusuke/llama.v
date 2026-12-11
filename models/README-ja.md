@@ -12,7 +12,7 @@ flowchart LR
     choose -->|"物語の続きを生成"| stories["stories15M または stories42M"]
     choose -->|"文章の続きを生成"| base["SmolLM2-135M<br/>DistilGPT2"]
     choose -->|"BitNet を試す"| bitnet["BitNet b1.58-large 700M"]
-    choose -->|"質問への回答を生成"| chat["Gemma 2 2B / Gemma 3 270M Instruct<br/>SmolLM2-135M-Instruct<br/>Qwen2.5-0.5B-Instruct<br/>Llama 3.2 1B Instruct<br/>Phi-3 Mini 4K / 128K Instruct"]
+    choose -->|"質問への回答を生成"| chat["初代 Gemma 2B / Gemma 2 2B / Gemma 3 270M Instruct<br/>SmolLM2-135M-Instruct<br/>Qwen2.5-0.5B-Instruct<br/>Llama 3.2 1B Instruct<br/>Phi-3 Mini 4K / 128K Instruct"]
     choose -->|"コードの穴を埋める"| coder["Qwen2.5-Coder-0.5B"]
     choose -->|"画像付き推論を試す"| vision["TinyGemma3 + mmproj<br/>Qwen3-VL-2B + mmproj"]
     choose -->|"音声を文字起こし"| asr["Qwen3-ASR-0.6B + mmproj"]
@@ -48,6 +48,7 @@ flowchart LR
 | `Phi-3-mini-4k-instruct-q4.gguf` | Q4_K_M | 2.39 GB |
 | `Phi-3-mini-128k-instruct.Q4_K_M.gguf` | Q4_K_M | 2.39 GB |
 | `LFM2-350M-Q4_0.gguf` | Q4_0 | 219.3 MB |
+| `gemma-2b-it-Q4_0.gguf` | Q4_0 | 1.42 GB |
 | `gemma-2-2b-it-Q4_0.gguf` | Q4_0 | 1.63 GB |
 | `gemma-3-270m-it-Q8_0.gguf` | Q8_0 | 291.5 MB |
 | `tinygemma3-Q8_0.gguf` | Q8_0 | 47.2 MB |
@@ -155,6 +156,22 @@ WAV は Microsoft ADPCM と IMA ADPCM にも対応します。`models/jfk.wav` �
 
 `.mp1`、`.mp2`、`.mp3` も `--audio` に直接渡せます。
 [Layer I・II の比較手順](../docs/engine-parity.md#mpeg-audio-layers-i-and-ii) · [MP3 の比較手順](../docs/engine-parity.md#mp3)
+
+</details>
+
+<details>
+<summary>初代 Gemma 2B Instruct</summary>
+
+```bash
+revision=5edbf96ca7d2a2cd7b4b83fa8cb1d35ed02a94b8
+file=gemma-2b-it-Q4_0.gguf
+curl -fL "https://huggingface.co/second-state/Gemma-2b-it-GGUF/resolve/$revision/$file" \
+  -o "models/$file" &&
+printf '%s  %s\n' '4bd85c44737a479629143258eb4db6b69e9f514170fa005aae84ca23f258a94b' "models/$file" |
+  shasum -a 256 -c - &&
+./llama-v -m "models/$file" -c 64 -n 8 --temp 0 \
+  -p $'<start_of_turn>user\nWhat is the capital of France? Answer in one word.<end_of_turn>\n<start_of_turn>model\n'
+```
 
 </details>
 
@@ -500,6 +517,7 @@ curl -fL "https://huggingface.co/bartowski/DeepSeek-R1-Distill-Qwen-1.5B-GGUF/re
 - **DistilGPT2** の元モデルと QuantFactory の GGUF は Apache-2.0 です。 [元モデル](https://huggingface.co/distilbert/distilgpt2) · [固定版 GGUF](https://huggingface.co/QuantFactory/distilgpt2-GGUF/blob/b41ee4e4e4949dba1b3bed4f89a87198b82f851b/distilgpt2.Q4_K_S.gguf)
 
 - **LFM2-350M** は Liquid AI の LFM 1.0 ライセンスで配布されています。検証した SHA-256 は `8e3ebc1c608dc8683adf8c3b3e6a40e2f4eab22aa33b908bff2ac03a1c16d796` です。 [GGUF](https://huggingface.co/LiquidAI/LFM2-350M-GGUF/blob/8fdc9d526b7ed346b19257551b05816c7912ecc2/LFM2-350M-Q4_0.gguf) · [ライセンス](https://huggingface.co/LiquidAI/LFM2-350M/blob/main/LICENSE)
+- **初代 Gemma 2B Instruct** には Gemma の利用規約が適用されます。配布元から固定版 GGUF を取得してローカルで実行します。 [原本](https://huggingface.co/google/gemma-2b-it) · [固定版 GGUF](https://huggingface.co/second-state/Gemma-2b-it-GGUF/tree/5edbf96ca7d2a2cd7b4b83fa8cb1d35ed02a94b8) · [利用規約](https://gemma.ai/resources/terms/)
 - **Gemma 2 2B Instruct** の原本と GGUF は Gemma Terms of Use 表記です。配布元から GGUF を取得してローカルで実行します。 [原本](https://huggingface.co/google/gemma-2-2b-it) · [固定版 GGUF](https://huggingface.co/second-state/gemma-2-2b-it-GGUF/tree/b7d6a1a55228d89cc129757c687384b96781f97e) · [利用規約](https://gemma.ai/resources/terms/)
 - **Gemma 3 270M Instruct** には Gemma の利用規約が適用されます。GGUF は配布元から取得してローカルで使います。 [原本](https://huggingface.co/google/gemma-3-270m-it) · [GGUF の固定リビジョン](https://huggingface.co/ggml-org/gemma-3-270m-it-GGUF/blob/e7647be17ae1108f2f605ed061ca0608b171afff/gemma-3-270m-it-Q8_0.gguf) · [Gemma の利用規約](https://gemma.ai/resources/terms/)
 - **TinyGemma3** のモデルと画像射影 GGUF は WTFPL 表記です。 [モデルカード](https://huggingface.co/ggml-org-dev/tinygemma3-GGUF)

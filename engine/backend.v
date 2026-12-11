@@ -42,7 +42,7 @@ fn (model &Model) new_projector_handle(options ContextOptions) !&ProjectorHandle
 		} else {
 			.unrounded
 		}
-		round_q4_0:         model.arch == 'gemma2'
+		round_q4_0:         model.arch in ['gemma', 'gemma2']
 		projector:          new_projector(model.options.backend)!
 		loras:              loras
 		control_vector:     options.control_vector
