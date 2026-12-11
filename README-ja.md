@@ -233,6 +233,8 @@ CLI は V の `engine` モジュールを経由します。`engine.open_model` �
 
 単一軸の注意機構を使い、再帰状態を持たないテキストモデルでは、`remove_sequence_range` でキャッシュを範囲指定で削除し、`shift_sequence_positions` や `divide_sequence_positions` で位置を変更できます。次の入力は残っている最大位置の直後に追加されます。`keep_sequence` でほかの系列を消去でき、編集後の系列は `save_sequence` と `restore_sequence` で保存・復元できます。 [キャッシュ操作と比較結果](docs/engine-parity.md#batch-cache-edits)
 
+Qwen3.5 と LFM2 では、コンテキスト作成時に `recurrent_rollback_slots` を指定すると、直近の対応するデコードの末尾を取り消せます。単一系列では `Context.rollback_recurrent`、バッチ内の系列では `BatchContext.remove_sequence_range` を使います。 [巻き戻しの条件と比較テスト](docs/engine-parity.md#recurrent-state-rollback)
+
 `context.save_state` で KV キャッシュ、再帰状態、直近のロジットをバイト列として保存できます。同じ GGUF を開き、保存済みトークン列が入るコンテキストに `context.restore_state` で復元します。直近のロジットは `context.logits` で取得できます。 [状態の保存と復元の使用例](engine_api_test.v)
 
 - リトルエンディアンの GGUF v2 と v3 に対応します。対象は `llama`、`qwen2`、`qwen3`、`qwen3moe`、テキスト推論用の `qwen35`、Qwen3-VL と Qwen3-ASR の `qwen3vl`、`gemma3`、`gpt2`、`phi3`、および因果推論用の密モデル `lfm2` です。分割モデルは同じディレクトリに全ファイルを置き、先頭の `*-00001-of-*.gguf` を `-m` に指定します。Qwen3.5 はゲート付き全区間アテンションと Gated DeltaNet を組み合わせます。再帰状態は CPU で更新し、射影は選択したバックエンドで計算します。

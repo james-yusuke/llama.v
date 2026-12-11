@@ -27,7 +27,7 @@ to compare the inventory with a clean checkout of the baseline revision.
 | Feature | Current implementation | Required comparison |
 | --- | --- | --- |
 | Model loading and inference | Supported text models and weights listed above | Exercise the pinned GGUF versions, tensor kinds, tokenizer families and inference architectures. Compare token IDs, end conditions, tensor operations and fixed-sequence logits. |
-| Batches and sequences | Selected logit positions, interleaved sequences, and independent or shared KV storage. Text batch tests cover shared inputs, range copy, removal, position edits and continuation. | Port recurrent rollback, shared recurrent state and automatic sliding-window cache reuse. |
+| Batches and sequences | Selected logit positions, interleaved sequences, independent or shared KV storage, and bounded suffix rollback for Qwen3.5 and LFM2. | Port shared recurrent state, position shifts in supported recurrent caches and automatic sliding-window cache reuse. |
 | State save and restore | V snapshots include the position, final logits, F32 KV cache and recurrent state. A batch context can save and restore one sequence independently, including edited positions and pending key rotations. | Compare additional state types and upstream sequence operations as they are ported. |
 | Sampling and constraints | Greedy and seeded CPU distribution, Mirostat v1/v2, adaptive-p, configurable order, logit bias, repeat/frequency/presence and DRY penalties, top-n-sigma, top-k, typical, top-p, min-p, XTC, infill, and static and dynamic temperature. GBNF constrains generated tokens eagerly or after a token or literal trigger. JSON Schema converts to the same GBNF engine. Pinned comparisons check sampler traces, grammar and schema masks, and EOG. | Port backend sampling and regular-expression grammar triggers. Expand schema comparison to regex edge cases, one-sided integer limits, numeric constant spellings, overlapping `allOf` properties and further vocabularies. |
 | Adapters and embeddings | GGUF LoRA with token embedding, dense and routed expert weights, adapter switching with a populated cache, and aLoRA invocation matching. GGUF control vectors support scales, inclusive layer ranges and switching on an existing cache. Token embeddings support mean, CLS and last-token pooling. | Check adapters across more model architectures and port encoders and reranker pooling. |
@@ -179,6 +179,45 @@ and Phi-3 cache fixtures also run in pooled mode on CPU. [Shared reference fixtu
 ```sh
 python3 tests/reference/generate.py .build/port-reference/upstream .build/port-reference/build --case cache-shared
 v -prod engine/reference_test.v
+```
+
+## Recurrent state rollback
+
+Set `recurrent_rollback_slots` in `ContextOptions` to reserve rollback memory
+inside the context cache budget. A decode of 2 through `slots + 1` tokens
+allows one suffix removal that keeps at least its first token. Batch slots
+track their most recent input chunk independently. For a single context,
+`rollback_recurrent(count)` takes the number of tokens to remove. For a batch
+slot, `remove_sequence_range` can remove the suffix by position. [Pinned rollback rules](https://github.com/ggml-org/llama.cpp/blob/1579b02545274244eb159d204218d8dfab37baf0/src/llama-memory-recurrent.cpp#L202-L265)
+
+Qwen3.5 retains one recurrent state and the projected inputs for the following
+tokens. Rollback replays the retained Gated DeltaNet inputs without running the
+attention layers or matrix projections again. LFM2 restores the saved
+short-convolution history directly. Speculative verification can use the same
+rollback to retain an accepted prefix. The public rollback APIs discard logits
+from the removed suffix. A state file contains the restored live state, and
+further rollback becomes available after a new eligible decode.
+
+The pinned probes use three slots, F32 KV, and CPU inference with weight
+repacking disabled. The fixtures compare positions and logits after rollback,
+and check rejection after an oversized chunk and after a completed rollback.
+They also cover continued decoding in a second sequence and removal of older
+attention rows while keeping the recurrent tail. [Qwen3.5 fixture](../tests/reference/cache-rollback-qwen35.json) · [LFM2 fixture](../tests/reference/cache-rollback-lfm2.json)
+
+All four greedy IDs matched for each model and backend. The largest absolute
+difference among the 16 reference logits at each output was as follows.
+
+| Apple M4 backend | Qwen3.5-0.8B Q4_0 | LFM2-350M Q4_0 |
+| --- | ---: | ---: |
+| CPU | 0.34703 | 0.45023 |
+| VTL Vulkan | 0.31154 | 0.45023 |
+| Metal | 0.35010 | 0.45024 |
+| OpenCL | 0.29956 | 0.45023 |
+
+```sh
+python3 tests/reference/generate.py .build/port-reference/upstream .build/port-reference/build \
+  --case cache-rollback-qwen35 --case cache-rollback-lfm2
+LLAMA_V_RECURRENT_ROLLBACK_MODELS=models v -prod engine/reference_test.v
 ```
 
 ## Reproduce the reference

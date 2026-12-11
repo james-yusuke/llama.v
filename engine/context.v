@@ -19,8 +19,9 @@ pub:
 @[params]
 pub struct ContextOptions {
 pub:
-	loras          []LoraSelection
-	control_vector &ControlVector = unsafe { nil }
+	loras                    []LoraSelection
+	control_vector           &ControlVector = unsafe { nil }
+	recurrent_rollback_slots int
 }
 
 // A Model owns its read-only GGUF mappings. It must outlive its contexts.
@@ -125,7 +126,9 @@ pub fn (mut model Model) new_context(positions int, options ContextOptions) !&Co
 	if positions < 1 || positions > model.config.context {
 		return error('context positions must be between 1 and ${model.config.context}')
 	}
-	cache := new_cache(model.config, positions, model.options.max_cache_bytes)!
+	cache := new_cache(model.config, positions, model.options.max_cache_bytes,
+		rollback_slots: options.recurrent_rollback_slots
+	)!
 	backend := model.new_projector_handle(options)!
 	model.live_contexts++
 	return &Context{ capacity: positions, model: model, cache: cache, backend: backend, owns_backend: true }
@@ -188,11 +191,12 @@ fn (mut context Context) decode_tokens(tokens []int, output_mask []bool, activat
 			return error('token ID ${id} is outside the model vocabulary')
 		}
 	}
+	context.begin_recurrent_chunk(tokens.len)
 	mut outputs := []BatchLogits{}
 	for i, id in tokens {
 		final_token := i + 1 == tokens.len
 		requested := if output_mask.len == 0 { final_token } else { output_mask[i] }
-		position := context.position
+		position := context.next_token_position()
 		if schedule := activations {
 			context.backend.activate_loras(schedule, position)
 		}
@@ -206,6 +210,9 @@ fn (mut context Context) decode_tokens(tokens []int, output_mask []bool, activat
 
 fn (mut context Context) decode_token(id int, output bool, remember bool) ![]f32 {
 	position := context.next_token_position()
+	if context.cache.rollback.slots > 0 {
+		context.cache.record_recurrent_before(position)
+	}
 	if context.cache.cells.len > 0 {
 		context.cache.cells << CacheCell{ position: position }
 		context.cache.next_position++
@@ -219,6 +226,9 @@ fn (mut context Context) decode_token(id int, output bool, remember bool) ![]f32
 	}
 	if remember {
 		context.last_logits = logits.clone()
+	}
+	if context.cache.rollback.slot >= 0 && context.cache.rollback.slots > 0 {
+		context.cache.rollback.count = context.cache.rollback.slot + 1
 	}
 	context.position++
 	return logits
@@ -250,6 +260,7 @@ pub fn (mut context Context) reset() ! {
 	context.rope_offset = 0
 	context.cache.release_shared_rows()
 	context.cache.set_cells([], false)
+	context.cache.rollback.clear()
 	context.failed = false
 	context.last_logits = []f32{}
 }

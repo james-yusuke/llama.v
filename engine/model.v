@@ -397,6 +397,7 @@ mut:
 	shift_pending bool
 	shared        &SharedKvCache = unsafe { nil }
 	shared_rows   []int
+	rollback      RecurrentRollback
 }
 
 const cache_byte_limit = u64(128) * 1024 * 1024
@@ -424,8 +425,21 @@ fn (c Config) max_cache_positions(max_bytes u64) i64 {
 	}
 }
 
-fn new_cache(c Config, positions int, max_bytes u64) !KvCache {
-	if i64(positions) > c.max_cache_positions(max_bytes) {
+@[params]
+struct CacheOptions {
+	rollback_slots int
+}
+
+fn new_cache(c Config, positions int, max_bytes u64, options CacheOptions) !KvCache {
+	if options.rollback_slots < 0 {
+		return error('recurrent rollback slots cannot be negative')
+	}
+	slots := math.min(options.rollback_slots, positions - 1)
+	base, stride := c.rollback_elements(slots)
+	steps := stride * slots
+	extra_bytes := u64(base + steps) * sizeof(f32)
+	if base > max_int || steps > max_int || extra_bytes > max_bytes
+		|| i64(positions) > c.max_cache_positions(max_bytes - extra_bytes) {
 		return error('inference cache exceeds the model cache capacity with a ${max_bytes}-byte budget; choose a smaller --ctx-size')
 	}
 	per_position, _ := c.cache_elements()
@@ -447,6 +461,12 @@ fn new_cache(c Config, positions int, max_bytes u64) !KvCache {
 		keys:      []f32{len: int(elements)}
 		values:    []f32{len: int(elements)}
 		recurrent: recurrent
+		rollback:  RecurrentRollback{
+			slots:  if stride > 0 { slots } else { 0 }
+			stride: int(stride)
+			base:   []f32{len: int(base)}
+			steps:  []f32{len: int(steps)}
+		}
 	}
 }
 
@@ -771,10 +791,18 @@ fn (m &Model) forward_hidden(mut x []f32, position int, context int, need_output
 	}
 
 	mut attention_index := 0
+	mut rollback_offset := cache.rollback.slot * cache.rollback.stride
 	for index, layer in m.layers {
 		normed := normalize(x, layer.attn_norm, layer.attn_norm_bias, c.epsilon, norm_options)
 		projected := if c.delta.recurrent(index) {
-			layer.delta.project(normed, c.delta, c.epsilon, mut cache.recurrent[index], mut backend)!
+			mut replay := []f32{}
+			if cache.rollback.slots > 0 && cache.rollback.slot >= 0 {
+				end := rollback_offset + c.delta.rollback_width()
+				replay = unsafe { cache.rollback.steps[rollback_offset..end] }
+				rollback_offset = end
+			}
+			layer.delta.project(normed, c.delta, c.epsilon, mut cache.recurrent[index], mut backend,
+				mut replay)!
 		} else if c.short_conv.recurrent(index) {
 			layer.short_conv.project(normed, c.short_conv.kernel, mut cache.recurrent[index], mut backend)!
 		} else {

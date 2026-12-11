@@ -259,18 +259,19 @@ pub fn (mut context Context) restore_state(data []u8) ! {
 	if isnil(context.cache.shared) {
 		context.cache.set_cells(cells, pending)
 	}
+	context.cache.rollback.clear()
 	context.failed = false
 }
 
 fn (context &Context) restore_cache_cells(data []u8, count int, flags u32) !([]CacheCell, bool) {
-	if context.owns_backend {
-		return error('restore an edited sequence snapshot in a batch context')
-	}
 	pending := flags & 1 != 0
 	_, recurrent := context.model.config.cache_elements()
-	if count == 0 || flags > 3 || recurrent > 0 || (pending
-		&& context.model.config.qwen3vl.rope_axes.len > 0) {
+	if count == 0 || flags > 3 || (pending
+		&& (recurrent > 0 || context.model.config.qwen3vl.rope_axes.len > 0)) {
 		return error('invalid edited cache in context snapshot')
+	}
+	if context.owns_backend && (recurrent == 0 || flags != 2) {
+		return error('restore an edited sequence snapshot in a batch context')
 	}
 	mut cells := []CacheCell{cap: count}
 	limit := u32(context.token_position_limit())
@@ -281,7 +282,13 @@ fn (context &Context) restore_cache_cells(data []u8, count int, flags u32) !([]C
 		if position >= limit || (!pending && shift != 0) {
 			return error('invalid KV position or shift in context snapshot')
 		}
+		if context.owns_backend && position != u32(i) {
+			return error('restore an edited sequence snapshot in a batch context')
+		}
 		cells << CacheCell{ position: int(position), shift: shift }
+	}
+	if context.owns_backend {
+		return []CacheCell{}, false
 	}
 	return cells, pending
 }

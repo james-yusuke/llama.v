@@ -41,6 +41,10 @@ fn (c DeltaConfig) memory_size() int {
 	return c.head_size * c.head_size * c.value_heads
 }
 
+fn (c DeltaConfig) rollback_width() int {
+	return c.channels() + 2 * c.value_heads
+}
+
 struct DeltaLayer {
 	qkv   &WeightMatrix = unsafe { nil }
 	gate  &WeightMatrix = unsafe { nil }
@@ -128,11 +132,29 @@ fn delta_step(query []f32, key []f32, value []f32, decay f32, beta f32, mut stat
 	}
 }
 
-fn (layer &DeltaLayer) project(input []f32, c DeltaConfig, epsilon f32, mut state LayerState, mut backend Projector) ![]f32 {
+fn (layer &DeltaLayer) project(input []f32, c DeltaConfig, epsilon f32, mut state LayerState, mut backend Projector, mut replay []f32) ![]f32 {
 	mut mixed := backend.project(layer.qkv, input)!
 	gate := backend.project(layer.gate, input)!
 	alpha := backend.project(layer.alpha, input)!
 	beta := backend.project(layer.beta, input)!
+	if replay.len > 0 {
+		alpha_end := mixed.len + alpha.len
+		mut mixed_row := unsafe { replay[..mixed.len] }
+		mut alpha_row := unsafe { replay[mixed.len..alpha_end] }
+		mut beta_row := unsafe { replay[alpha_end..] }
+		copy(mut mixed_row, mixed)
+		copy(mut alpha_row, alpha)
+		copy(mut beta_row, beta)
+	}
+	mut output := layer.advance_recurrence(mut mixed, alpha, beta, c, epsilon, mut state)
+	rms_norm_heads(mut output, layer.norm, epsilon)
+	for i, value_gate in gate {
+		output[i] *= value_gate * sigmoid(value_gate)
+	}
+	return backend.project(layer.out, output)
+}
+
+fn (layer &DeltaLayer) advance_recurrence(mut mixed []f32, alpha []f32, beta []f32, c DeltaConfig, epsilon f32, mut state LayerState) []f32 {
 	depthwise_convolve(mut mixed, layer.conv, c.kernel, mut state.history)
 	for i, value in mixed {
 		mixed[i] = value * sigmoid(value)
@@ -160,9 +182,5 @@ fn (layer &DeltaLayer) project(input []f32, c DeltaConfig, epsilon f32, mut stat
 			unsafe { value[start..start + width] }, decay, sigmoid(beta[head]), mut memory,
 			mut out_head)
 	}
-	rms_norm_heads(mut output, layer.norm, epsilon)
-	for i, value_gate in gate {
-		output[i] *= value_gate * sigmoid(value_gate)
-	}
-	return backend.project(layer.out, output)
+	return output
 }

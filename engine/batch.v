@@ -46,6 +46,9 @@ fn (mut model Model) make_batch_context(sequence_positions map[int]int, shared_c
 	if sequence_positions.len == 0 {
 		return error('a batch context needs at least one sequence')
 	}
+	if options.recurrent_rollback_slots < 0 {
+		return error('recurrent rollback slots cannot be negative')
+	}
 	attention, recurrent := model.config.cache_elements()
 	mut remaining := model.options.max_cache_bytes
 	mut rope_capacity := 0
@@ -61,8 +64,10 @@ fn (mut model Model) make_batch_context(sequence_positions map[int]int, shared_c
 			}
 			rope_capacity = positions
 		} else {
-			bytes := u64(2 * attention * positions + recurrent) * sizeof(f32)
-			if bytes > remaining || i64(positions) > model.config.max_cache_positions(remaining) {
+			rollback_bytes := model.config.rollback_bytes(options.recurrent_rollback_slots,
+				positions)
+			bytes := u64(2 * attention * positions + recurrent) * sizeof(f32) + rollback_bytes
+			if bytes > remaining || i64(positions) > model.config.max_cache_positions(remaining - rollback_bytes) {
 				return error('batch sequence caches exceed the context cache budget')
 			}
 			remaining -= bytes
@@ -77,7 +82,9 @@ fn (mut model Model) make_batch_context(sequence_positions map[int]int, shared_c
 	mut sequences := map[int]&Context{}
 	for sequence, positions in sequence_positions {
 		cache := if isnil(shared) {
-			new_cache(model.config, positions, model.options.max_cache_bytes) or {
+			new_cache(model.config, positions, model.options.max_cache_bytes,
+				rollback_slots: options.recurrent_rollback_slots
+			) or {
 				backend.close()
 				return err
 			}
@@ -129,6 +136,10 @@ pub fn (mut batch BatchContext) decode(tokens []BatchToken) ![]SequenceLogits {
 		batch.check_batch_token(token, mut pending)!
 	}
 	batch.flush_key_shifts()
+	for id, count in pending {
+		mut sequence := batch.sequence(id)!
+		sequence.begin_recurrent_chunk(count)
+	}
 	mut outputs := []SequenceLogits{}
 	for token in tokens {
 		mut sequence := batch.sequence(token.sequence_id)!
@@ -226,6 +237,7 @@ pub fn (mut batch BatchContext) copy_sequence(source_id int, destination_id int)
 	destination.last_logits = source.last_logits.clone()
 	destination.position = source.position
 	destination.rope_offset = source.rope_offset
+	destination.cache.rollback.clear()
 	destination.failed = false
 }
 

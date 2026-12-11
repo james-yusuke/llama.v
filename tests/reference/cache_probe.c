@@ -27,7 +27,7 @@ static int write_scores(const float *logits, int vocab_size) {
 }
 
 int main(int argc, char **argv) {
-    if (argc < 5) return 2;
+    if (argc < 6) return 2;
     llama_backend_init();
     struct llama_model_params mp = llama_model_default_params();
     mp.n_gpu_layers = 0;
@@ -39,6 +39,7 @@ int main(int argc, char **argv) {
     cp.n_ctx = atoi(argv[3]);
     cp.n_batch = cp.n_ubatch = 64;
     cp.n_seq_max = 2;
+    cp.n_rs_seq = atoi(argv[4]);
     cp.n_threads = cp.n_threads_batch = 1;
     cp.type_k = cp.type_v = GGML_TYPE_F32;
     cp.offload_kqv = cp.op_offload = false;
@@ -55,18 +56,20 @@ int main(int argc, char **argv) {
     printf("{\"tokens\":[");
     for (int i = 0; i < n_tokens; ++i) printf("%s%d", i ? "," : "", tokens[i]);
     printf("],\"frames\":[");
-    for (int i = 4; i < argc; ++i) {
+    for (int i = 5; i < argc; ++i) {
         char operation[16];
         int id, start, end, argument;
         if (sscanf(argv[i], "%15[^:]:%d:%d:%d:%d", operation, &id, &start, &end, &argument) != 5) return 2;
         const bool shared = strcmp(operation, "prefill-shared") == 0 || strcmp(operation, "decode-shared") == 0;
+        const bool chunk = strcmp(operation, "chunk") == 0;
         const bool output = strcmp(operation, "decode") == 0 || strcmp(operation, "decode-shared") == 0;
         int position = -1;
-        if (output || shared || strcmp(operation, "prefill") == 0) {
+        if (output || shared || chunk || strcmp(operation, "prefill") == 0) {
             position = llama_memory_seq_pos_max(memory, id) + 1;
-            batch.n_tokens = output ? 1 : n_tokens;
+            if (chunk && (start < 0 || end <= start || end > n_tokens)) return 2;
+            batch.n_tokens = chunk ? end - start : output ? 1 : n_tokens;
             for (int j = 0; j < batch.n_tokens; ++j) {
-                batch.token[j] = output ? argument : tokens[j];
+                batch.token[j] = output ? argument : tokens[chunk ? start + j : j];
                 batch.pos[j] = position + j;
                 batch.n_seq_id[j] = shared ? 2 : 1;
                 batch.seq_id[j][0] = id;
@@ -76,6 +79,13 @@ int main(int argc, char **argv) {
             if (llama_decode(ctx, batch) != 0) return 1;
         } else if (strcmp(operation, "remove") == 0) {
             if (!llama_memory_seq_rm(memory, id, start, end)) return 1;
+        } else if (strcmp(operation, "rewind") == 0 || strcmp(operation, "reject-rewind") == 0) {
+            const int from = llama_memory_seq_pos_max(memory, id) + 1 - start;
+            const bool expected = strcmp(operation, "rewind") == 0;
+            if (from < 1 || llama_memory_seq_rm(memory, id, from, -1) != expected) {
+                fprintf(stderr, "unexpected rollback result for %s\n", argv[i]);
+                return 1;
+            }
         } else if (strcmp(operation, "share") == 0) {
             llama_memory_seq_cp(memory, id, argument, start, end);
         } else if (strcmp(operation, "keep") == 0) {
@@ -89,7 +99,7 @@ int main(int argc, char **argv) {
         } else {
             return 2;
         }
-        printf("%s{\"bounds\":[[%d,%d],[%d,%d]]", i == 4 ? "" : ",",
+        printf("%s{\"bounds\":[[%d,%d],[%d,%d]]", i == 5 ? "" : ",",
                llama_memory_seq_pos_min(memory, 0), llama_memory_seq_pos_max(memory, 0),
                llama_memory_seq_pos_min(memory, 1), llama_memory_seq_pos_max(memory, 1));
         if (output) {

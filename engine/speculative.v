@@ -61,6 +61,7 @@ fn (mut context Context) rewind_draft(checkpoint DraftCheckpoint) {
 	// consumes history in place and must be restored before replay.
 	context.position = checkpoint.position
 	context.last_logits = checkpoint.logits
+	context.cache.rollback.clear()
 	for i, state in checkpoint.recurrent {
 		copy(mut context.cache.recurrent[i].history, state.history)
 		copy(mut context.cache.recurrent[i].memory, state.memory)
@@ -69,6 +70,13 @@ fn (mut context Context) rewind_draft(checkpoint DraftCheckpoint) {
 }
 
 fn (mut context Context) retain_draft_prefix(checkpoint DraftCheckpoint, prefix []int, logits []f32) ! {
+	position := checkpoint.position + prefix.len
+	if context.cache.rollback.contains(position) {
+		context.restore_recurrent_before(position)!
+		context.position = position
+		context.last_logits = logits
+		return
+	}
 	context.rewind_draft(checkpoint)
 	if prefix.len == 0 {
 		return
@@ -77,7 +85,7 @@ fn (mut context Context) retain_draft_prefix(checkpoint DraftCheckpoint, prefix 
 	if recurrent_elements > 0 {
 		context.decode(prefix)!
 	} else {
-		context.position += prefix.len
+		context.position = position
 		context.last_logits = logits
 	}
 }

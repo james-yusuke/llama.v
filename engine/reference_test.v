@@ -44,14 +44,15 @@ struct CacheReferenceFrame {
 }
 
 struct CacheReference {
-	reference  string
-	file       string
-	sha256     string
-	prompt     string
-	context    int
-	tokens     []int
-	operations []CacheReferenceOperation
-	frames     []CacheReferenceFrame
+	reference      string
+	file           string
+	sha256         string
+	prompt         string
+	context        int
+	tokens         []int
+	operations     []CacheReferenceOperation
+	frames         []CacheReferenceFrame
+	rollback_slots int
 }
 
 fn compare_cache_reference(name string, models string, logit_limit f32, shared_capacity int) ! {
@@ -79,7 +80,7 @@ fn compare_cache_reference(name string, models string, logit_limit f32, shared_c
 	mut batch := if shared_capacity > 0 {
 		model.new_shared_batch_context(capacities, shared_capacity)!
 	} else {
-		model.new_batch_context(capacities)!
+		model.new_batch_context(capacities, recurrent_rollback_slots: spec.rollback_slots)!
 	}
 	defer { batch.close() }
 	mut max_error := f32(0)
@@ -88,11 +89,27 @@ fn compare_cache_reference(name string, models string, logit_limit f32, shared_c
 		frame := spec.frames[index]
 		match op.name {
 			'prefill' { batch.decode(tokens.map(BatchToken{ sequence_id: op.id, token_id: it }))! }
+			'chunk' {
+				batch.decode(tokens[op.start..op.end].map(BatchToken{ sequence_id: op.id, token_id: it }))!
+			}
 			'prefill-shared' {
 				batch.decode(tokens.map(BatchToken{ sequence_id: op.id, token_id: it, shared_with: [op.start] }))!
 			}
 			'share' { batch.share_sequence_range(op.id, op.argument, op.start, op.end)! }
 			'remove' { batch.remove_sequence_range(op.id, op.start, op.end)! }
+			'rewind' {
+				_, last := batch.sequence_position_range(op.id)!
+				batch.remove_sequence_range(op.id, last + 1 - op.start, -1)!
+			}
+			'reject-rewind' {
+				_, last := batch.sequence_position_range(op.id)!
+				mut rejected := false
+				batch.remove_sequence_range(op.id, last + 1 - op.start, -1) or {
+					assert err.msg().contains('latest decode chunk')
+					rejected = true
+				}
+				assert rejected
+			}
 			'keep' { batch.keep_sequence(op.id)! }
 			'shift' { batch.shift_sequence_positions(op.id, op.start, op.end, op.argument)! }
 			'divide' { batch.divide_sequence_positions(op.id, op.start, op.end, op.argument)! }
@@ -151,6 +168,14 @@ fn test_shared_batch_cache_matches_pinned_reference() ! {
 	}
 }
 
+fn test_recurrent_rollback_matches_pinned_reference() ! {
+	models := os.getenv('LLAMA_V_RECURRENT_ROLLBACK_MODELS')
+	if models != '' {
+		compare_cache_reference('cache-rollback-qwen35', models, 0.5, 0)!
+		compare_cache_reference('cache-rollback-lfm2', models, 0.6, 0)!
+	}
+}
+
 @[params]
 struct ReferenceOptions {
 	cache_bytes u64 = cache_byte_limit
@@ -188,7 +213,7 @@ fn check_draft_replay(name string, full_match bool) ! {
 	}
 	mut model := open_model(os.join_path(@VMODROOT, 'models', fixture.file), backend: backend)!
 	defer { model.close() or { panic(err) } }
-	mut target := model.new_context(fixture.context)!
+	mut target := model.new_context(fixture.context, recurrent_rollback_slots: 3)!
 	defer { target.close() }
 	mut ordinary := model.new_context(fixture.context)!
 	defer { ordinary.close() }

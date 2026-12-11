@@ -109,11 +109,21 @@ CACHE_SHARED_OPERATIONS = [
     ("keep", 1, 0, 0, 0), ("decode", 0, 0, 0, 1), ("remove", 1, -1, -1, 0),
     ("decode", 0, 0, 0, 42),
 ]
+CACHE_ROLLBACK_OPERATIONS = [
+    ("prefill", 0, 0, 0, 0), ("prefill", 1, 0, 0, 0), ("reject-rewind", 0, 1, 0, 0),
+    ("chunk", 0, 0, 4, 0), ("rewind", 0, 2, 0, 0), ("reject-rewind", 0, 1, 0, 0),
+    ("decode", 1, 0, 0, 107), ("decode", 0, 0, 0, 107),
+    ("chunk", 0, 4, 8, 0), ("rewind", 0, 3, 0, 0), ("decode", 0, 0, 0, 42),
+    ("chunk", 1, 5, 10, 0), ("reject-rewind", 1, 1, 0, 0),
+    ("remove", 0, 1, 3, 0), ("decode", 0, 0, 0, 100),
+]
 CACHE_CASES = {
     "cache": ("stories", CACHE_OPERATIONS),
     "cache-shared": ("stories", CACHE_SHARED_OPERATIONS),
     "cache-swa": ("gemma3-270m", CACHE_SWA_OPERATIONS),
     "cache-longrope": ("phi3-mini-128k-long", [op for op in CACHE_OPERATIONS if op[1] == 0]),
+    "cache-rollback-qwen35": ("qwen35", CACHE_ROLLBACK_OPERATIONS),
+    "cache-rollback-lfm2": ("lfm2", CACHE_ROLLBACK_OPERATIONS),
 }
 GRAMMARS = [
     ("recursive", 'root ::= "[" entry ("," entry){0,2} "]"\nentry ::= root | [0-9]\n',
@@ -409,11 +419,14 @@ def main():
                 if digest(model) != sha256:
                     parser.error(f"unexpected SHA-256 for {model}")
                 actions = [":".join(map(str, fields)) for fields in operations]
-                command = [cache_probe, model, prompt, str(context), *actions]
+                slots = 3 if name.startswith("cache-rollback-") else 0
+                command = [cache_probe, model, prompt, str(context), str(slots), *actions]
                 result = json.loads(subprocess.check_output(command))
                 payload = dict(reference=REFERENCE, file=file, sha256=sha256, prompt=prompt, context=context,
                                operations=[dict(zip(("name", "id", "start", "end", "argument"), fields))
                                            for fields in operations], **result)
+                if slots:
+                    payload["rollback_slots"] = slots
                 (HERE / f"{name}.json").write_text(json.dumps(payload, ensure_ascii=False, separators=(",", ":"))
                                                    + "\n", encoding="utf-8")
         lora_cases = [name for name in ["lora", "lora-moe"] if not args.case or name in args.case]

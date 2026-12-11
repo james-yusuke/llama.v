@@ -111,7 +111,6 @@ fn (model &Model) rotate_cached_key_row(mut data []f32, row int, stride int, rop
 // A negative position marks an evicted row in the edit plan.
 fn (mut context Context) edit_cache(cells []CacheCell, pending bool) ! {
 	mut retained := []CacheCell{cap: cells.len}
-	_, recurrent := context.model.config.cache_elements()
 	for cell in cells {
 		if cell.position >= 0 {
 			retained << cell
@@ -122,12 +121,14 @@ fn (mut context Context) edit_cache(cells []CacheCell, pending bool) ! {
 		return
 	}
 	if retained.len != context.position {
-		if recurrent > 0 {
-			return error('partial KV removal is unavailable for recurrent sequences')
-		}
 		c := context.model.config
+		mut attention_index := 0
 		for layer in 0 .. c.layers {
-			base := layer * context.capacity * c.kv_size
+			if c.delta.recurrent(layer) || c.short_conv.recurrent(layer) {
+				continue
+			}
+			base := attention_index * context.capacity * c.kv_size
+			attention_index++
 			mut destination := 0
 			for row, cell in cells {
 				if cell.position < 0 {
@@ -163,6 +164,12 @@ pub fn (batch &BatchContext) sequence_position_range(id int) !(int, int) {
 	sequence := batch.sequence(id)!
 	if sequence.failed {
 		return error('reset the sequence after a failed decode')
+	}
+	_, recurrent := sequence.model.config.cache_elements()
+	if recurrent > 0 {
+		// A hybrid history is available where the attention and recurrent caches meet.
+		last := sequence.next_token_position() - 1
+		return last, last
 	}
 	return sequence.position_bounds()
 }
@@ -203,6 +210,12 @@ pub fn (mut batch BatchContext) remove_sequence_range(id int, start int, end int
 		}
 	}
 	if changed {
+		_, recurrent := sequence.model.config.cache_elements()
+		last := sequence.next_token_position() - 1
+		if recurrent > 0 && start > 0 && cache_position_in_range(last, start, end) {
+			sequence.restore_recurrent_before(start)!
+			sequence.last_logits = []f32{}
+		}
 		sequence.edit_cache(cells, sequence.cache.shift_pending)!
 	}
 }
