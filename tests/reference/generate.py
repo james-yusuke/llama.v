@@ -5,6 +5,7 @@ import hashlib
 import json
 from pathlib import Path
 import re
+import shutil
 import struct
 import subprocess
 import tempfile
@@ -20,6 +21,10 @@ HERE = Path(__file__).resolve().parent
 GEMMA3 = (
     "gemma-3-270m-it-Q8_0.gguf", "0ef57d2c838458a1952664260dcba38e5bdda37494f3af732f06e4add24068e3",
 )
+GEMMA2 = (
+    "gemma-2-2b-it-Q4_0.gguf", "2c1a93b3dfaaff7345ef184956f3adc78e37e6a3a4fd7bddb25bff01607ef12c",
+)
+GEMMA2_PROMPT = "<start_of_turn>user\nWhat is the capital of France? Answer in one word.<end_of_turn>\n<start_of_turn>model\n"
 PHI3_128K = (
     "Phi-3-mini-128k-instruct.Q4_K_M.gguf", "3b27c1a245243b3eadf6db453ddefd419a31e388820824beeba1c60eee17d05e",
 )
@@ -110,6 +115,9 @@ CASES = [
      SMOLLM_SEQUENCE_PROMPT, 64),
     ("smollm-iq3-s", "SmolLM2-135M-Instruct.i1-IQ3_S.gguf", "938f46476f25b0652341a50e833b779d1f6ea5b50f238f76842384d1e9442142",
      SMOLLM_SEQUENCE_PROMPT, 64),
+    ("gemma2-2b", *GEMMA2, GEMMA2_PROMPT, 64),
+    ("gemma2-2b-swa8", "gemma-2-2b-it-swa8-Q4_0.gguf", "ba0bf7971b5fcd8a943734f09c97cea601b4af2c8cb6509d3ea8c2b614a57a0a",
+     GEMMA2_PROMPT, 64),
     ("gemma3-270m", *GEMMA3,
      "<start_of_turn>user\nWhat is 2 + 2?  答えだけ。\n\n<end_of_turn>\n<start_of_turn>model\n", 64),
     ("gemma3-270m-swa", *GEMMA3, "<start_of_turn>user\nRemember the word apricot."
@@ -209,6 +217,25 @@ def digest(path):
         for chunk in iter(lambda: stream.read(1024 * 1024), b""):
             sha.update(chunk)
         return sha.hexdigest()
+
+def write_gemma2_swa_fixture(source, output, parser):
+    if digest(source) != GEMMA2[1]:
+        parser.error(f"unexpected SHA-256 for {source}")
+    key = b"gemma2.attention.sliding_window"
+    entry = struct.pack("<Q", len(key)) + key + struct.pack("<II", 4, 4096)
+    with source.open("rb") as original:
+        prefix = original.read(1024 * 1024)
+        if prefix.count(entry) != 1:
+            parser.error(f"missing Gemma 2 sliding-window metadata in {source}")
+        stream = tempfile.NamedTemporaryFile(dir=output.parent, delete=False)
+        staged = Path(stream.name)
+        try:
+            with stream:
+                stream.write(prefix.replace(entry, entry[:-4] + struct.pack("<I", 8)))
+                shutil.copyfileobj(original, stream, 1024 * 1024)
+            staged.replace(output)
+        finally:
+            staged.unlink(missing_ok=True)
 
 
 def build_probe(checkout, libraries, source, output, link=()):
@@ -611,15 +638,17 @@ def main():
                                                    encoding="utf-8")
         for name, file, sha256, prompt, context in model_cases:
             model = args.models / file
+            if name == "gemma2-2b-swa8" and not model.exists():
+                write_gemma2_swa_fixture(args.models / GEMMA2[0], model, parser)
             if digest(model) != sha256:
                 parser.error(f"unexpected SHA-256 for {model}")
             portable = name.startswith(("bitnet-", "smollm-iq1-", "smollm-iq2-", "smollm-iq3-"))
             frames = 10 if name.startswith("phi3-mini") else 6 if portable else {
                 "stories": 8, "stories-q4-1": 8, "stories-q5-1": 8, "llama32": 6,
-                "gpt2-tq1-0": 6, "gpt2-tq2-0": 6, "gemma3-270m-swa": 2,
+                "gpt2-tq1-0": 6, "gpt2-tq2-0": 6, "gemma2-2b": 8, "gemma2-2b-swa8": 8, "gemma3-270m-swa": 2,
             }.get(name, 4)
             command = [probe, model, prompt, str(context), str(frames)]
-            if portable:
+            if portable or name.startswith("gemma2-"):
                 command.append("portable")
             result = json.loads(subprocess.check_output(command))
             payload = dict(reference=REFERENCE, file=file, sha256=sha256, prompt=prompt, context=context, **result)

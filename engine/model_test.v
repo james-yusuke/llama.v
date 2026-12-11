@@ -148,22 +148,80 @@ fn test_gemma3_window_keeps_exactly_the_latest_tokens() ! {
 }
 
 fn test_gemma3_sliding_layer_pattern_defaults_and_overrides() ! {
-	default_layers := gemma3_sliding_layers(&Gguf{}, 8)!
+	default_layers := gemma_sliding_layers(&Gguf{}, 'gemma3', 8)!
 	assert default_layers == [true, true, true, true, true, false, true, true]
 	period := Gguf{
 		meta: {
 			'gemma3.attention.sliding_window_pattern': Metadata(u32(2))
 		}
 	}
-	periodic := gemma3_sliding_layers(&period, 5)!
+	periodic := gemma_sliding_layers(&period, 'gemma3', 5)!
 	assert periodic == [true, false, true, false, true]
 	explicit := Gguf{
 		meta: {
 			'gemma3.attention.sliding_window_pattern': Metadata([false, true])
 		}
 	}
-	configured := gemma3_sliding_layers(&explicit, 3)!
+	configured := gemma_sliding_layers(&explicit, 'gemma3', 3)!
 	assert configured == [false, true, false]
+}
+
+fn test_gemma2_attention_defaults_and_softcap() ! {
+	config := Config{
+		dim:         2304
+		heads:       8
+		head_size:   256
+		layers:      26
+		rope_base:   20000
+		rope_factor: 2
+	}
+	gemma := read_gemma_config(&Gguf{}, 'gemma2', config, 4096)!
+	assert gemma.embedding_scale == 48
+	assert gemma.query_scale == 0.0625
+	assert gemma.local_rope_base == config.rope_base
+	assert gemma.local_rope_factor == config.rope_factor
+	assert gemma.attention_cap == 50 && gemma.logit_softcap == 30
+	assert gemma.window_at(0) == 4096 && gemma.window_at(1) == 0
+	assert gemma.window_at(24) == 4096 && gemma.window_at(25) == 0
+
+	large := read_gemma_config(&Gguf{}, 'gemma2', Config{
+		...config
+		dim:       4608
+		heads:     32
+		head_size: 128
+		layers:    46
+	}, 4096)!
+	assert large.query_scale == 1.0 / f32(12)
+
+	capped := attention([f32(3), 0], [f32(0), 1, 2, 1], [f32(0), 0, 1, 0], Config{
+		heads:     1
+		kv_heads:  1
+		head_size: 2
+		q_size:    2
+		kv_size:   2
+		gemma:     GemmaConfig{ query_scale: 1, attention_cap: 2 }
+	}, 1)
+	expected := f32(1.0 / (1 + math.exp(-2 * math.tanh(3))))
+	assert math.abs(capped[0] - expected) < 0.00001
+}
+
+fn test_fused_attention_applies_separate_query_key_value_biases() ! {
+	weights := &WeightMatrix{
+		rows:  4
+		cols:  2
+		dense: vtl.zeros[f32]([4, 2])
+	}
+	layer := AttentionWeights{
+		wqkv:   weights
+		q_bias: [f32(1), 2]
+		k_bias: [f32(3)]
+		v_bias: [f32(4)]
+	}
+	mut backend := Projector(CpuProjector{})
+	q, k, value := layer.project_qkv([f32(0), 0], Config{ q_size: 2, kv_size: 1 }, mut backend)!
+	assert q == [f32(1), 2]
+	assert k == [f32(3)]
+	assert value == [f32(4)]
 }
 
 fn test_sentencepiece_partitions_user_defined_and_control_pieces() ! {

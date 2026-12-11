@@ -171,9 +171,9 @@ fn (mut r Reader) metadata(key string) !Metadata {
 					}
 					return r.take(count)!.map(it != 0)
 				}
-				'gemma3.attention.sliding_window_pattern' {
+				'gemma2.attention.sliding_window_pattern', 'gemma3.attention.sliding_window_pattern' {
 					if item_kind !in [u32(4), 5, 7] || count > 128 {
-						return error('invalid Gemma 3 attention window pattern')
+						return error('invalid form of ${key}')
 					}
 					mut pattern := []bool{len: int(count)}
 					if item_kind == 7 {

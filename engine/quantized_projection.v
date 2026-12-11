@@ -617,19 +617,29 @@ fn project_affine_q8_1(weight &WeightMatrix, input Q8Activations) ![]f32 {
 }
 
 @[direct_array_access]
-fn project_q8_0_integer_range(weight &WeightMatrix, input Q8Activations, out_ptr &f32, start int, end int) {
+fn project_with_q8_0_range(weight &WeightMatrix, input Q8Activations, out_ptr &f32, start int, end int) {
 	data := weight.packed
-	mut offset := start * input.scales.len * q8_block_bytes
+	stride := weight.kind.block_bytes()
+	mut offset := start * input.scales.len * stride
 	for row in start .. end {
 		mut sum := f32(0)
 		for i, scale in input.scales {
 			weight_scale := half_to_float(binary.little_endian_u16_at(data, offset))
+			first := i * quant_block_size
 			mut dot := 0
-			for lane in 0 .. quant_block_size {
-				dot += int(i8(data[offset + 2 + lane])) * int(input.quants[i * quant_block_size + lane])
+			if weight.kind == .q4_0 {
+				for lane in 0 .. quant_block_size / 2 {
+					packed := data[offset + 2 + lane]
+					dot += (int(packed & 15) - 8) * int(input.quants[first + lane])
+					dot += (int(packed >> 4) - 8) * int(input.quants[first + quant_block_size / 2 + lane])
+				}
+			} else {
+				for lane in 0 .. quant_block_size {
+					dot += int(i8(data[offset + 2 + lane])) * int(input.quants[first + lane])
+				}
 			}
 			sum += (scale * weight_scale) * f32(dot)
-			offset += q8_block_bytes
+			offset += stride
 		}
 		unsafe {
 			out_ptr[row] = sum
@@ -637,11 +647,11 @@ fn project_q8_0_integer_range(weight &WeightMatrix, input Q8Activations, out_ptr
 	}
 }
 
-fn project_q8_0_integer(weight &WeightMatrix, input Q8Activations) ![]f32 {
+fn project_with_q8_0(weight &WeightMatrix, input Q8Activations) ![]f32 {
 	mut output := []f32{len: weight.rows}
 	out_ptr := unsafe { &f32(output.data) }
 	project_row_stripes(weight.rows, projection_workers(weight.rows, weight.cols), fn [weight, input, out_ptr] (start int, end int) {
-		project_q8_0_integer_range(weight, input, out_ptr, start, end)
+		project_with_q8_0_range(weight, input, out_ptr, start, end)
 	})!
 	return output
 }

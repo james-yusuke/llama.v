@@ -23,6 +23,7 @@ enum Q8ActivationMode {
 @[heap]
 struct ProjectorHandle {
 	q8_activation_mode Q8ActivationMode
+	round_q4_0         bool
 mut:
 	loras          []LoraSelection
 	control_vector &ControlVector = unsafe { nil }
@@ -33,7 +34,7 @@ fn (model &Model) new_projector_handle(options ContextOptions) !&ProjectorHandle
 	loras := model.resolve_loras(options.loras)!
 	model.validate_control_vector(options.control_vector)!
 	return &ProjectorHandle{
-		q8_activation_mode: if model.config.gemma3.embedding_scale > 0 {
+		q8_activation_mode: if model.config.gemma.embedding_scale > 0 {
 			.opencl_integer
 		} else if model.arch == 'qwen3vl' {
 			// Keep reconstructed GPU activations for the pinned Qwen3-VL image replay.
@@ -41,6 +42,7 @@ fn (model &Model) new_projector_handle(options ContextOptions) !&ProjectorHandle
 		} else {
 			.unrounded
 		}
+		round_q4_0:         model.arch == 'gemma2'
 		projector:          new_projector(model.options.backend)!
 		loras:              loras
 		control_vector:     options.control_vector
@@ -79,14 +81,15 @@ fn (mut handle ProjectorHandle) project_unscaled(weight &WeightMatrix, input []f
 			return handle.projector.project(weight, input, q8_1: quantized)
 		}
 	}
-	if handle.q8_activation_mode != .unrounded && weight.kind == .q8_0 {
+	if (weight.kind == .q8_0 && handle.q8_activation_mode != .unrounded)
+		|| (weight.kind == .q4_0 && handle.round_q4_0) {
 		weight.check_input(input)!
 		if quantized := quantize_q8_0_activations(input) {
 			if handle.projector is CpuProjector {
-				return project_q8_0_integer(weight, quantized)
+				return project_with_q8_0(weight, quantized)
 			}
 			$if opencl ? {
-				if handle.q8_activation_mode == .opencl_integer {
+				if weight.kind == .q8_0 && handle.q8_activation_mode == .opencl_integer {
 					if mut handle.projector is OpenClProjector {
 						return handle.projector.project_q8_0(weight, quantized)
 					}

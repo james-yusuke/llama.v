@@ -91,8 +91,8 @@ fn (model &Model) rotate_cached_key_row(mut data []f32, row int, stride int, rop
 		return
 	}
 	cosine, sine := model.decoder_angles(shift, rope_capacity, none)
-	local_cosine, local_sine := if c.gemma3.sliding_window > 0 {
-		ggml_rope_angles(c.rope_width, c.gemma3.local_rope_base, 1, shift)
+	local_cosine, local_sine := if c.gemma.sliding_window > 0 {
+		ggml_rope_angles(c.rope_width, c.gemma.local_rope_base, c.gemma.local_rope_factor, shift)
 	} else {
 		[]f32{}, []f32{}
 	}

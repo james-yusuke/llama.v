@@ -81,7 +81,7 @@ fn (m &Model) forward_image(rows [][]f32, begin int, capacity int, need_logits b
 		for i, row in hidden {
 			position := begin + i
 			cosine, sine := if layer.window > 0 {
-				ggml_rope_angles(c.rope_width, c.gemma3.local_rope_base, 1, position)
+				ggml_rope_angles(c.rope_width, c.gemma.local_rope_base, 1, position)
 			} else {
 				ggml_rope_angles(c.rope_width, c.rope_base, c.rope_factor, position)
 			}

@@ -8,10 +8,10 @@ while the shipped engine uses V, VTL/VSL and the platform GPU drivers.
 | Area | Current coverage |
 | --- | --- |
 | Model loading | Little-endian GGUF v2/v3 with 64-bit tensor offsets, sharded files, and storage layouts for all 36 pinned GGML tensor types. Tests check missing shards, metadata mismatches, duplicate names, range errors and offsets above 4 GiB. Mapped files, decoded weights, GPU weights and caches have configurable byte budgets. |
-| Model architectures | Llama, Qwen2, Qwen3, Qwen3 MoE, Qwen3.5 text, Qwen3-VL with DeepStack, Qwen3-ASR, Gemma 3 text and TinyGemma3 vision, GPT-2, Phi-3 Mini 4K and 128K, BitNet, and dense causal LFM2. |
+| Model architectures | Llama, Qwen2, Qwen3, Qwen3 MoE, Qwen3.5 text, Qwen3-VL with DeepStack, Qwen3-ASR, Gemma 2 and Gemma 3 text, TinyGemma3 vision, GPT-2, Phi-3 Mini 4K and 128K, BitNet, and dense causal LFM2. |
 | Weights | F32, F16, BF16, F8_E4M3, Q1_0, Q2_0, Q4_0, Q4_1, Q5_0, Q5_1, Q8_0, Q2_K, Q3_K, Q4_K, Q5_K, Q6_K, IQ1_S, IQ1_M, IQ2_XXS, IQ2_XS, IQ2_S, IQ3_XXS, IQ3_S, IQ4_NL, IQ4_XS, TQ1_0, TQ2_0, MXFP4, and NVFP4. F16, BF16, and F8_E4M3 use F32 projection storage. Q4_1 and Q5_1 round activations to Q8_1. K-quant, IQ1, IQ2, IQ3, IQ4_XS, TQ1_0, and TQ2_0 projections round activations to Q8_K. IQ4_NL, Q1_0, Q2_0, MXFP4, and NVFP4 use Q8_0 rounding. The CPU uses integer inner products for Q4_1, Q5_1, Q2_K, Q3_K, IQ1, IQ2, IQ3, both IQ4 formats, Q1_0, Q2_0, TQ1_0, TQ2_0, MXFP4, and NVFP4. |
 | Tokenization | SentencePiece-style Llama and byte-level BPE, including Llama 3 and GPT-2. End-of-generation IDs match the recorded model fixtures. |
-| Inference state | V contexts keep a dense F32 KV cache and recurrent state for Qwen3.5 and LFM2. Gemma 3 local layers mask cached tokens outside the sliding window. Batch contexts keep separate caches and positions per sequence. |
+| Inference state | V contexts keep a dense F32 KV cache and recurrent state for Qwen3.5 and LFM2. Gemma 2 and Gemma 3 local layers mask cached tokens outside the sliding window. Batch contexts keep separate caches and positions per sequence. |
 
 ## Completion checks
 
@@ -713,6 +713,42 @@ logit errors of 0.1303 and 0.1019, and generated the same text with Vulkan.
 Using the same dequantized F32 Qwen3.5 weights in both engines reduced the
 maximum observed error from 2.797 to 0.0000343 after the partial RoPE correction.
 
+### Gemma 2 2B Instruct
+
+Gemma 2 uses tied input and output weights, post-attention and post-FFN RMS
+normalization, GEGLU, and soft-capping in attention and final logits.
+The public 2B Instruct GGUF alternates 4,096-token local layers with global
+layers. Its Q4_0 projections round activations to Q8_0. The CPU uses an integer
+dot product and GPU projections use the reconstructed activation values.
+[Pinned Gemma 2 graph](https://github.com/ggml-org/llama.cpp/blob/1579b02545274244eb159d204218d8dfab37baf0/src/models/gemma2.cpp) · [Pinned model download](../models/README.md#download-and-run)
+
+The second replay changes the GGUF's local window from 4,096 to 8 tokens.
+Its 21-token prompt crosses the shortened window and changes the first
+logits. Both replays matched the prompt token IDs, end-of-generation IDs,
+and all four greedy IDs, including the end-of-turn token. The maximum
+absolute error among the recorded logits is shown below.
+[Original window](../tests/reference/gemma2-2b.json) · [Shortened window](../tests/reference/gemma2-2b-swa8.json)
+
+| Apple M4 backend | 4,096-token window | 8-token window |
+| --- | ---: | ---: |
+| CPU | 0.50754 | 0.66825 |
+| Vulkan (MoltenVK) | 0.40412 | 0.58799 |
+| Metal | 0.34958 | 0.47610 |
+| OpenCL | 0.42803 | 0.67365 |
+
+Download the original GGUF before generating the two reference fixtures.
+The generator derives the shortened-window GGUF locally from the pinned
+download. Windows CI checks CUDA compilation. NVIDIA device inference is pending.
+
+```sh
+reference=.build/port-reference
+python3 tests/reference/generate.py "$reference/upstream" "$reference/build" --models models \
+  --case gemma2-2b --case gemma2-2b-swa8
+LLAMA_V_GEMMA2_MODELS=models v -prod test engine/reference_test.v
+```
+
+### Gemma 3 270M Instruct
+
 Use `--case gemma3-270m --case gemma3-270m-swa` to regenerate the Gemma 3
 270M Instruct Q8_0 fixtures. They exercise SentencePiece turn markers and
 whitespace, post-attention and post-FFN RMS normalization, GEGLU, and
@@ -735,6 +771,8 @@ matching greedy selections on Apple M4.
 Expanding the same Q8_0 weights to F32 in both engines reduced the CPU
 conversation error to 0.03085. The remaining Q8_0 errors include differences
 in accumulation between the packed CPU and GPU kernels.
+
+### GPT-2
 
 Use `--case gpt2` and `LLAMA_V_GPT2_PARITY=1` for the Q4_K_S DistilGPT2
 fixture. It exercises learned position embeddings, LayerNorm, fused QKV and

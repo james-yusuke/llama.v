@@ -62,9 +62,15 @@ fn load_fused_attention(g &Gguf, prefix string, c Config, has_bias bool) !Attent
 fn (layer &AttentionWeights) project_qkv(normed []f32, c Config, mut backend Projector) !([]f32, []f32, []f32) {
 	if !isnil(layer.wqkv) {
 		mut qkv := backend.project(layer.wqkv, normed)!
-		add_bias(mut qkv, layer.qkv_bias)
 		end_key := c.q_size + c.kv_size
-		return unsafe { qkv[..c.q_size] }, unsafe { qkv[c.q_size..end_key] }, unsafe { qkv[end_key..] }
+		add_bias(mut qkv, layer.qkv_bias)
+		mut q := unsafe { qkv[..c.q_size] }
+		mut k := unsafe { qkv[c.q_size..end_key] }
+		mut v := unsafe { qkv[end_key..] }
+		add_bias(mut q, layer.q_bias)
+		add_bias(mut k, layer.k_bias)
+		add_bias(mut v, layer.v_bias)
+		return q, k, v
 	}
 	mut q := backend.project(layer.wq, normed)!
 	mut k := backend.project(layer.wk, normed)!

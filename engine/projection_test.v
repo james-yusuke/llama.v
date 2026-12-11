@@ -86,7 +86,7 @@ fn test_q8_integer_projection_matches_cpu_block_accumulation() ! {
 	weight := matrix_from_weights(bytes, .q8_0, rows, cols)
 	input := []f32{len: cols, init: f32((index * 49) % 137 - 68) / 89}
 	quantized := quantize_q8_0_activations(input) or { panic('invalid Q8_0 test activations') }
-	expected := project_q8_0_integer(weight, quantized)!
+	expected := project_with_q8_0(weight, quantized)!
 	mut handle := ProjectorHandle{
 		q8_activation_mode: .opencl_integer
 		projector:          projection_test_backend()!

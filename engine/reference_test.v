@@ -459,6 +459,16 @@ fn test_phi3_mini_longrope_reference() ! {
 	}
 }
 
+fn test_gemma2_2b_reference() ! {
+	models := os.getenv('LLAMA_V_GEMMA2_MODELS')
+	if models != '' {
+		full := compare_reference_with_greedy_budget('gemma2-2b', models, f32(1.0), 0)!
+		local := compare_reference_with_greedy_budget('gemma2-2b-swa8', models, f32(1.0), 0)!
+		// Token 688 is among the top scores with both windows.
+		assert local[688] - full[688] > 2
+	}
+}
+
 fn test_gemma3_270m_reference() ! {
 	if os.getenv('LLAMA_V_GEMMA3_PARITY') == '1' {
 		limit := match reference_backend() {

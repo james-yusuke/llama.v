@@ -30,7 +30,7 @@ fn load_feed_forward(g &Gguf, prefix string, c Config) !FeedForward {
 			}
 			down:         g.matrix(prefix + 'ffn_down.weight', c.dim, c.hidden)!
 			up:           g.matrix(prefix + 'ffn_up.weight', up_rows, c.dim)!
-			use_gelu:     c.gemma3.embedding_scale > 0
+			use_gelu:     c.gemma.embedding_scale > 0
 			sub_norm:     if c.bitnet {
 				g.vector(prefix + 'ffn_sub_norm.weight', c.hidden)!
 			} else {
