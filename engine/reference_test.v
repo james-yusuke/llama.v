@@ -183,6 +183,15 @@ fn test_compact_gguf_matches_pinned_reference() ! {
 	}
 }
 
+fn test_iq1_ggufs_match_pinned_reference() ! {
+	models := os.getenv('LLAMA_V_IQ1_MODELS')
+	if models != '' {
+		compare_reference('iq1-model', models, f32(0.05))!
+		compare_reference('smollm-iq1-s', models, f32(1.1))!
+		compare_reference('smollm-iq1-m', models, f32(1.75))!
+	}
+}
+
 fn test_iq2_ggufs_match_pinned_reference() ! {
 	models := os.getenv('LLAMA_V_IQ2_MODELS')
 	if models != '' {

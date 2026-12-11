@@ -24,10 +24,12 @@ enum WeightType {
     IQ2_XXS = 16,
     IQ2_XS = 17,
     IQ3_XXS = 18,
+    IQ1_S = 19,
     IQ4_NL = 20,
     IQ3_S = 21,
     IQ2_S = 22,
     IQ4_XS = 23,
+    IQ1_M = 29,
     TQ1_0 = 34,
     TQ2_0 = 35,
     MXFP4 = 39,
@@ -138,8 +140,43 @@ static float iq2_weight(GGUF_GLOBAL const uchar *block, uint group, uint lane, u
     return read_half(block) * (0.125f * (float)(2 * scale + 1)) * (float)quant;
 }
 
+static uint iq1_word(GGUF_GLOBAL const uchar *bytes) {
+    return (uint)bytes[0] | ((uint)bytes[1] << 8);
+}
+
+static float iq1_weight(GGUF_GLOBAL const uchar *block, uint group, uint lane, uint kind,
+                        GGUF_GLOBAL const uint *codebooks) {
+    const uint slot = lane / 8;
+    const uint index = group * 4 + slot;
+    uint grid, scale, down;
+    float d;
+    if (kind == IQ1_S) {
+        const uint meta = iq1_word(block + 34 + group * 2);
+        grid = block[2 + index] | (((meta >> (3 * slot)) & 7) << 8);
+        scale = (meta >> 12) & 7;
+        down = meta & 0x8000u;
+        d = read_half(block);
+    } else {
+        const uint meta = block[32 + index / 2] >> (4 * (index % 2));
+        grid = block[index] | ((meta & 7) << 8);
+        down = meta & 8;
+        const uint scales = iq1_word(block + 48 + (group / 2) * 2);
+        scale = (scales >> (6 * (group % 2) + 3 * (slot / 2))) & 7;
+        const uint bits = (iq1_word(block + 48) >> 12) | ((iq1_word(block + 50) >> 8) & 0x00f0u)
+                        | ((iq1_word(block + 52) >> 4) & 0x0f00u) | (iq1_word(block + 54) & 0xf000u);
+        d = half_value(bits);
+    }
+    const uint word = codebooks[1664 + grid / 2];
+    const int quant = (int)((word >> (16 * (grid & 1) + 2 * (lane % 8))) & 3) - 1;
+    const float delta = down ? -0.125f : 0.125f;
+    return d * (float)(2 * scale + 1) * ((float)quant + delta);
+}
+
 static float k_weight(GGUF_GLOBAL const uchar *block, uint group, uint lane, uint kind,
                       GGUF_GLOBAL const uint *codebooks) {
+    if (kind == IQ1_S || kind == IQ1_M) {
+        return iq1_weight(block, group, lane, kind, codebooks);
+    }
     if (kind == IQ3_XXS || kind == IQ3_S) {
         const uint slot = lane / 8;
         uint grid = block[2 + group * 8 + lane / 4];

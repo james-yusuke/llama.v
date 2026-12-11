@@ -177,7 +177,11 @@ fn project_iq(weight &WeightMatrix, input Q8Activations) ![]f32 {
 	mut output := []f32{len: weight.rows}
 	out_ptr := unsafe { &f32(output.data) }
 	project_row_stripes(weight.rows, projection_workers(weight.rows, weight.cols), fn [weight, input, out_ptr] (start int, end int) {
-		project_iq_range(weight, input, out_ptr, start, end)
+		if weight.kind in [.iq1_s, .iq1_m] {
+			project_iq1_range(weight, input, out_ptr, start, end)
+		} else {
+			project_iq_range(weight, input, out_ptr, start, end)
+		}
 	})!
 	return output
 }

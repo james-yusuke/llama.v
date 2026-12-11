@@ -30,10 +30,12 @@ const uint Q6_K = 14u;
 const uint IQ2_XXS = 16u;
 const uint IQ2_XS = 17u;
 const uint IQ3_XXS = 18u;
+const uint IQ1_S = 19u;
 const uint IQ4_NL = 20u;
 const uint IQ3_S = 21u;
 const uint IQ2_S = 22u;
 const uint IQ4_XS = 23u;
+const uint IQ1_M = 29u;
 const uint TQ1_0 = 34u;
 const uint TQ2_0 = 35u;
 const uint MXFP4 = 39u;
@@ -139,9 +141,44 @@ float iq3_weight(uint block, uint group, uint lane) {
     return fp16_at(block) * (factor * float(2u * scale + 1u)) * float(quant);
 }
 
+uint iq1_word(uint offset) {
+    return byte_at(offset) | (byte_at(offset + 1u) << 8u);
+}
+
+float iq1_weight(uint block, uint group, uint lane) {
+    uint slot = lane / 8u;
+    uint index = group * 4u + slot;
+    uint grid, scale, down;
+    float d;
+    if (shape.kind == IQ1_S) {
+        uint meta = iq1_word(block + 34u + group * 2u);
+        grid = byte_at(block + 2u + index) | (((meta >> (3u * slot)) & 7u) << 8u);
+        scale = (meta >> 12u) & 7u;
+        down = meta & 0x8000u;
+        d = fp16_at(block);
+    } else {
+        uint meta = byte_at(block + 32u + index / 2u) >> (4u * (index % 2u));
+        grid = byte_at(block + index) | ((meta & 7u) << 8u);
+        down = meta & 8u;
+        uint scales = iq1_word(block + 48u + (group / 2u) * 2u);
+        scale = (scales >> (6u * (group % 2u) + 3u * (slot / 2u))) & 7u;
+        uint bits = (iq1_word(block + 48u) >> 12u) | ((iq1_word(block + 50u) >> 8u) & 0x00f0u)
+                  | ((iq1_word(block + 52u) >> 4u) & 0x0f00u) | (iq1_word(block + 54u) & 0xf000u);
+        d = unpackHalf2x16(bits).x;
+    }
+    uint word = shape.iq_codebooks[1664u + grid / 2u];
+    int quant = int((word >> (16u * (grid & 1u) + 2u * (lane % 8u))) & 3u) - 1;
+    float delta = down != 0u ? -0.125 : 0.125;
+    return d * float(2u * scale + 1u) * (float(quant) + delta);
+}
+
 float dot_k_block(uint offset, uint column, uint lane) {
     float sum = 0.0;
-    if (shape.kind == IQ3_XXS || shape.kind == IQ3_S) {
+    if (shape.kind == IQ1_S || shape.kind == IQ1_M) {
+        for (uint group = 0u; group < 8u; ++group) {
+            sum += iq1_weight(offset, group, lane) * input_vector.values[column + group * 32u + lane];
+        }
+    } else if (shape.kind == IQ3_XXS || shape.kind == IQ3_S) {
         for (uint group = 0u; group < 8u; ++group) {
             sum += iq3_weight(offset, group, lane) * input_vector.values[column + group * 32u + lane];
         }

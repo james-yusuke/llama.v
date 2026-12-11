@@ -1,4 +1,4 @@
-"""Extract the pinned GGML IQ2 and IQ3 codebooks for the CPU and GPU kernels."""
+"""Extract the pinned GGML IQ codebooks for the CPU and GPU kernels."""
 
 import argparse
 from pathlib import Path
@@ -10,12 +10,13 @@ from generate import HERE, verify_checkout
 
 IQ2_CODEBOOKS = (("iq2xxs_grid", 256), ("iq2xs_grid", 512), ("iq2s_grid", 1024))
 IQ3_CODEBOOKS = (("iq3xxs_grid", 256), ("iq3s_grid", 512))
-MAGNITUDES = {8: 0, 25: 1, 43: 2}
+IQ2_MAGNITUDES = {8: 0, 25: 1, 43: 2}
+IQ1_MAGNITUDES = {0xff: 0, 0: 1, 1: 2}
 OUTPUT = HERE.parent.parent / "shaders" / "iq_codebooks.bin"
 
 
-def read_codebook(header, name, count, width):
-    body = re.search(rf"GGML_TABLE_BEGIN\(uint{width}_t, {name}, {count}\)(.*?)GGML_TABLE_END", header, re.S)
+def read_codebook(header, name, count, width, count_arg=None):
+    body = re.search(rf"GGML_TABLE_BEGIN\(uint{width}_t, {name}, {count_arg or count}\)(.*?)GGML_TABLE_END", header, re.S)
     if body is None:
         raise ValueError(f"missing GGML codebook {name}")
     entries = [int(entry, 16) for entry in re.findall(r"0x[0-9a-fA-F]+", body.group(1))]
@@ -29,11 +30,15 @@ def packed_codebooks(header):
     for name, count in IQ2_CODEBOOKS:
         for entry in read_codebook(header, name, count, 64):
             lanes = entry.to_bytes(8, "little")
-            packed = sum(MAGNITUDES[value] << (2 * lane) for lane, value in enumerate(lanes))
+            packed = sum(IQ2_MAGNITUDES[value] << (2 * lane) for lane, value in enumerate(lanes))
             data.extend(struct.pack("<H", packed))
     for name, count in IQ3_CODEBOOKS:
         for entry in read_codebook(header, name, count, 32):
             data.extend(struct.pack("<I", entry))
+    for entry in read_codebook(header, "iq1s_grid", 2048, 64, "NGRID_IQ1S"):
+        lanes = entry.to_bytes(8, "little")
+        packed = sum(IQ1_MAGNITUDES[value] << (2 * lane) for lane, value in enumerate(lanes))
+        data.extend(struct.pack("<H", packed))
     return data
 
 

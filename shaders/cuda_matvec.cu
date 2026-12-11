@@ -26,10 +26,12 @@ enum WeightKind : u32 {
     IQ2_XXS = 16,
     IQ2_XS = 17,
     IQ3_XXS = 18,
+    IQ1_S = 19,
     IQ4_NL = 20,
     IQ3_S = 21,
     IQ2_S = 22,
     IQ4_XS = 23,
+    IQ1_M = 29,
     TQ1_0 = 34,
     TQ2_0 = 35,
     MXFP4 = 39,
@@ -46,11 +48,18 @@ static __device__ __constant__ const signed char fp4_values[16] = {
 };
 static __device__ __constant__ const u32 ternary_powers[5] = { 1, 3, 9, 27, 81 };
 
-static __device__ float fp16_at(const u8 *bytes) {
-    const unsigned short bits = bytes[0] | (bytes[1] << 8);
+static __device__ u32 word_at(const u8 *bytes) {
+    return u32(bytes[0]) | (u32(bytes[1]) << 8);
+}
+
+static __device__ float fp16_value(unsigned short bits) {
     float value;
     asm("cvt.f32.f16 %0, %1;" : "=f"(value) : "h"(bits));
     return value;
+}
+
+static __device__ float fp16_at(const u8 *bytes) {
+    return fp16_value(word_at(bytes));
 }
 
 static __device__ float float_bits(u32 bits) {
@@ -176,9 +185,43 @@ static __device__ float iq3_weight(const u8 *block, u32 group, u32 lane, u32 kin
     return fp16_at(block) * (factor * (2 * scale + 1)) * quant;
 }
 
+static __device__ float iq1_weight(const u8 *block, u32 group, u32 lane, u32 kind,
+                                  const u32 *codebooks) {
+    const u32 slot = lane / 8;
+    const u32 index = group * 4 + slot;
+    u32 grid, scale, down;
+    float d;
+    if (kind == IQ1_S) {
+        const u32 meta = word_at(block + 34 + group * 2);
+        grid = block[2 + index] | (((meta >> (3 * slot)) & 7) << 8);
+        scale = (meta >> 12) & 7;
+        down = meta & 0x8000u;
+        d = fp16_at(block);
+    } else {
+        const u32 meta = block[32 + index / 2] >> (4 * (index % 2));
+        grid = block[index] | ((meta & 7) << 8);
+        down = meta & 8;
+        const u32 scales = word_at(block + 48 + (group / 2) * 2);
+        scale = (scales >> (6 * (group % 2) + 3 * (slot / 2))) & 7;
+        const u32 bits = (word_at(block + 48) >> 12) | ((word_at(block + 50) >> 8) & 0x00f0u)
+                       | ((word_at(block + 52) >> 4) & 0x0f00u) | (word_at(block + 54) & 0xf000u);
+        d = fp16_value(bits);
+    }
+    const u32 word = codebooks[1664 + grid / 2];
+    const int quant = int((word >> (16 * (grid & 1) + 2 * (lane % 8))) & 3) - 1;
+    const float delta = down ? -0.125f : 0.125f;
+    return d * (2 * scale + 1) * (quant + delta);
+}
+
 static __device__ float dot_block_256(const u8 *block, const float *input, u32 lane, u32 kind,
                                       const u32 *codebooks) {
     float sum = 0;
+    if (kind == IQ1_S || kind == IQ1_M) {
+        for (u32 group = 0; group < 8; ++group) {
+            sum += iq1_weight(block, group, lane, kind, codebooks) * input[group * 32 + lane];
+        }
+        return sum;
+    }
     if (kind == IQ3_XXS || kind == IQ3_S) {
         for (u32 group = 0; group < 8; ++group) {
             sum += iq3_weight(block, group, lane, kind, codebooks) * input[group * 32 + lane];

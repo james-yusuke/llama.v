@@ -9,9 +9,12 @@ struct Projection {
     uint kind;
 };
 
+static float half_value(uint bits) {
+    return float(as_type<half>(ushort(bits)));
+}
+
 static float read_half(device const uchar *bytes) {
-    const ushort bits = ushort(uint(bytes[0]) | (uint(bytes[1]) << 8));
-    return float(as_type<half>(bits));
+    return half_value(uint(bytes[0]) | (uint(bytes[1]) << 8));
 }
 
 #include "gguf_matvec.h"

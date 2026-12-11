@@ -9,7 +9,7 @@ while the shipped engine uses V, VTL/VSL and the platform GPU drivers.
 | --- | --- |
 | Model loading | Little-endian GGUF v2/v3 with 64-bit tensor offsets and sharded files. Tests check missing shards, metadata mismatches, duplicate names, range errors and offsets above 4 GiB. Mapped files, decoded weights, GPU weights and caches have configurable byte budgets. |
 | Model architectures | Llama, Qwen2, Qwen3, Qwen3 MoE, Qwen3.5 text, Qwen3-VL with DeepStack, Qwen3-ASR, Gemma 3 text and TinyGemma3 vision, GPT-2, Phi-3 Mini 4K and 128K, BitNet, and dense causal LFM2. |
-| Weights | F32, F16, BF16, F8_E4M3, Q1_0, Q2_0, Q4_0, Q4_1, Q5_0, Q5_1, Q8_0, Q2_K, Q3_K, Q4_K, Q5_K, Q6_K, IQ2_XXS, IQ2_XS, IQ2_S, IQ3_XXS, IQ3_S, IQ4_NL, IQ4_XS, TQ1_0, TQ2_0, MXFP4, and NVFP4. F16, BF16, and F8_E4M3 use F32 projection storage. K-quant, IQ2, IQ3, IQ4_XS, TQ1_0, and TQ2_0 projections round activations to Q8_K. IQ4_NL, Q1_0, Q2_0, MXFP4, and NVFP4 use Q8_0 rounding. The CPU uses integer inner products for Q2_K, Q3_K, IQ2, IQ3, both IQ4 formats, Q1_0, Q2_0, TQ1_0, TQ2_0, MXFP4, and NVFP4. |
+| Weights | F32, F16, BF16, F8_E4M3, Q1_0, Q2_0, Q4_0, Q4_1, Q5_0, Q5_1, Q8_0, Q2_K, Q3_K, Q4_K, Q5_K, Q6_K, IQ1_S, IQ1_M, IQ2_XXS, IQ2_XS, IQ2_S, IQ3_XXS, IQ3_S, IQ4_NL, IQ4_XS, TQ1_0, TQ2_0, MXFP4, and NVFP4. F16, BF16, and F8_E4M3 use F32 projection storage. K-quant, IQ1, IQ2, IQ3, IQ4_XS, TQ1_0, and TQ2_0 projections round activations to Q8_K. IQ4_NL, Q1_0, Q2_0, MXFP4, and NVFP4 use Q8_0 rounding. The CPU uses integer inner products for Q2_K, Q3_K, IQ1, IQ2, IQ3, both IQ4 formats, Q1_0, Q2_0, TQ1_0, TQ2_0, MXFP4, and NVFP4. |
 | Tokenization | SentencePiece-style Llama and byte-level BPE, including Llama 3 and GPT-2. End-of-generation IDs match the recorded model fixtures. |
 | Inference state | V contexts keep a dense F32 KV cache and recurrent state for Qwen3.5 and LFM2. Gemma 3 local layers mask cached tokens outside the sliding window. Batch contexts keep separate caches and positions per sequence. |
 
@@ -866,6 +866,44 @@ With `LLAMA_V_IQ4_PARITY=1` on Apple M4, tokenization and EOG matched
 across all three backends. Vulkan and Metal matched three of four greedy
 IDs, with maximum logit errors of 0.6102 and 0.4527.
 [Pinned IQ4 decoders](https://github.com/ggml-org/llama.cpp/blob/1579b02545274244eb159d204218d8dfab37baf0/ggml/src/ggml-quants.c#L2741)
+
+### IQ1 codebook weights
+
+IQ1_S and IQ1_M store 256 weights in 50 and 56 bytes, respectively. Both use
+the same 2,048-entry grid of eight ternary values, packed into two bytes per
+entry. Each block also stores scale and offset information. IQ1_M packs
+the four nibbles of its FP16 scale alongside its local scale indices. The
+tensor fixture checks every grid entry and both offset signs. The CPU
+uses integer inner products against Q8_K activations. Vulkan, CUDA, Metal,
+and OpenCL reconstruct the same activations and decode the weights during
+projection. [Pinned block definitions](https://github.com/ggml-org/llama.cpp/blob/1579b02545274244eb159d204218d8dfab37baf0/ggml/src/ggml-common.h#L425-L438) · [Codebook](https://github.com/ggml-org/llama.cpp/blob/1579b02545274244eb159d204218d8dfab37baf0/ggml/src/ggml-common.h#L1131-L1649) · [MIT license](../licenses/llama.cpp.txt) · [Tensor fixture](../tests/reference/iq1.json)
+
+The DistilGPT2 fixture contains two IQ1 matrices with the remaining weights
+expanded to F32. Each public SmolLM2 build includes 27 matrices of its
+named IQ1 type plus IQ4_NL and Q8_0 tensors. Prompt IDs, end-of-generation
+IDs, and the six greedy token IDs matched for all three fixtures. The table
+reports the maximum absolute error across the reference top 16 logits per
+frame. The limits are 0.05 for DistilGPT2, 1.1 for IQ1_S, and 1.75 for IQ1_M.
+[Mixed DistilGPT2](../tests/reference/iq1-model.json) · [SmolLM2 IQ1_S](../tests/reference/smollm-iq1-s.json) · [SmolLM2 IQ1_M](../tests/reference/smollm-iq1-m.json)
+
+| Apple M4 backend | DistilGPT2 mixed IQ1 | SmolLM2 IQ1_S | SmolLM2 IQ1_M |
+| --- | ---: | ---: | ---: |
+| CPU | 0.02995 | 0.56341 | 1.29050 |
+| Vulkan (MoltenVK) | 0.02120 | 0.84736 | 0.99212 |
+| Metal | 0.01058 | 0.78540 | 0.89244 |
+| OpenCL | 0.00978 | 0.53441 | 1.47522 |
+
+Windows CI builds the CUDA backend. NVIDIA device inference is pending.
+Download the two public models and DistilGPT2 Q4_K_S to `models/` before
+running the replay. [Model downloads](../models/README.md#download-and-run)
+
+```sh
+reference=.build/port-reference
+python3 tests/reference/iq_codebooks.py "$reference/upstream" --check
+python3 tests/reference/generate.py "$reference/upstream" "$reference/build" \
+  --case iq1 --case iq1-model --case smollm-iq1-s --case smollm-iq1-m --iq1-models models
+LLAMA_V_IQ1_MODELS=models v -prod test engine/projection_test.v engine/reference_test.v
+```
 
 ### IQ2 codebook weights
 

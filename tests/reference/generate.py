@@ -92,6 +92,10 @@ CASES = [
      BITNET_PROMPT, 64),
     ("smollm-iq4-xs", "SmolLM2-135M-Instruct-IQ4_XS.gguf", "d766661c2e39c3da78d8eddf15287af263dce1eedc1c9c8093ed8e54eb067dbc",
      "<|im_start|>user\nWhat is 2+2?<|im_end|>\n<|im_start|>assistant\n", 64),
+    ("smollm-iq1-s", "SmolLM2-135M-Instruct.i1-IQ1_S.gguf", "937f3056e014e4ba022d4218c783ac88501b68542cde8145663eeb6c8dc96098",
+     SMOLLM_SEQUENCE_PROMPT, 64),
+    ("smollm-iq1-m", "SmolLM2-135M-Instruct.i1-IQ1_M.gguf", "2a1aedf1a3dcc2e241bded6937782e9a2d899d5cda7ee9764992244b8c362e10",
+     SMOLLM_SEQUENCE_PROMPT, 64),
     ("smollm-iq2-xxs", "SmolLM2-135M-Instruct.i1-IQ2_XXS.gguf", "20e0c2085bff32c813b6903f680af4775a3e4ac564c40c8ab8743d9e3987f95d",
      SMOLLM_QUANT_PROMPT, 64),
     ("smollm-iq2-xs", "SmolLM2-135M-Instruct.i1-IQ2_XS.gguf", "9fb765a5cdc7f757fb8a645a233c8697ddb1370f323fb83d72b99c93bf93bd84",
@@ -347,6 +351,8 @@ def main():
     parser.add_argument("--audio-models", type=Path, help="directory with the Qwen3-ASR GGUFs and WAV fixtures")
     parser.add_argument("--compact-models", type=Path, default=HERE.parent.parent / ".build/port-reference/compact-quants",
                         help="output directory for the generated DistilGPT2 mixed-precision fixture")
+    parser.add_argument("--iq1-models", type=Path, default=HERE.parent.parent / ".build/port-reference/iq1-models",
+                        help="output directory for the generated DistilGPT2 IQ1 fixture")
     parser.add_argument("--iq2-models", type=Path, default=HERE.parent.parent / ".build/port-reference/iq2-models",
                         help="output directory for the generated DistilGPT2 IQ2 fixture")
     parser.add_argument("--iq3-models", type=Path, default=HERE.parent.parent / ".build/port-reference/iq3-models",
@@ -356,8 +362,8 @@ def main():
                                                                       "ngram-simple", "ngram-map", "ngram-mod",
                                                                       "ngram-cache", "dry", "dry-bpe", "adaptive",
                                                                       "infill", "infill-bpe", "infill-coder", "k-quants",
-                                                                      "iq2", "iq3", "iq4", "compact-quants", "compact-model",
-                                                                      "ternary-quants", "iq2-model", "iq3-model",
+                                                                      "iq1", "iq2", "iq3", "iq4", "compact-quants", "compact-model",
+                                                                      "ternary-quants", "iq1-model", "iq2-model", "iq3-model",
                                                                       "json-schema", "vision", "qwen3vl-vision", "audio",
                                                                       "audio-resampled", "audio-adpcm", "audio-mp3",
                                                                       "audio-mpeg", "wav", "flac", "mp3", "mpeg"]
@@ -382,7 +388,7 @@ def main():
                 write_qwen3vl_reference(media_probe, args.qwen3vl_models or args.models, directory, parser)
             for variant in audio_cases:
                 write_audio_reference(media_probe, args.audio_models or args.models, directory, parser, variant)
-        quant_cases = [name for name in ["k-quants", "iq2", "iq3", "iq4", "compact-quants", "ternary-quants"]
+        quant_cases = [name for name in ["k-quants", "iq1", "iq2", "iq3", "iq4", "compact-quants", "ternary-quants"]
                        if not args.case or name in args.case]
         if quant_cases:
             quant_probe = Path(directory) / "k_quant_probe"
@@ -565,6 +571,7 @@ def main():
             (HERE / "adaptive.json").write_text(json.dumps(payload, indent=2) + "\n", encoding="utf-8")
         model_cases = [case for case in CASES if not args.case or case[0] in args.case]
         mixed_models = [("compact-model", "distilgpt2-compact.gguf", args.compact_models, []),
+                        ("iq1-model", "distilgpt2-iq1.gguf", args.iq1_models, ["iq1-model"]),
                         ("iq2-model", "distilgpt2-iq2.gguf", args.iq2_models, ["iq2-model"]),
                         ("iq3-model", "distilgpt2-iq3.gguf", args.iq3_models, ["iq3-model"])]
         mixed_cases = [case for case in mixed_models if not args.case or case[0] in args.case]
@@ -592,7 +599,7 @@ def main():
             model = args.models / file
             if digest(model) != sha256:
                 parser.error(f"unexpected SHA-256 for {model}")
-            portable = name.startswith(("bitnet-", "smollm-iq"))
+            portable = name.startswith(("bitnet-", "smollm-iq1-", "smollm-iq2-", "smollm-iq3-"))
             frames = 10 if name.startswith("phi3-mini") else 6 if portable else {
                 "stories": 8, "llama32": 6, "gpt2-tq1-0": 6, "gpt2-tq2-0": 6, "gemma3-270m-swa": 2,
             }.get(name, 4)

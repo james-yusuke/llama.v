@@ -273,6 +273,13 @@ fn test_iq4_quants_against_pinned_ggml() {
 	})!
 }
 
+fn test_iq1_quants_against_pinned_ggml() ! {
+	check_quant_fixture('iq1', {
+		'iq1_s': WeightKind.iq1_s
+		'iq1_m': WeightKind.iq1_m
+	})!
+}
+
 fn test_iq2_quants_against_pinned_ggml() ! {
 	check_quant_fixture('iq2', {
 		'iq2_xxs': WeightKind.iq2_xxs

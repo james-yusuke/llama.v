@@ -123,6 +123,10 @@ fn iq4_quant(data []u8, start int, lane int) int {
 
 @[direct_array_access]
 fn decode_quant_block(data []u8, start int, kind WeightKind, mut output []f32, dest int) {
+	if kind in [.iq1_s, .iq1_m] {
+		decode_iq1_block(data, start, kind, mut output, dest)
+		return
+	}
 	if kind.uses_iq_codebook() {
 		decode_iq_block(data, start, kind, mut output, dest)
 		return
@@ -216,6 +220,9 @@ fn decode_quant_block(data []u8, start int, kind WeightKind, mut output []f32, d
 
 @[direct_array_access]
 fn dot_quant_block(data []u8, start int, kind WeightKind, input []f32, col int) f32 {
+	if kind in [.iq1_s, .iq1_m] {
+		return dot_iq1_block(data, start, kind, input, col)
+	}
 	if kind.uses_iq_codebook() {
 		return dot_iq_block(data, start, kind, input, col)
 	}

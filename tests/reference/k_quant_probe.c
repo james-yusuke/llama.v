@@ -7,6 +7,52 @@
 
 enum { cols = 768 };
 
+static void make_iq1_row(enum ggml_type kind, unsigned char *row, int index) {
+    const size_t stride = ggml_type_size(kind);
+    const uint16_t block_scales[] = { 0x214b, 0x27ab, 0x2a16 };
+    for (int block = 0; block < cols / 256; ++block) {
+        unsigned char *data = row + block * stride;
+        memset(data, 0, stride);
+        const uint16_t scale = block_scales[block];
+        const bool iq1_s = kind == GGML_TYPE_IQ1_S;
+        if (iq1_s) {
+            data[0] = scale & 255;
+            data[1] = scale >> 8;
+        } else {
+            for (int i = 0; i < 4; ++i) data[49 + i * 2] = ((scale >> (4 * i)) & 15) << 4;
+        }
+        for (int group = 0; group < 8; ++group) {
+            const int local_scale = (index + group + block) & 7;
+            const bool down = (index + group + block) % 3 == 0;
+            uint16_t meta = (local_scale << 12) | (down ? 0x8000 : 0);
+            uint16_t local_scales = 0;
+            for (int slot = 0; slot < 4; ++slot) {
+                const int position = group * 4 + slot;
+                const int entry = (index * (cols / 256) + block) * 32 + position;
+                const int high = (entry >> 8) & 7;
+                if (iq1_s) {
+                    data[2 + position] = entry & 255;
+                    meta |= high << (3 * slot);
+                } else {
+                    data[position] = entry & 255;
+                    const int shift = (entry + index + group) % 3 == 0 ? 8 : 0;
+                    data[32 + position / 2] |= (high | shift) << (4 * (position % 2));
+                    if (slot % 2 == 0) {
+                        local_scales |= ((local_scale + slot / 2) & 7) << (6 * (group % 2) + 3 * (slot / 2));
+                    }
+                }
+            }
+            if (iq1_s) {
+                data[34 + group * 2] = meta & 255;
+                data[35 + group * 2] = meta >> 8;
+            } else {
+                data[48 + (group / 2) * 2] |= local_scales & 255;
+                data[49 + (group / 2) * 2] |= local_scales >> 8;
+            }
+        }
+    }
+}
+
 static void make_iq2_row(enum ggml_type kind, unsigned char *row, int index) {
     const size_t stride = ggml_type_size(kind);
     const uint16_t block_scales[] = { 0x2400, 0x2c00, 0x3000 };
@@ -110,11 +156,12 @@ static int print_gelu(void) {
 
 int main(int argc, char **argv) {
     const bool iq4 = argc == 2 && strcmp(argv[1], "iq4") == 0;
+    const bool iq1 = argc == 2 && strcmp(argv[1], "iq1") == 0;
     const bool iq2 = argc == 2 && strcmp(argv[1], "iq2") == 0;
     const bool iq3 = argc == 2 && strcmp(argv[1], "iq3") == 0;
     const bool compact = argc == 2 && strcmp(argv[1], "compact-quants") == 0;
     const bool ternary = argc == 2 && strcmp(argv[1], "ternary-quants") == 0;
-    if (argc > 2 || (argc == 2 && !iq2 && !iq3 && !iq4 && !compact && !ternary)) return 2;
+    if (argc > 2 || (argc == 2 && !iq1 && !iq2 && !iq3 && !iq4 && !compact && !ternary)) return 2;
     ggml_cpu_init();
     const enum ggml_type base_kinds[] = { iq4 ? GGML_TYPE_IQ4_NL : GGML_TYPE_Q2_K,
                                          iq4 ? GGML_TYPE_IQ4_XS : GGML_TYPE_Q3_K };
@@ -123,11 +170,12 @@ int main(int argc, char **argv) {
     const enum ggml_type ternary_kinds[] = { GGML_TYPE_TQ1_0, GGML_TYPE_TQ2_0 };
     const enum ggml_type iq2_kinds[] = { GGML_TYPE_IQ2_XXS, GGML_TYPE_IQ2_XS, GGML_TYPE_IQ2_S };
     const enum ggml_type iq3_kinds[] = { GGML_TYPE_IQ3_XXS, GGML_TYPE_IQ3_S };
-    const enum ggml_type *kinds = iq2 ? iq2_kinds : iq3 ? iq3_kinds
+    const enum ggml_type iq1_kinds[] = { GGML_TYPE_IQ1_S, GGML_TYPE_IQ1_M };
+    const enum ggml_type *kinds = iq1 ? iq1_kinds : iq2 ? iq2_kinds : iq3 ? iq3_kinds
                                       : compact ? compact_kinds : ternary ? ternary_kinds : base_kinds;
     const int count = iq2 ? 3 : compact ? sizeof(compact_kinds) / sizeof(*compact_kinds) : 2;
-    // Twelve rows of 768 weights cover every codebook entry, including all 1024 IQ2_S entries.
-    const int rows = iq2 ? 12 : 9;
+    // Cover all 2048 IQ1 grid entries and all 1024 IQ2_S entries.
+    const int rows = iq1 ? 22 : iq2 ? 12 : 9;
     float input[cols];
     for (int i = 0; i < cols; ++i) input[i] = (float)((i * 37 + 11) % 119 - 59) / 64;
     printf("{\"rows\":%d,\"cols\":%d,\"input\":", rows, cols);
@@ -167,7 +215,9 @@ int main(int argc, char **argv) {
         float dequantized[cols], logits[rows], rounded_logits[rows];
         for (int row = 0; row < rows; ++row) {
             unsigned char *data = packed + row * row_bytes;
-            if (iq2) {
+            if (iq1) {
+                make_iq1_row(kind, data, row);
+            } else if (iq2) {
                 make_iq2_row(kind, data, row);
             } else if (iq3) {
                 make_iq3_row(kind, data, row);

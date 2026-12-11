@@ -1,6 +1,5 @@
 // Decode GGUF binary16 scales without requiring cl_khr_fp16.
-static float read_half(__global const uchar *bytes) {
-    const uint bits = (uint)bytes[0] | ((uint)bytes[1] << 8);
+static float half_value(uint bits) {
     const uint sign = (bits & 0x8000u) << 16;
     const uint exponent = (bits >> 10) & 31u;
     const uint fraction = bits & 1023u;
@@ -10,6 +9,10 @@ static float read_half(__global const uchar *bytes) {
     }
     const uint bias = exponent == 31 ? 255 : exponent + 112;
     return as_float(sign | (bias << 23) | (fraction << 13));
+}
+
+static float read_half(__global const uchar *bytes) {
+    return half_value((uint)bytes[0] | ((uint)bytes[1] << 8));
 }
 
 #include "gguf_matvec.h"
