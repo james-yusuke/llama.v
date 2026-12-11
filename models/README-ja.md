@@ -110,7 +110,7 @@ printf '%s  %s\n' \
 </details>
 
 <details>
-<summary>Qwen3-ASR-0.6B で WAV を文字起こし</summary>
+<summary>Qwen3-ASR-0.6B で WAV と FLAC を文字起こし</summary>
 
 ```bash
 revision=b98bf4381df3b400b929dcaff0dc83b6dafe221b
@@ -131,10 +131,13 @@ printf '%s  %s\n' \
 
 検出した言語が表示され、`<asr_text>` に文字起こしが続きます。対応ビルドで `--backend vulkan`、`--backend metal`、`--backend opencl` を指定すると、行列とベクトルの積を GPU で計算します。
 
-48 kHz ステレオの比較用音声を作成して、`--audio` に `models/jfk-48k.wav` を渡せます。CLI は 24 ビットの入力をモノラル 16 kHz に変換します。
+48 kHz ステレオの比較用音声を作成すると、
+`--audio` に `models/jfk-48k.wav` または `models/jfk-48k.flac` を渡せます。
+CLI は 24 ビットの入力をモノラル 16 kHz に変換します。
 
 ```sh
 python3 tests/reference/wav_fixtures.py models/jfk.wav models/jfk-48k.wav
+flac --verify --no-padding --no-seektable -o models/jfk-48k.flac models/jfk-48k.wav
 ```
 
 </details>

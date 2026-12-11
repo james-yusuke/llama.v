@@ -110,7 +110,7 @@ Repeat `--image` and put a `<__media__>` marker at each insertion point. Use a m
 </details>
 
 <details>
-<summary>Qwen3-ASR-0.6B WAV transcription</summary>
+<summary>Qwen3-ASR-0.6B WAV and FLAC transcription</summary>
 
 ```bash
 revision=b98bf4381df3b400b929dcaff0dc83b6dafe221b
@@ -131,10 +131,13 @@ printf '%s  %s\n' \
 
 The output identifies the language and places the transcript after `<asr_text>`. Add `--backend vulkan`, `--backend metal`, or `--backend opencl` with a matching build to run matrix-vector projections on the GPU.
 
-For a 48 kHz stereo input, build the comparison clip and pass `models/jfk-48k.wav` to `--audio`. The CLI converts the 24-bit input to mono 16 kHz.
+For a 48 kHz stereo input, create the comparison clip and pass
+`models/jfk-48k.wav` or `models/jfk-48k.flac` to `--audio`.
+The CLI converts the 24-bit input to mono 16 kHz.
 
 ```sh
 python3 tests/reference/wav_fixtures.py models/jfk.wav models/jfk-48k.wav
+flac --verify --no-padding --no-seektable -o models/jfk-48k.flac models/jfk-48k.wav
 ```
 
 </details>

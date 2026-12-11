@@ -21,7 +21,7 @@ fn load_cli_audio(path string) ![]f32 {
 	if bytes.len > encoded_audio_limit {
 		return error('encoded audio exceeds the 64 MiB input budget')
 	}
-	return engine.decode_audio_wav(bytes, max_samples: encoded_audio_limit / sizeof(i16))
+	return engine.decode_audio(bytes, max_samples: encoded_audio_limit / sizeof(i16))
 }
 
 fn prepare_cli_audio_prompt(mut model engine.Model, text string, mmproj string, paths []string, context int) !engine.AudioPrompt {

@@ -32,7 +32,7 @@ to compare the inventory with a clean checkout of the baseline revision.
 | Sampling and constraints | Greedy and seeded CPU distribution, Mirostat v1/v2, adaptive-p, configurable order, logit bias, repeat/frequency/presence and DRY penalties, top-n-sigma, top-k, typical, top-p, min-p, XTC, infill, and static and dynamic temperature. GBNF constrains generated tokens eagerly or after a token or literal trigger. JSON Schema converts to the same GBNF engine. Pinned comparisons check sampler traces, grammar and schema masks, and EOG. | Port backend sampling and regular-expression grammar triggers. Expand schema comparison to regex edge cases, one-sided integer limits, numeric constant spellings, overlapping `allOf` properties and further vocabularies. |
 | Adapters and embeddings | GGUF LoRA with token embedding, dense and routed expert weights, adapter switching with a populated cache, and aLoRA invocation matching. GGUF control vectors support scales, inclusive layer ranges and switching on an existing cache. Token embeddings support mean, CLS and last-token pooling. | Check adapters across more model architectures and port encoders and reranker pooling. |
 | Speculative decoding | Separate GGUF models propose greedy or probabilistic tokens. Token history proposals support `ngram-simple`, `ngram-map-k`, `ngram-map-k4v`, shared-index `ngram-mod`, and `ngram-cache` with pinned-format file persistence. Tests compare proposals, rejection, EOG, grammar and continuation after cache rollback. | Port model-specific draft architectures and compare their acceptance, rollback, and logits. |
-| Image and audio inference | TinyGemma3 uses Gemma 3 SigLIP image projection. Qwen3-VL-2B uses spatial M-RoPE and three DeepStack projections for image prompts. Qwen3-ASR-0.6B transcribes WAV audio. Reference tests check projected rows, text IDs, positions, EOG and fixed-sequence logits. | Verify larger checkpoints, port video and the remaining image and audio architectures and input formats, and verify draft-model decoding and embedding output for multimodal inputs. [Multimodal support](https://github.com/ggml-org/llama.cpp/blob/v1.1.1/docs/multimodal.md) |
+| Image and audio inference | TinyGemma3 uses Gemma 3 SigLIP image projection. Qwen3-VL-2B uses spatial M-RoPE and three DeepStack projections for image prompts. Qwen3-ASR-0.6B transcribes WAV and native FLAC. Reference tests check projected rows, text IDs, positions, EOG and fixed-sequence logits. | Verify larger checkpoints, port video and the remaining image and audio architectures and input formats, and verify draft-model decoding and embedding output for multimodal inputs. [Multimodal support](https://github.com/ggml-org/llama.cpp/blob/v1.1.1/docs/multimodal.md) |
 
 ## Backend verification
 
@@ -407,7 +407,7 @@ checks saved-context continuation on CPU.
 | OpenCL | 0.02525 | 0.62945 | 30/30 |
 
 Set `LLAMA_V_ASR_BACKEND` to `vulkan`, `metal`, or `opencl` with a matching build.
-WAV decoding, channel mixing, resampling, the spectrogram and convolution
+Audio decoding, channel mixing, resampling, the spectrogram and convolution
 run on CPU. The selected backend runs the audio encoder and text decoder
 matrix-vector projections.
 
@@ -417,7 +417,7 @@ also reads the corresponding WAVEFORMATEXTENSIBLE subtypes. It averages
 channels and uses linear interpolation with a fourth-order low-pass filter
 to produce mono 16 kHz. Golden waveform tests compare every sample at
 8, 11.025, 16, 44.1, and 48 kHz, including all 256 codes of each G.711 encoding.
-ADPCM, MP3, FLAC, and other containers remain pending. [Pinned audio loader](https://github.com/ggml-org/llama.cpp/blob/1579b02545274244eb159d204218d8dfab37baf0/tools/mtmd/mtmd-helper.cpp#L313) · [Waveform fixtures](../tests/reference/wav.json)
+ADPCM, MP3, and additional audio containers remain pending. [Pinned audio loader](https://github.com/ggml-org/llama.cpp/blob/1579b02545274244eb159d204218d8dfab37baf0/tools/mtmd/mtmd-helper.cpp#L294) · [WAV waveform fixtures](../tests/reference/wav.json)
 
 The 48 kHz ASR fixture recodes `jfk.wav` as stereo 24-bit WAVEFORMATEXTENSIBLE.
 It checks the resampled input through the audio projector and transcription
@@ -444,6 +444,28 @@ the optional Qwen3-ASR model files.
 | VTL Vulkan | 0.02041 | 0.91397 | 30/30 |
 | Metal | 0.03052 | 0.75386 | 30/30 |
 | OpenCL | 0.02933 | 1.53542 | 30/30 |
+
+#### Native FLAC
+
+The V decoder handles fixed and variable block sizes, constant and verbatim
+subframes, both predictors, both Rice parameter widths, escaped partitions,
+and the three stereo decorrelation modes. It checks frame CRCs and enforces
+the same decoded sample budget as WAV. Waveform fixtures compare every sample
+with pinned miniaudio and run in the regular CI. [FLAC specification](https://www.rfc-editor.org/rfc/rfc9639.html) · [FLAC waveform fixtures](../tests/reference/flac.json)
+
+The pinned CPU reference produced byte-identical projected rows and the same
+logits through EOG when fed the 48 kHz clip as WAV and as FLAC. The V test
+checks that the two inputs decode to identical mono samples before reusing
+the 48 kHz transcription reference. CPU, VTL Vulkan, Metal, and OpenCL on
+Apple M4 reproduced the WAV results in the table above. With `flac` 1.5.0,
+the command below produced the encoded fixture with SHA-256
+`b8a57cded97a4e65f439a1ca7bfbde35c5b096499beaea26ab2d9540ea494aeb`.
+
+```sh
+flac --verify --no-padding --no-seektable -o models/jfk-48k.flac models/jfk-48k.wav
+python3 tests/reference/generate.py .build/port-reference/upstream .build/port-reference/build --case flac
+LLAMA_V_ASR_FLAC_MODELS=models v -prod media_cli_test.v
+```
 
 ## Baseline observations
 

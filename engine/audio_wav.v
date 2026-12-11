@@ -75,13 +75,7 @@ pub fn decode_audio_wav(data []u8, options WavDecodeOptions) ![]f32 {
 		return error('WAV requires a format chunk and complete sample frames')
 	}
 	frames := audio.len / stride
-	count := wav_output_frames(u64(frames), format.rate)
-	if count == 0 || count > u64(max_int) / sizeof(f32) || u64(frames) > u64(max_int) / sizeof(f32) {
-		return error('WAV sample count is outside the supported range')
-	}
-	if options.max_samples < 0 || (options.max_samples > 0 && count > u64(options.max_samples)) {
-		return error('decoded WAV exceeds the sample budget')
-	}
+	count := checked_audio_samples(u64(frames), format.rate, options.max_samples)!
 	mut samples := []f32{len: frames}
 	for i in 0 .. samples.len {
 		mut sum := f32(0)
@@ -94,10 +88,7 @@ pub fn decode_audio_wav(data []u8, options WavDecodeOptions) ![]f32 {
 	if samples.any(math.is_nan(it) || math.is_inf(it, 0)) {
 		return error('WAV samples must be finite')
 	}
-	if format.rate == qwen_audio_sample_rate {
-		return samples
-	}
-	return resample_wav(mut samples, format.rate, int(count))
+	return resample_audio(mut samples, format.rate, count)
 }
 
 fn read_wav_format(format []u8) !WavFormat {

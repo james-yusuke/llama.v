@@ -9,6 +9,7 @@ import struct
 import subprocess
 import tempfile
 from control_vector_fixture import write_control_vector_fixtures
+from flac_fixtures import flac_decoder_cases
 from lora_fixture import write_lora_fixtures
 from wav_fixtures import wav_decoder_cases, write_jfk_48k
 
@@ -210,18 +211,20 @@ def write_audio_reference(probe, models, directory, parser, resampled=False):
     (HERE / output).write_text(json.dumps(payload, separators=(",", ":")) + "\n", encoding="utf-8")
 
 
-def write_wav_reference(checkout, directory):
-    probe = Path(directory) / "wav_probe"
+def write_audio_decoder_references(checkout, directory, formats):
+    probe = Path(directory) / "audio_decode_probe"
     include = checkout / "vendor" / "miniaudio"
-    subprocess.run(["cc", "-O2", "-I", include, HERE / "wav_probe.c", "-lm", "-o", probe], check=True)
-    cases = []
-    for name, wav in wav_decoder_cases():
-        source = Path(directory) / f"{name}.wav"
-        source.write_bytes(wav)
-        samples = json.loads(subprocess.check_output([probe, source]))
-        cases.append(dict(name=name, wav=wav.hex(), samples=samples))
-    payload = dict(reference=REFERENCE, cases=cases)
-    (HERE / "wav.json").write_text(json.dumps(payload, indent=2) + "\n", encoding="utf-8")
+    subprocess.run(["cc", "-O2", "-I", include, HERE / "audio_decode_probe.c", "-lm", "-o", probe], check=True)
+    inputs = {"wav": wav_decoder_cases, "flac": flac_decoder_cases}
+    for format_name in formats:
+        cases = []
+        for name, data in inputs[format_name]():
+            source = Path(directory) / f"{name}.{format_name}"
+            source.write_bytes(data)
+            samples = json.loads(subprocess.check_output([probe, source]))
+            cases.append(dict(name=name, **{format_name: data.hex()}, samples=samples))
+        payload = dict(reference=REFERENCE, cases=cases)
+        (HERE / f"{format_name}.json").write_text(json.dumps(payload, indent=2) + "\n", encoding="utf-8")
 
 
 def write_qwen3vl_reference(probe, models, directory, parser):
@@ -262,14 +265,15 @@ def main():
                                                                       "ngram-cache", "dry", "dry-bpe", "adaptive",
                                                                       "infill", "infill-bpe", "infill-coder", "k-quants",
                                                                       "iq4", "json-schema", "vision", "qwen3vl-vision", "audio",
-                                                                      "audio-resampled", "wav"],
+                                                                      "audio-resampled", "wav", "flac"],
                         action="append")
     args = parser.parse_args()
     verify_checkout(args.checkout, parser)
     libraries = (args.build / "bin").resolve()
     with tempfile.TemporaryDirectory() as directory:
-        if not args.case or "wav" in args.case:
-            write_wav_reference(args.checkout, directory)
+        audio_formats = [name for name in ("wav", "flac") if not args.case or name in args.case]
+        if audio_formats:
+            write_audio_decoder_references(args.checkout, directory, audio_formats)
         if not args.case or any(name in args.case for name in ("vision", "qwen3vl-vision", "audio", "audio-resampled")):
             media_probe = Path(directory) / "media_probe"
             build_probe(args.checkout, libraries, "media_probe.c", media_probe,

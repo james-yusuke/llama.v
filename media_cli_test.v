@@ -309,18 +309,25 @@ fn digest_media_file(path string) !string {
 fn test_qwen3_asr_audio_matches_pinned_reference() ! {
 	model_directory := os.getenv('LLAMA_V_ASR_MODELS')
 	if model_directory != '' {
-		check_asr_reference(model_directory, 'audio.json')!
+		check_asr_reference(model_directory, 'audio.json', false)!
 	}
 }
 
 fn test_qwen3_asr_resampled_audio_matches_pinned_reference() ! {
 	model_directory := os.getenv('LLAMA_V_ASR_RESAMPLED_MODELS')
 	if model_directory != '' {
-		check_asr_reference(model_directory, 'audio-resampled.json')!
+		check_asr_reference(model_directory, 'audio-resampled.json', false)!
 	}
 }
 
-fn check_asr_reference(model_directory string, fixture_name string) ! {
+fn test_qwen3_asr_flac_matches_pinned_reference() ! {
+	model_directory := os.getenv('LLAMA_V_ASR_FLAC_MODELS')
+	if model_directory != '' {
+		check_asr_reference(model_directory, 'audio-resampled.json', true)!
+	}
+}
+
+fn check_asr_reference(model_directory string, fixture_name string, flac bool) ! {
 	reference_directory := os.join_path(@VMODROOT, 'tests', 'reference')
 	fixture := json2.decode[MediaReference](os.read_file(os.join_path(reference_directory,
 		fixture_name))!)!
@@ -340,7 +347,14 @@ fn check_asr_reference(model_directory string, fixture_name string) ! {
 	defer { model.close() or { panic(err) } }
 	spec := fixture.cases[0]
 	assert spec.prompt == audio_prompt_text('', 1)
-	pcm := load_cli_audio(os.join_path(model_directory, spec.audio))!
+	wav_path := os.join_path(model_directory, spec.audio)
+	pcm := if flac {
+		decoded := load_cli_audio(wav_path.all_before_last('.') + '.flac')!
+		assert decoded == load_cli_audio(wav_path)!
+		decoded
+	} else {
+		load_cli_audio(wav_path)!
+	}
 	mut projector := model.open_audio_projector(os.join_path(model_directory, 'mmproj-Qwen3-ASR-0.6B-Q8_0.gguf'))!
 	defer { projector.close() }
 	mut projected_rows := 0

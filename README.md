@@ -64,15 +64,14 @@ next rotary position. File decoding in the CLI uses V's standard `stbi` module.
 
 ## Audio transcription
 
-Qwen3-ASR-0.6B uses `--mmproj` and `--audio` to transcribe WAV files. The CLI
-accepts little-endian PCM (8, 16, 24, or 32 bit), IEEE float (32 or 64 bit),
-and G.711 A-law or μ-law. It mixes channels to mono, resamples to 16 kHz,
-and wraps the clip in the model's transcription prompt. Repeat `--audio`
-to include multiple clips. For a custom prompt with markers,
-place one `<__media__>` per clip. The context must fit the projected audio
-positions as well as the text and generated tokens. [Download and run](models/README.md#download-and-run)
+Qwen3-ASR-0.6B uses `--mmproj` and `--audio` to transcribe WAV and native
+FLAC files. WAV accepts little-endian PCM, IEEE float and G.711 A-law or
+μ-law. Both formats are mixed to mono and resampled to 16 kHz. Repeat
+`--audio` for multiple clips. To place clips within a custom prompt, use
+one `<__media__>` marker per clip. The context must fit the audio positions
+and the input and generated tokens. [Download and run](models/README.md#download-and-run)
 
-The V API uses `engine.decode_audio_wav` to obtain mono 16 kHz samples.
+The V API uses `engine.decode_audio` to obtain mono 16 kHz samples.
 Pass them to `projector.encode` after `model.open_audio_projector`, then use
 `model.prepare_audio_prompt` and `context.decode_audio_prompt`. [Reference comparison](docs/engine-parity.md#qwen3-asr-audio-comparison)
 

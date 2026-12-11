@@ -2,13 +2,14 @@ module engine
 
 import math
 
-fn wav_output_frames(frames u64, input_rate u32) u64 {
+// The input frame count has already been bounded by the host audio array size.
+fn audio_output_frames(frames u64, input_rate u32) u64 {
 	if input_rate == qwen_audio_sample_rate {
 		return frames
 	}
 	output_rate := u64(qwen_audio_sample_rate)
 	count := frames * output_rate / input_rate
-	// Match the buffer length advertised by the pinned miniaudio WAV decoder.
+	// Match the buffer length advertised by the pinned miniaudio decoder.
 	whole := count * (input_rate % output_rate) + count * (input_rate / output_rate) / output_rate
 	return count + u64(whole <= frames)
 }
@@ -30,9 +31,12 @@ fn (mut section AudioLowPassSection) filter(input f32) f32 {
 	return output
 }
 
-fn resample_wav(mut input []f32, input_rate u32, output_count int) ![]f32 {
+fn resample_audio(mut input []f32, input_rate u32, output_count int) ![]f32 {
 	// Two biquads make the pinned fourth-order Butterworth low-pass filter.
 	output_rate := u32(qwen_audio_sample_rate)
+	if input_rate == output_rate {
+		return input
+	}
 	frequency := math.pi * f64(math.min(input_rate, output_rate)) / f64(math.max(input_rate,
 		output_rate))
 	sine := math.sin(frequency)
@@ -71,7 +75,7 @@ fn resample_wav(mut input []f32, input_rate u32, output_count int) ![]f32 {
 		}
 	}
 	if output.any(math.is_nan(it) || math.is_inf(it, 0)) {
-		return error('resampling produced non-finite WAV samples')
+		return error('resampling produced non-finite audio samples')
 	}
 	return output
 }
