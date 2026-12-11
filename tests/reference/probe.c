@@ -14,12 +14,13 @@ static int compare_scores(const void *a, const void *b) {
 }
 
 int main(int argc, char **argv) {
-    if (argc != 5) return 2;
+    if (argc != 5 && (argc != 6 || strcmp(argv[5], "portable"))) return 2;
     int context = atoi(argv[3]), steps = atoi(argv[4]);
     if (context < 1 || context > 65536 || steps < 1 || steps >= context) return 2;
     llama_backend_init();
     struct llama_model_params mp = llama_model_default_params();
     mp.n_gpu_layers = 0;
+    if (argc == 6) mp.use_extra_bufts = false;
     struct llama_model *model = llama_model_load_from_file(argv[1], mp);
     if (!model) return 1;
     struct llama_context_params cp = llama_context_default_params();

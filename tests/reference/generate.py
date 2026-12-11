@@ -318,12 +318,14 @@ def main():
     parser.add_argument("--vision-models", type=Path, help="directory with the two TinyGemma3 GGUFs and test PNGs")
     parser.add_argument("--qwen3vl-models", type=Path, help="directory with the two Qwen3VL GGUFs and 91_cat.png")
     parser.add_argument("--audio-models", type=Path, help="directory with the Qwen3-ASR GGUFs and WAV fixtures")
+    parser.add_argument("--compact-models", type=Path, default=HERE.parent.parent / ".build/port-reference/compact-quants",
+                        help="output directory for the generated DistilGPT2 mixed-precision fixture")
     parser.add_argument("--case", choices=[case[0] for case in CASES] + ["samplers", "grammar", "embeddings",
                                                                       "lora", "lora-moe", "control-vector", "draft-rejection",
                                                                       "ngram-simple", "ngram-map", "ngram-mod",
                                                                       "ngram-cache", "dry", "dry-bpe", "adaptive",
                                                                       "infill", "infill-bpe", "infill-coder", "k-quants",
-                                                                      "iq4", "json-schema", "vision", "qwen3vl-vision", "audio",
+                                                                      "iq4", "compact-quants", "compact-model", "json-schema", "vision", "qwen3vl-vision", "audio",
                                                                       "audio-resampled", "audio-adpcm", "audio-mp3",
                                                                       "audio-mpeg", "wav", "flac", "mp3", "mpeg"]
                         + list(CACHE_CASES),
@@ -347,13 +349,13 @@ def main():
                 write_qwen3vl_reference(media_probe, args.qwen3vl_models or args.models, directory, parser)
             for variant in audio_cases:
                 write_audio_reference(media_probe, args.audio_models or args.models, directory, parser, variant)
-        quant_cases = [name for name in ["k-quants", "iq4"] if not args.case or name in args.case]
+        quant_cases = [name for name in ["k-quants", "iq4", "compact-quants"] if not args.case or name in args.case]
         if quant_cases:
             quant_probe = Path(directory) / "k_quant_probe"
             build_probe(args.checkout, libraries, "k_quant_probe.c", quant_probe,
                         link=("-l", "ggml-cpu", "-l", "ggml-base"))
             for name in quant_cases:
-                command = [quant_probe, name] if name == "iq4" else [quant_probe]
+                command = [quant_probe] if name == "k-quants" else [quant_probe, name]
                 payload = dict(reference=REFERENCE, **json.loads(subprocess.check_output(command)))
                 (HERE / f"{name}.json").write_text(json.dumps(payload, separators=(",", ":")) + "\n",
                                                    encoding="utf-8")
@@ -528,10 +530,26 @@ def main():
             payload = dict(reference=REFERENCE, **json.loads(subprocess.check_output([adaptive_probe])))
             (HERE / "adaptive.json").write_text(json.dumps(payload, indent=2) + "\n", encoding="utf-8")
         model_cases = [case for case in CASES if not args.case or case[0] in args.case]
-        if not model_cases:
+        compact_model = not args.case or "compact-model" in args.case
+        if not model_cases and not compact_model:
             return
         probe = Path(directory) / "probe"
         build_probe(args.checkout, libraries, "probe.c", probe)
+        if compact_model:
+            _, file, sha256, prompt, context = next(case for case in CASES if case[0] == "gpt2")
+            source = args.models / file
+            if digest(source) != sha256:
+                parser.error(f"unexpected SHA-256 for {source}")
+            builder = Path(directory) / "compact_model_fixture"
+            build_probe(args.checkout, libraries, "compact_model_fixture.c", builder, link=("-l", "ggml-base"))
+            args.compact_models.mkdir(parents=True, exist_ok=True)
+            model = args.compact_models / "distilgpt2-compact.gguf"
+            subprocess.run([builder, source, model], check=True)
+            result = json.loads(subprocess.check_output([probe, model, prompt, str(context), "6", "portable"]))
+            payload = dict(reference=REFERENCE, file=model.name, sha256=digest(model), prompt=prompt, context=context,
+                           source=dict(file=file, sha256=sha256), **result)
+            (HERE / "compact-model.json").write_text(json.dumps(payload, ensure_ascii=False, indent=2) + "\n",
+                                                      encoding="utf-8")
         for name, file, sha256, prompt, context in model_cases:
             model = args.models / file
             if digest(model) != sha256:

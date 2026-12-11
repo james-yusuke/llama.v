@@ -28,8 +28,13 @@ const uint Q5_K = 13u;
 const uint Q6_K = 14u;
 const uint IQ4_NL = 20u;
 const uint IQ4_XS = 23u;
+const uint MXFP4 = 39u;
+const uint NVFP4 = 40u;
+const uint Q1_0 = 41u;
+const uint Q2_0 = 42u;
 const float iq4_values[16] = float[16](-127, -104, -83, -65, -49, -35, -22, -10,
                                      1, 13, 25, 38, 53, 69, 89, 113);
+const float fp4_values[16] = float[16](0, 1, 2, 3, 4, 6, 8, 12, 0, -1, -2, -3, -4, -6, -8, -12);
 
 uint byte_at(uint offset) {
     return (weights.words[offset / 4u] >> (8u * (offset % 4u))) & 255u;
@@ -37,6 +42,32 @@ uint byte_at(uint offset) {
 
 float fp16_at(uint offset) {
     return unpackHalf2x16(weights.words[offset / 4u] >> (8u * (offset % 4u))).x;
+}
+
+float compact_weight(uint block, uint offset) {
+    if (shape.kind == Q1_0) {
+        int value = int((byte_at(block + 2u + offset / 8u) >> (offset % 8u)) & 1u);
+        return fp16_at(block) * float(2 * value - 1);
+    }
+    if (shape.kind == Q2_0) {
+        int value = int((byte_at(block + 2u + offset / 4u) >> (2u * (offset % 4u))) & 3u);
+        return fp16_at(block) * float(value - 1);
+    }
+    if (shape.kind == MXFP4) {
+        uint e = byte_at(block);
+        float scale = uintBitsToFloat(e < 2u ? 0x00200000u << e : (e - 1u) << 23u);
+        uint code = (byte_at(block + 1u + offset % 16u) >> (4u * (offset / 16u))) & 15u;
+        return scale * fp4_values[code];
+    }
+    uint group = offset / 16u;
+    uint e4m3 = byte_at(block + group);
+    if (e4m3 == 127u) return 0.0;
+    uint exponent = (e4m3 >> 3u) & 15u;
+    uint mantissa = e4m3 & 7u;
+    float scale = exponent == 0u ? float(mantissa) * (1.0 / 1024.0)
+                                 : uintBitsToFloat(((exponent + 119u) << 23u) | (mantissa << 20u));
+    uint code = (byte_at(block + 4u + group * 8u + offset % 8u) >> (4u * (offset % 16u / 8u))) & 15u;
+    return scale * fp4_values[code];
 }
 
 float iq4_quant(uint base, uint lane) {
@@ -125,7 +156,11 @@ void main() {
         uint start = row * shape.blocks_per_row * shape.block_bytes;
         for (uint block = 0u; block < shape.blocks_per_row; ++block) {
             uint offset = start + block * shape.block_bytes;
-            if (shape.block_items == 256u) {
+            if (shape.kind >= MXFP4 && shape.kind <= Q2_0) {
+                for (uint j = lane; j < shape.block_items; j += 32u) {
+                    sum += compact_weight(offset, j) * input_vector.values[block * shape.block_items + j];
+                }
+            } else if (shape.block_items == 256u) {
                 sum += dot_k_block(offset, block * 256u, lane);
             } else {
                 float d = fp16_at(offset);

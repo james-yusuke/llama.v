@@ -12,7 +12,8 @@ UPSTREAM = f"https://github.com/ggml-org/llama.cpp/blob/{REFERENCE}"
 MODEL_EVIDENCE = {
     "gemma3": "[Gemma 3 270M Q8_0](../tests/reference/gemma3-270m.json), "
               "[TinyGemma3 vision](../tests/reference/vision.json)",
-    "gpt2": "[DistilGPT2 Q4_K_S](../tests/reference/gpt2.json)",
+    "gpt2": "[DistilGPT2 Q4_K_S](../tests/reference/gpt2.json), "
+            "[DistilGPT2 mixed quantization](../tests/reference/compact-model.json)",
     "lfm2": "[LFM2-350M Q4_0](../tests/reference/lfm2.json)",
     "llama": "[stories260K F32](../tests/reference/stories.json), "
              "[Llama 3.2 1B Q4_0](../tests/reference/llama32.json)",
@@ -31,8 +32,8 @@ MODEL_EVIDENCE = {
                "[MP3 transcription](../tests/reference/audio-mp3.json), "
                "[MPEG Audio Layer I and II transcription](../tests/reference/audio-mpeg.json)",
 }
-WEIGHTS = {"F32", "F16", "BF16", "Q4_0", "Q4_1", "Q5_0", "Q5_1", "Q8_0", "Q2_K", "Q3_K", "Q4_K", "Q5_K", "Q6_K",
-           "IQ4_NL", "IQ4_XS"}
+WEIGHTS = {"F32", "F16", "BF16", "Q1_0", "Q2_0", "Q4_0", "Q4_1", "Q5_0", "Q5_1", "Q8_0", "Q2_K", "Q3_K", "Q4_K",
+           "Q5_K", "Q6_K", "IQ4_NL", "IQ4_XS", "MXFP4", "NVFP4", "F8_E4M3"}
 VOCAB = {"SPM", "BPE"}
 PRETOKENIZERS = {"GPT2", "LLAMA3", "QWEN2", "QWEN35", "SMOLLM"}
 PROJECTORS = {"gemma3", "qwen3a", "qwen3vl_merger"}

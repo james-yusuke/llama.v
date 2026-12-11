@@ -184,6 +184,8 @@ printf '%s  %s\n' ee814e32dc211e5327e7294980a9f42893b03e06c50ee3e3d7c1f70590b183
 | Q3_K_S | `14b1f437231bac38adaf689f34b9a790befb3bfcef31945d7de4acaab9ce7350` |
 | Q2_K | `2814697719664bb69a7e6081d2d23fe0caab81afe8b7982b4220a17532579cbb` |
 
+上記の Q4_K_S ファイルから、Q1_0、Q2_0、MXFP4、NVFP4、F8_E4M3 を比較するための混合形式の GGUF を生成できます。 [再現手順](../docs/engine-parity.md#fp4-fp8-and-low-bit-weights)
+
 </details>
 
 <details>

@@ -8,7 +8,7 @@
 #define GGUF_CONSTANT constant
 #endif
 
-// GGML tensor type IDs. The host uploads F16 and BF16 expanded to F32.
+// GGML tensor type IDs. The host uploads F16, BF16 and FP8 expanded to F32.
 enum WeightType {
     F32 = 0,
     Q4_0 = 2,
@@ -23,10 +23,49 @@ enum WeightType {
     Q6_K = 14,
     IQ4_NL = 20,
     IQ4_XS = 23,
+    MXFP4 = 39,
+    NVFP4 = 40,
+    Q1_0 = 41,
+    Q2_0 = 42,
 };
 
 GGUF_CONSTANT int iq4_values[16] = { -127, -104, -83, -65, -49, -35, -22, -10,
                                1, 13, 25, 38, 53, 69, 89, 113 };
+GGUF_CONSTANT int fp4_values[16] = { 0, 1, 2, 3, 4, 6, 8, 12, 0, -1, -2, -3, -4, -6, -8, -12 };
+
+static float gguf_float_bits(uint bits) {
+#ifdef __OPENCL_C_VERSION__
+    return as_float(bits);
+#else
+    return as_type<float>(bits);
+#endif
+}
+
+static float compact_weight(GGUF_GLOBAL const uchar *block, uint offset, uint kind) {
+    if (kind == Q1_0) {
+        const int value = (int)((block[2 + offset / 8] >> (offset % 8)) & 1);
+        return read_half(block) * (float)(2 * value - 1);
+    }
+    if (kind == Q2_0) {
+        const int value = (int)((block[2 + offset / 4] >> (2 * (offset % 4))) & 3);
+        return read_half(block) * (float)(value - 1);
+    }
+    if (kind == MXFP4) {
+        const uint e = block[0];
+        const float scale = gguf_float_bits(e < 2 ? 0x00200000u << e : (e - 1) << 23);
+        const uint code = (block[1 + offset % 16] >> (4 * (offset / 16))) & 15;
+        return scale * (float)fp4_values[code];
+    }
+    const uint group = offset / 16;
+    const uint e4m3 = block[group];
+    if (e4m3 == 127) return 0.0f;
+    const uint exponent = (e4m3 >> 3) & 15;
+    const uint mantissa = e4m3 & 7;
+    const float scale = exponent == 0 ? (float)mantissa * (1.0f / 1024.0f)
+                                      : gguf_float_bits(((exponent + 119) << 23) | (mantissa << 20));
+    const uint code = (block[4 + group * 8 + offset % 8] >> (4 * (offset % 16 / 8))) & 15;
+    return scale * (float)fp4_values[code];
+}
 
 static int gguf_signed_byte(uchar value) {
     return ((int)value ^ 128) - 128;
@@ -131,12 +170,14 @@ static float gguf_dot_partial(
         }
     } else {
         const bool k_quant = block_items == 256;
+        const bool compact = kind >= MXFP4 && kind <= Q2_0;
         const size_t row_bytes = (size_t)(cols / block_items) * block_bytes;
         GGUF_GLOBAL const uchar *row_data = weights + row * row_bytes;
         for (uint col = lane; col < cols; col += lanes) {
             const uint offset = col % block_items;
             GGUF_GLOBAL const uchar *block = row_data + (size_t)(col / block_items) * block_bytes;
-            const float value = k_quant ? k_weight(block, offset / 32, offset % 32, kind)
+            const float value = compact ? compact_weight(block, offset, kind)
+                              : k_quant ? k_weight(block, offset / 32, offset % 32, kind)
                                         : linear_weight(block, offset, kind);
             sum += value * input[col];
         }

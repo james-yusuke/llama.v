@@ -9,7 +9,7 @@ while the shipped engine uses V, VTL/VSL and the platform GPU drivers.
 | --- | --- |
 | Model loading | Little-endian GGUF v2/v3 with 64-bit tensor offsets and sharded files. Tests check missing shards, metadata mismatches, duplicate names, range errors and offsets above 4 GiB. Mapped files, decoded weights, GPU weights and caches have configurable byte budgets. |
 | Model architectures | Llama, Qwen2, Qwen3, Qwen3 MoE, Qwen3.5 text, Qwen3-VL with DeepStack, Qwen3-ASR, Gemma 3 text and TinyGemma3 vision, GPT-2, Phi-3 Mini 4K and 128K, and dense causal LFM2. |
-| Weights | F32, F16, BF16, Q4_0, Q4_1, Q5_0, Q5_1, Q8_0, Q2_K, Q3_K, Q4_K, Q5_K, Q6_K, IQ4_NL and IQ4_XS. F16 and BF16 weights use F32 projection storage. K-quant and IQ4_XS projections round activations to Q8_K. IQ4_NL uses Q8_0 rounding. The CPU uses integer inner products for Q2_K, Q3_K and both IQ4 formats. |
+| Weights | F32, F16, BF16, F8_E4M3, Q1_0, Q2_0, Q4_0, Q4_1, Q5_0, Q5_1, Q8_0, Q2_K, Q3_K, Q4_K, Q5_K, Q6_K, IQ4_NL, IQ4_XS, MXFP4, and NVFP4. F16, BF16, and F8_E4M3 use F32 projection storage. K-quant and IQ4_XS projections round activations to Q8_K. IQ4_NL, Q1_0, Q2_0, MXFP4, and NVFP4 use Q8_0 rounding. The CPU uses integer inner products for Q2_K, Q3_K, both IQ4 formats, Q1_0, Q2_0, MXFP4, and NVFP4. |
 | Tokenization | SentencePiece-style Llama and byte-level BPE, including Llama 3 and GPT-2. End-of-generation IDs match the recorded model fixtures. |
 | Inference state | V contexts keep a dense F32 KV cache and recurrent state for Qwen3.5 and LFM2. Gemma 3 local layers mask cached tokens outside the sliding window. Batch contexts keep separate caches and positions per sequence. |
 
@@ -830,6 +830,45 @@ With `LLAMA_V_IQ4_PARITY=1` on Apple M4, tokenization and EOG matched
 across all three backends. Vulkan and Metal matched three of four greedy
 IDs, with maximum logit errors of 0.6102 and 0.4527.
 [Pinned IQ4 decoders](https://github.com/ggml-org/llama.cpp/blob/1579b02545274244eb159d204218d8dfab37baf0/ggml/src/ggml-quants.c#L2741)
+
+### FP4, FP8, and low-bit weights
+
+The tensor fixture checks Q1_0, Q2_0, MXFP4, and NVFP4 against pinned GGML
+dequantization and Q8_0 inner products. It also checks all 256 F8_E4M3 encodings.
+The text model loader reads the companion F32 `.scale` tensor for NVFP4 and
+F8_E4M3 and applies it to projection outputs. It accepts a scalar, one scale
+per output row, or one scale per expert or expert output row. It validates
+`.input_scale` calibration data. The portable kernels use Q8_0 or F32 inputs,
+and native FP8/FP4 activation calibration remains pending.
+[Block layouts](https://github.com/ggml-org/llama.cpp/blob/1579b02545274244eb159d204218d8dfab37baf0/ggml/src/ggml-common.h#L179-L227) · [CPU inner products](https://github.com/ggml-org/llama.cpp/blob/1579b02545274244eb159d204218d8dfab37baf0/ggml/src/ggml-cpu/quants.c#L132-L377)
+
+The DistilGPT2 fixture uses the five formats in selected tensors and expands
+the other quantized matrices to F32 to isolate the new formats. The fixed
+prompt and EOG IDs matched on all tested backends. The replay requires exact
+greedy IDs and a maximum sampled logit error of 0.05.
+[Reference fixture](../tests/reference/compact-model.json)
+
+| Apple M4 backend | Greedy IDs | Maximum sampled logit error |
+| --- | --- | --- |
+| CPU | 6/6 | 0.00495 |
+| Vulkan (MoltenVK) | 6/6 | 0.00335 |
+| Metal | 6/6 | 0.02373 |
+| OpenCL | 6/6 | 0.00417 |
+
+The CUDA projection is included in the Windows CUDA build. NVIDIA device
+inference and scaled tensors in multimodal projectors remain pending.
+
+Download the checksummed DistilGPT2 Q4_K_S GGUF to `models/`, then generate and
+replay the fixtures from the pinned CPU build. For a GPU replay, use `-d vulkan`,
+`-d metal`, `-d opencl`, or `-d cuda_driver` and set the corresponding `LLAMA_V_TEST_VULKAN`,
+`LLAMA_V_TEST_METAL`, `LLAMA_V_TEST_OPENCL`, or `LLAMA_V_TEST_CUDA` variable to `1`.
+[Model download](../models/README.md#download-and-run)
+
+```sh
+python3 tests/reference/generate.py .build/port-reference/upstream .build/port-reference/build \
+  --case compact-quants --case compact-model
+LLAMA_V_COMPACT_MODELS=.build/port-reference/compact-quants v -prod test engine/reference_test.v
+```
 
 The bundled case gates CI. The extended cases require exact prompt and EOG
 IDs. They also require exact greedy IDs outside the recorded Q4_K_S, Q3_K_S and IQ4_XS differences.

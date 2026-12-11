@@ -35,28 +35,52 @@ static int print_gelu(void) {
 }
 
 int main(int argc, char **argv) {
-    if (argc > 2 || (argc == 2 && strcmp(argv[1], "iq4"))) return 2;
+    const bool iq4 = argc == 2 && strcmp(argv[1], "iq4") == 0;
+    const bool compact = argc == 2 && strcmp(argv[1], "compact-quants") == 0;
+    if (argc > 2 || (argc == 2 && !iq4 && !compact)) return 2;
     ggml_cpu_init();
-    const bool iq4 = argc == 2;
-    const enum ggml_type kinds[] = { iq4 ? GGML_TYPE_IQ4_NL : GGML_TYPE_Q2_K,
-                                    iq4 ? GGML_TYPE_IQ4_XS : GGML_TYPE_Q3_K };
+    const enum ggml_type base_kinds[] = { iq4 ? GGML_TYPE_IQ4_NL : GGML_TYPE_Q2_K,
+                                         iq4 ? GGML_TYPE_IQ4_XS : GGML_TYPE_Q3_K };
+    const enum ggml_type compact_kinds[] = { GGML_TYPE_MXFP4, GGML_TYPE_NVFP4, GGML_TYPE_Q1_0,
+                                             GGML_TYPE_Q2_0, GGML_TYPE_F8_E4M3 };
+    const enum ggml_type *kinds = compact ? compact_kinds : base_kinds;
+    const int count = compact ? sizeof(compact_kinds) / sizeof(*compact_kinds) : 2;
     float input[cols];
     for (int i = 0; i < cols; ++i) input[i] = (float)((i * 37 + 11) % 119 - 59) / 64;
     printf("{\"rows\":%d,\"cols\":%d,\"input\":", rows, cols);
     print_floats(input, cols);
-    if (!iq4 && print_gelu() != 0) return 1;
+    if (!iq4 && !compact && print_gelu() != 0) return 1;
+    if (compact) {
+        unsigned char codes[256];
+        float decoded[256];
+        for (int i = 0; i < 256; ++i) codes[i] = i;
+        ggml_get_type_traits(GGML_TYPE_F8_E4M3)->to_float(codes, decoded, 256);
+        printf(",\"fp8_bits\":[");
+        for (int i = 0; i < 256; ++i) {
+            uint32_t bits;
+            memcpy(&bits, decoded + i, sizeof(bits));
+            printf("%s%u", i ? "," : "", (unsigned)bits);
+        }
+        printf("]");
+    }
     printf(",\"cases\":[");
-    for (int k = 0; k < 2; ++k) {
+    for (int k = 0; k < count; ++k) {
         const enum ggml_type kind = kinds[k];
         const struct ggml_type_traits *traits = ggml_get_type_traits(kind);
         const struct ggml_type_traits_cpu *cpu = ggml_get_type_traits_cpu(kind);
-        const enum ggml_type activation_type = kind == GGML_TYPE_IQ4_NL ? GGML_TYPE_Q8_0 : GGML_TYPE_Q8_K;
+        const enum ggml_type activation_type = kind == GGML_TYPE_F8_E4M3 ? GGML_TYPE_F32
+                                            : compact || kind == GGML_TYPE_IQ4_NL ? GGML_TYPE_Q8_0
+                                                                                 : GGML_TYPE_Q8_K;
         if (cpu->vec_dot_type != activation_type) return 1;
         const size_t row_bytes = ggml_row_size(kind, cols);
         unsigned char *packed = malloc(rows * row_bytes);
         void *rounded = malloc(ggml_row_size(cpu->vec_dot_type, cols));
         if (!packed || !rounded) return 1;
-        ggml_get_type_traits_cpu(cpu->vec_dot_type)->from_float(input, rounded, cols);
+        if (activation_type == GGML_TYPE_F32) {
+            memcpy(rounded, input, sizeof(input));
+        } else {
+            ggml_get_type_traits_cpu(activation_type)->from_float(input, rounded, cols);
+        }
         float dequantized[cols], logits[rows], rounded_logits[rows];
         for (int row = 0; row < rows; ++row) {
             float source[cols];

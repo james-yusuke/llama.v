@@ -212,13 +212,15 @@ fn read_config(g &Gguf, architecture string) !Config {
 	}
 }
 
-fn load_model(g &Gguf, options ModelOptions) !Model {
-	architecture := g.value[string]('general.architecture')!
+fn load_model(source &Gguf, options ModelOptions) !Model {
+	architecture := source.value[string]('general.architecture')!
 	if architecture !in ['llama', 'qwen2', 'qwen3', 'qwen3moe', 'qwen35', 'qwen3vl', 'lfm2', 'gpt2',
 		'gemma3', 'phi3'] {
 		return error('unsupported model architecture: ${architecture}')
 	}
-	lora_budget := g.check_weight_budget(options)!
+	lora_budget := source.check_weight_budget(options)!
+	layout := source.with_weight_scales()!
+	g := &layout
 	c := read_config(g, architecture)!
 	tokenizer := new_tokenizer(g)!
 	vocab_size := tokenizer.tokens.len

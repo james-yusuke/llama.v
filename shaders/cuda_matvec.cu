@@ -25,10 +25,17 @@ enum WeightKind : u32 {
     Q6_K = 14,
     IQ4_NL = 20,
     IQ4_XS = 23,
+    MXFP4 = 39,
+    NVFP4 = 40,
+    Q1_0 = 41,
+    Q2_0 = 42,
 };
 
 static __device__ __constant__ const signed char iq4_values[16] = {
     -127, -104, -83, -65, -49, -35, -22, -10, 1, 13, 25, 38, 53, 69, 89, 113,
+};
+static __device__ __constant__ const signed char fp4_values[16] = {
+    0, 1, 2, 3, 4, 6, 8, 12, 0, -1, -2, -3, -4, -6, -8, -12,
 };
 
 static __device__ float fp16_at(const u8 *bytes) {
@@ -36,6 +43,38 @@ static __device__ float fp16_at(const u8 *bytes) {
     float value;
     asm("cvt.f32.f16 %0, %1;" : "=f"(value) : "h"(bits));
     return value;
+}
+
+static __device__ float float_bits(u32 bits) {
+    float value;
+    asm("mov.b32 %0, %1;" : "=f"(value) : "r"(bits));
+    return value;
+}
+
+static __device__ float compact_weight(const u8 *block, u32 offset, u32 kind) {
+    if (kind == Q1_0) {
+        const int value = (block[2 + offset / 8] >> (offset % 8)) & 1;
+        return fp16_at(block) * (2 * value - 1);
+    }
+    if (kind == Q2_0) {
+        const int value = (block[2 + offset / 4] >> (2 * (offset % 4))) & 3;
+        return fp16_at(block) * (value - 1);
+    }
+    if (kind == MXFP4) {
+        const u32 e = block[0];
+        const float scale = float_bits(e < 2 ? 0x00200000u << e : (e - 1) << 23);
+        const u32 code = (block[1 + offset % 16] >> (4 * (offset / 16))) & 15;
+        return scale * fp4_values[code];
+    }
+    const u32 group = offset / 16;
+    const u32 e4m3 = block[group];
+    if (e4m3 == 127) return 0;
+    const u32 exponent = (e4m3 >> 3) & 15;
+    const u32 mantissa = e4m3 & 7;
+    const float scale = exponent == 0 ? mantissa * (1.0f / 1024.0f)
+                                      : float_bits(((exponent + 119) << 23) | (mantissa << 20));
+    const u32 code = (block[4 + group * 8 + offset % 8] >> (4 * (offset % 16 / 8))) & 15;
+    return scale * fp4_values[code];
 }
 
 static __device__ float iq4_quant(const u8 *quants, u32 lane) {
@@ -158,8 +197,14 @@ extern "C" __global__ void llamav_matvec(const u8 *weights, const float *input, 
         for (u32 i = 0; i < blocks; ++i) {
             const u8 *block = start + i * block_bytes;
             const float *x = input + i * block_items;
-            sum += block_items == 32 ? dot_block_32(block, x, lane, kind)
-                                    : dot_block_256(block, x, lane, kind);
+            if (kind >= MXFP4 && kind <= Q2_0) {
+                for (u32 j = lane; j < block_items; j += 32) {
+                    sum += compact_weight(block, j, kind) * x[j];
+                }
+            } else {
+                sum += block_items == 32 ? dot_block_32(block, x, lane, kind)
+                                         : dot_block_256(block, x, lane, kind);
+            }
         }
     }
     for (u32 step = 16; step > 0; step /= 2) {

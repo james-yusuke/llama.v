@@ -36,6 +36,8 @@ struct TensorInfo {
 	size   u64
 	count  u64
 	data   &u8 = unsafe { nil }
+mut:
+	scales []f32
 }
 
 struct Gguf {
@@ -281,6 +283,11 @@ fn read_gguf_region(data &u8, size u64) !Gguf {
 			20 { WeightKind.iq4_nl }
 			23 { WeightKind.iq4_xs }
 			30 { WeightKind.bf16 }
+			39 { WeightKind.mxfp4 }
+			40 { WeightKind.nvfp4 }
+			41 { WeightKind.q1_0 }
+			42 { WeightKind.q2_0 }
+			43 { WeightKind.f8_e4m3 }
 			else { return error('unsupported GGML type ${type_id} for tensor ${name}') }
 		}
 		offset := r.uint64()!
@@ -377,6 +384,7 @@ fn (g &Gguf) matrix(name string, rows int, cols int) !&WeightMatrix {
 	info := g.tensor_info(name, [cols, rows])!
 	mut matrix := load_matrix(info, 0, info.size, rows, cols)!
 	matrix.name = name
+	matrix.scales = info.matrix_scales(rows, 0)
 	return matrix
 }
 
@@ -388,12 +396,16 @@ fn (g &Gguf) expert_matrices(name string, rows int, cols int, count int) ![]&Wei
 		mut matrix := load_matrix(info, u64(i) * stride, stride, rows, cols)!
 		matrix.name = name
 		matrix.expert = i
+		matrix.scales = info.matrix_scales(rows, i)
 		matrices << matrix
 	}
 	return matrices
 }
 
 fn load_matrix(info TensorInfo, offset u64, size u64, rows int, cols int) !&WeightMatrix {
+	if info.kind.needs_weight_scale() && info.scales.len == 0 {
+		return error('GGML type ${info.kind} requires a weight scale')
+	}
 	if !info.kind.is_quantized() && u64(rows) * u64(cols) > max_int {
 		return error('GGUF matrix exceeds the supported decoded element count')
 	}

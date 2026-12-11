@@ -247,6 +247,7 @@ struct QuantFixture {
 	input       []f32
 	gelu_input  []f32
 	gelu_output []f32
+	fp8_bits    []u32
 	cases       []QuantFixtureCase
 }
 
@@ -272,6 +273,64 @@ fn test_iq4_quants_against_pinned_ggml() {
 	})!
 }
 
+fn test_compact_quants_against_pinned_ggml() {
+	check_quant_fixture('compact-quants', {
+		'mxfp4':   WeightKind.mxfp4
+		'nvfp4':   .nvfp4
+		'q1_0':    .q1_0
+		'q2_0':    .q2_0
+		'f8_e4m3': .f8_e4m3
+	})!
+	assert math.f32_bits(mxfp4_scale(0)) == 0x00200000
+	assert math.f32_bits(mxfp4_scale(1)) == 0x00400000
+	assert nvfp4_scale(1) == f32(1.0 / 1024.0)
+	assert nvfp4_scale(126) == 224
+	assert nvfp4_scale(127) == 0
+}
+
+fn test_matmul_scales_select_expert_and_output_channel() ! {
+	weights := [u8(0x38), 0x38, 0x38, 0x38, 0x38, 0x38, 0x38, 0x38]
+	scales := [f32(0.5), 1, 2, 4]
+	g := Gguf{
+		tensors: {
+			'experts.weight': TensorInfo{
+				shape: [2, 2, 2]
+				kind:  .f8_e4m3
+				size:  8
+				count: 8
+				data:  unsafe { &u8(weights.data) }
+			}
+			'experts.scale':  TensorInfo{
+				shape: [2, 2]
+				kind:  .fp32
+				size:  16
+				count: 4
+				data:  unsafe { &u8(scales.data) }
+			}
+		}
+	}
+	if _ := g.expert_matrices('experts.weight', 2, 2, 2) {
+		assert false, 'FP8 matmul weights require loaded companion scales'
+	}
+	layout := g.with_weight_scales()!
+	assert layout.tensors.len == 1
+	matrices := layout.expert_matrices('experts.weight', 2, 2, 2)!
+	mut handle := ProjectorHandle{ projector: CpuProjector{} }
+	first := handle.project_weight(matrices[0], [f32(1), 1])!
+	second := handle.project_weight(matrices[1], [f32(1), 1])!
+	assert first == [f32(1), 2] && second == [f32(4), 8]
+	mut broken := Gguf{ tensors: g.tensors.clone() }
+	scale := broken.tensors['experts.scale']!
+	broken.tensors.delete('experts.scale')
+	if _ := broken.with_weight_scales() {
+		assert false, 'FP8 GGUF weights require a companion scale'
+	}
+	broken.tensors['experts.scale'] = TensorInfo{ ...scale, shape: [4] }
+	if _ := broken.with_weight_scales() {
+		assert false, 'expert scales must match the expert or output channel dimensions'
+	}
+}
+
 fn check_quant_fixture(name string, kinds map[string]WeightKind) ! {
 	path := os.join_path(@VMODROOT, 'tests', 'reference', name + '.json')
 	fixture := json2.decode[QuantFixture](os.read_file(path)!)!
@@ -280,8 +339,20 @@ fn check_quant_fixture(name string, kinds map[string]WeightKind) ! {
 	assert fixture.input.len == fixture.cols
 	assert fixture.gelu_input.len == fixture.gelu_output.len
 	assert fixture.gelu_input.map(gelu_with_half_rounding(it)) == fixture.gelu_output
+	if name == 'compact-quants' {
+		assert fixture.fp8_bits.len == 256
+		for code, bits in fixture.fp8_bits {
+			value := fp8_e4m3_to_float(u8(code))
+			if math.is_nan(math.f32_from_bits(bits)) {
+				assert math.is_nan(value)
+			} else {
+				assert math.f32_bits(value) == bits
+			}
+		}
+	}
 	mut backend := projection_test_backend()!
 	defer { backend.close() }
+	mut cpu := ProjectorHandle{ projector: CpuProjector{} }
 	for example in fixture.cases {
 		kind := kinds[example.kind]!
 		packed := hex.decode(example.packed)!
@@ -301,16 +372,9 @@ fn check_quant_fixture(name string, kinds map[string]WeightKind) ! {
 			assert math.abs(actual[i] - example.projection[i]) <= 0.0001, '${kind} projection row ${i}'
 			assert math.abs(rounded[i] - example.rounded_projection[i]) <= 0.0001, '${kind} rounded projection row ${i}'
 		}
-		integer_input := quantize_projection_input(kind, fixture.input) or {
-			panic('fixture has invalid quantized activations')
-		}
-		integer_dot := if kind in [.q2_k, .q3_k] {
-			project_small_k(weight, integer_input)!
-		} else {
-			project_iq4(weight, integer_input)!
-		}
+		cpu_projection := cpu.project_weight(weight, fixture.input)!
 		for i in 0 .. fixture.rows {
-			assert math.abs(integer_dot[i] - example.rounded_projection[i]) <= 0.0001, '${kind} integer projection row ${i}'
+			assert math.abs(cpu_projection[i] - example.rounded_projection[i]) <= 0.0001, '${kind} CPU projection row ${i}'
 		}
 	}
 }

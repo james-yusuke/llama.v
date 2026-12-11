@@ -176,6 +176,13 @@ fn test_recurrent_rollback_matches_pinned_reference() ! {
 	}
 }
 
+fn test_compact_gguf_matches_pinned_reference() ! {
+	models := os.getenv('LLAMA_V_COMPACT_MODELS')
+	if models != '' {
+		compare_reference('compact-model', models, f32(0.05))!
+	}
+}
+
 @[params]
 struct ReferenceOptions {
 	cache_bytes u64 = cache_byte_limit
@@ -252,6 +259,9 @@ fn compare_reference(name string, models string, logit_budget ?f32) ! {
 }
 
 fn reference_backend() Backend {
+	if os.getenv('LLAMA_V_TEST_CUDA') == '1' {
+		return .cuda
+	}
 	if os.getenv('LLAMA_V_TEST_METAL') == '1' {
 		return .metal
 	}
@@ -270,7 +280,8 @@ fn compare_reference_with_greedy_budget(name string, models string, logit_budget
 	assert spec.reference == reference_revision
 	assert spec.tokens.len > 0 && spec.frames.len > 0
 	path := os.join_path(models, spec.file)
-	assert reference_digest(path)! == spec.sha256
+	digest := reference_digest(path)!
+	assert digest == spec.sha256, 'SHA-256 for ${path}: expected ${spec.sha256}, got ${digest}'
 	mut model := open_model(path,
 		backend:         reference_backend()
 		max_cache_bytes: options.cache_bytes

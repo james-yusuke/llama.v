@@ -60,6 +60,12 @@ fn (mut handle ProjectorHandle) project(weight &WeightMatrix, input []f32) ![]f3
 }
 
 fn (mut handle ProjectorHandle) project_weight(weight &WeightMatrix, input []f32) ![]f32 {
+	mut output := handle.project_unscaled(weight, input)!
+	weight.apply_scales(mut output)
+	return output
+}
+
+fn (mut handle ProjectorHandle) project_unscaled(weight &WeightMatrix, input []f32) ![]f32 {
 	if handle.q8_activation_mode != .unrounded && weight.kind == .q8_0 {
 		weight.check_input(input)!
 		if quantized := quantize_q8_0_activations(input) {
@@ -76,9 +82,13 @@ fn (mut handle ProjectorHandle) project_weight(weight &WeightMatrix, input []f32
 			return handle.projector.project(weight, expand_q8_activations(quantized, quant_block_size))
 		}
 	}
-	if handle.projector is CpuProjector && weight.kind in [.q2_k, .q3_k, .iq4_nl, .iq4_xs] {
+	if handle.projector is CpuProjector
+		&& (weight.kind.uses_compact_block() || weight.kind in [.q2_k, .q3_k, .iq4_nl, .iq4_xs]) {
 		weight.check_input(input)!
 		if quantized := quantize_projection_input(weight.kind, input) {
+			if weight.kind.uses_compact_block() {
+				return project_compact(weight, quantized)
+			}
 			if weight.kind in [.iq4_nl, .iq4_xs] {
 				return project_iq4(weight, quantized)
 			}

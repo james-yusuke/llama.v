@@ -123,6 +123,17 @@ fn iq4_quant(data []u8, start int, lane int) int {
 
 @[direct_array_access]
 fn decode_quant_block(data []u8, start int, kind WeightKind, mut output []f32, dest int) {
+	if kind.uses_compact_block() {
+		group_width := kind.compact_group_width()
+		for group in 0 .. kind.block_elements() / group_width {
+			scale := compact_scale(kind, data, start, group)
+			first := group * group_width
+			for lane in first .. first + group_width {
+				output[dest + lane] = scale * f32(compact_value(kind, data, start, lane))
+			}
+		}
+		return
+	}
 	if kind in [.iq4_nl, .iq4_xs] {
 		d := half_to_float(binary.little_endian_u16_at(data, start))
 		for group in 0 .. kind.block_elements() / 32 {
@@ -195,6 +206,17 @@ fn decode_quant_block(data []u8, start int, kind WeightKind, mut output []f32, d
 @[direct_array_access]
 fn dot_quant_block(data []u8, start int, kind WeightKind, input []f32, col int) f32 {
 	mut sum := f32(0)
+	if kind.uses_compact_block() {
+		group_width := kind.compact_group_width()
+		for group in 0 .. kind.block_elements() / group_width {
+			scale := compact_scale(kind, data, start, group)
+			first := group * group_width
+			for lane in first .. first + group_width {
+				sum += scale * f32(compact_value(kind, data, start, lane)) * input[col + lane]
+			}
+		}
+		return sum
+	}
 	if kind in [.iq4_nl, .iq4_xs] {
 		d := half_to_float(binary.little_endian_u16_at(data, start))
 		for group in 0 .. kind.block_elements() / 32 {
@@ -445,11 +467,15 @@ fn quantize_k_activations(input []f32) ?Q8Activations {
 // Expand the activations used by the pinned integer dot products for the
 // shared F32-input kernels.
 fn projection_activations(kind WeightKind, input []f32) []f32 {
-	if kind !in [.q2_k, .q3_k, .q4_k, .q5_k, .q6_k, .iq4_nl, .iq4_xs] {
+	if !kind.uses_compact_block() && kind !in [.q2_k, .q3_k, .q4_k, .q5_k, .q6_k, .iq4_nl, .iq4_xs] {
 		return input
 	}
 	quantized := quantize_projection_input(kind, input) or { return input }
-	return expand_q8_activations(quantized, kind.block_elements())
+	return expand_q8_activations(quantized, if kind.uses_compact_block() {
+		quant_block_size
+	} else {
+		kind.block_elements()
+	})
 }
 
 fn expand_q8_activations(input Q8Activations, width int) []f32 {
@@ -457,7 +483,7 @@ fn expand_q8_activations(input Q8Activations, width int) []f32 {
 }
 
 fn quantize_projection_input(kind WeightKind, input []f32) ?Q8Activations {
-	if kind == .iq4_nl {
+	if kind == .iq4_nl || kind.uses_compact_block() {
 		return quantize_q8_0_activations(input)
 	}
 	return quantize_k_activations(input)

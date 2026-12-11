@@ -10,21 +10,26 @@ const q8_block_bytes = 34
 
 // Values correspond to enum ggml_type in GGUF and the Metal shader.
 enum WeightKind {
-	fp32   = 0
-	fp16   = 1
-	q4_0   = 2
-	q4_1   = 3
-	q5_0   = 6
-	q5_1   = 7
-	q8_0   = 8
-	q2_k   = 10
-	q3_k   = 11
-	q4_k   = 12
-	q5_k   = 13
-	q6_k   = 14
-	iq4_nl = 20
-	iq4_xs = 23
-	bf16   = 30
+	fp32    = 0
+	fp16    = 1
+	q4_0    = 2
+	q4_1    = 3
+	q5_0    = 6
+	q5_1    = 7
+	q8_0    = 8
+	q2_k    = 10
+	q3_k    = 11
+	q4_k    = 12
+	q5_k    = 13
+	q6_k    = 14
+	iq4_nl  = 20
+	iq4_xs  = 23
+	bf16    = 30
+	mxfp4   = 39
+	nvfp4   = 40
+	q1_0    = 41
+	q2_0    = 42
+	f8_e4m3 = 43
 }
 
 fn (kind WeightKind) is_quantized() bool {
@@ -33,8 +38,10 @@ fn (kind WeightKind) is_quantized() bool {
 
 fn (kind WeightKind) block_elements() int {
 	return match kind {
-		.fp32, .fp16, .bf16 { 1 }
-		.q4_0, .q4_1, .q5_0, .q5_1, .q8_0, .iq4_nl { quant_block_size }
+		.fp32, .fp16, .bf16, .f8_e4m3 { 1 }
+		.q4_0, .q4_1, .q5_0, .q5_1, .q8_0, .iq4_nl, .mxfp4 { quant_block_size }
+		.q2_0, .nvfp4 { 64 }
+		.q1_0 { 128 }
 		.q2_k, .q3_k, .q4_k, .q5_k, .q6_k, .iq4_xs { 256 }
 	}
 }
@@ -42,6 +49,7 @@ fn (kind WeightKind) block_elements() int {
 fn (kind WeightKind) block_bytes() int {
 	return match kind {
 		.fp32 { 4 }
+		.f8_e4m3 { 1 }
 		.fp16, .bf16 { 2 }
 		.q4_0 { q4_block_bytes }
 		.q8_0 { q8_block_bytes }
@@ -55,7 +63,18 @@ fn (kind WeightKind) block_bytes() int {
 		.q6_k { 210 }
 		.iq4_nl { 18 }
 		.iq4_xs { 136 }
+		.mxfp4 { 17 }
+		.nvfp4 { 36 }
+		.q1_0, .q2_0 { 18 }
 	}
+}
+
+fn (kind WeightKind) needs_weight_scale() bool {
+	return kind in [.nvfp4, .f8_e4m3]
+}
+
+fn (kind WeightKind) uses_compact_block() bool {
+	return kind in [.mxfp4, .nvfp4, .q1_0, .q2_0]
 }
 
 @[heap]
@@ -68,6 +87,7 @@ struct WeightMatrix {
 mut:
 	name   string
 	expert int
+	scales []f32
 }
 
 fn matrix_from_weights(data []u8, kind WeightKind, rows int, cols int) &WeightMatrix {
@@ -95,6 +115,19 @@ fn (w &WeightMatrix) row(index int) []f32 {
 	mut out := []f32{len: w.cols}
 	decode_weights(w.packed[offset..offset + stride], w.kind, mut out)
 	return out
+}
+
+fn (w &WeightMatrix) apply_scales(mut output []f32) {
+	if w.scales.len == 1 {
+		scale := w.scales[0]
+		for i in 0 .. output.len {
+			output[i] *= scale
+		}
+	} else {
+		for i, scale in w.scales {
+			output[i] *= scale
+		}
+	}
 }
 
 @[inline]
@@ -158,6 +191,11 @@ fn decode_weights(data []u8, kind WeightKind, mut out []f32) {
 				out[i] = math.f32_from_bits(bits)
 			}
 		}
+		.f8_e4m3 {
+			for i in 0 .. out.len {
+				out[i] = fp8_e4m3_to_float(data[i])
+			}
+		}
 		.q4_0 {
 			for block in 0 .. out.len / quant_block_size {
 				base := block * kind.block_bytes()
@@ -178,7 +216,8 @@ fn decode_weights(data []u8, kind WeightKind, mut out []f32) {
 				}
 			}
 		}
-		.q4_1, .q5_0, .q5_1, .q2_k, .q3_k, .q4_k, .q5_k, .q6_k, .iq4_nl, .iq4_xs {
+		.q4_1, .q5_0, .q5_1, .q2_k, .q3_k, .q4_k, .q5_k, .q6_k, .iq4_nl, .iq4_xs,
+		.mxfp4, .nvfp4, .q1_0, .q2_0 {
 			for block in 0 .. out.len / kind.block_elements() {
 				decode_quant_block(data, block * kind.block_bytes(), kind, mut out, block * kind.block_elements())
 			}

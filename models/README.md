@@ -185,6 +185,8 @@ Use their filenames in the download command and verify the corresponding SHA-256
 | Q3_K_S | `14b1f437231bac38adaf689f34b9a790befb3bfcef31945d7de4acaab9ce7350` |
 | Q2_K | `2814697719664bb69a7e6081d2d23fe0caab81afe8b7982b4220a17532579cbb` |
 
+The reference suite can use the Q4_K_S file above to generate a mixed-format GGUF for testing Q1_0, Q2_0, MXFP4, NVFP4, and F8_E4M3. [Reproduction commands](../docs/engine-parity.md#fp4-fp8-and-low-bit-weights)
+
 </details>
 
 <details>
